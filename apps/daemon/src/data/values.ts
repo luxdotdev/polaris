@@ -24,6 +24,7 @@ export type Column = typeof Column.Type;
 
 export interface RawResult extends Array<Array<Uint8Array | null>> {
   columns: ReadonlyArray<Column>;
+  width?: number;
   truncated?: boolean;
   clipped?: Map<string, { preview: string; bytes: number }>;
 }

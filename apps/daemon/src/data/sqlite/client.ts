@@ -249,10 +249,10 @@ export function sqliteParams(params: ReadonlyArray<DataValue>): SqliteValue[] {
   });
 }
 
-const sqliteHidden = (sql: string, { columns, relations }: ReadOutput) =>
+const sqliteHidden = (sql: string, { columns, relations, width }: ReadOutput) =>
   relations == null
     ? columns.map(() => true)
-    : hiddenColumns(sql, columns, { engine: "sqlite" }, { relations });
+    : hiddenColumns(sql, columns, { engine: "sqlite" }, { relations }, width);
 
 export const sqliteRead = (
   file: string,

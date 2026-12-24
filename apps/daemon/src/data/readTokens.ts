@@ -9,6 +9,8 @@ export type Clause = "select" | "from" | "other";
 export interface ReadToken {
   /** Lower-case text; a quoted name or literal without its quotes. */
   readonly lower: string;
+  /** Identifier or SQLite string spelling before case folding. */
+  readonly text?: string | undefined;
   /** word: unquoted, a keyword or a name; name: quoted. */
   readonly kind: "word" | "name" | "literal" | "symbol";
   readonly clause: Clause;
@@ -49,6 +51,17 @@ const literalText = (raw: string) => {
   return inner.replace(/\\(.)/gs, "$1").toLowerCase();
 };
 
+const serverLiteral = (raw: string, mode: LexicalMode): Lexeme => {
+  const quote = raw[0]!;
+
+  const text =
+    mode.engine === "mysql" && !raw.includes("\\")
+      ? raw.slice(1, -1).replaceAll(quote + quote, quote)
+      : undefined;
+
+  return { lower: literalText(raw), kind: "literal", text };
+};
+
 const serverLexemes = (sql: string, mode: LexicalMode): Lexeme[] => {
   const lexemes: Lexeme[] = [];
 
@@ -62,9 +75,10 @@ const serverLexemes = (sql: string, mode: LexicalMode): Lexeme[] => {
     if (identifier !== undefined)
       lexemes.push({
         lower: identifier.toLowerCase(),
+        text: token === "literal" ? identifier : raw,
         kind: token === "literal" ? "name" : "word",
       });
-    else if (token === "literal") lexemes.push({ lower: literalText(raw), kind: "literal" });
+    else if (token === "literal") lexemes.push(serverLiteral(raw, mode));
     else lexemes.push({ lower: raw.toLowerCase(), kind: "symbol" });
   }
 
@@ -77,21 +91,20 @@ const serverLexemes = (sql: string, mode: LexicalMode): Lexeme[] => {
 
 const sqliteLexemes = (sql: string): Lexeme[] =>
   sqliteTokens(sql).map(({ text }) => {
-    if (text.startsWith("'")) return { lower: literalText(text), kind: "literal" };
+    if (text.startsWith("'")) {
+      const value = text.slice(1, -1).replaceAll("''", "'");
+
+      return { lower: value.toLowerCase(), text: value, kind: "literal" };
+    }
 
     if (/^["`[]./s.test(text)) {
       const close = text.at(-1)!;
+      const value = text.slice(1, -1).replaceAll(close + close, close);
 
-      return {
-        lower: text
-          .slice(1, -1)
-          .replaceAll(close + close, close)
-          .toLowerCase(),
-        kind: "name",
-      };
+      return { lower: value.toLowerCase(), text: value, kind: "name" };
     }
 
-    return { lower: text.toLowerCase(), kind: WORD.test(text) ? "word" : "symbol" };
+    return { lower: text.toLowerCase(), text, kind: WORD.test(text) ? "word" : "symbol" };
   });
 
 interface Level {

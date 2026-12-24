@@ -140,7 +140,7 @@ Implementation and limits: [Data README, Writes](../../apps/daemon/src/data/READ
 - F5: revocation removes rules; Local write policy never supplies Remote defaults.
 - F6: complete key or row-image hashes bind drift independently of display caps; INSERT excludes database-filled columns and retains explicit values.
 - F7: upserts join ENG-669's refused forms; primary-key assignments are checked over the statement and case-insensitively on MySQL.
-- F8: MySQL statements and trigger dependencies stay within the approved database; PostgreSQL schema qualification remains allowed.
+- F8: MySQL statements and trigger dependencies stay within the approved database. Preflight inspects `INSERT` and `REPLACE` targets after their modifiers, even without `INTO` (V-528). PostgreSQL schema qualification remains allowed.
 - F9: credential columns and shared-scrubber values are redacted before capped rows reach events or Clients.
 - F10: the spec models preflight, not-previewed triggers, identity drift and unknown; replay checks recorded events, projection, Query Log and database observations.
 - F11: grid grouping uses typed keys and actual matched identities to reject coercion duplicates.
@@ -156,8 +156,13 @@ layer, and fails closed: a column with no known origin is hidden once the statem
 credential to it. Statements over tables without credential columns are unaffected.
 
 - PostgreSQL uses the origins in RowDescription, and `pg_locks` for the tables behind views and functions.
-- Bun's MySQL driver gives a table alias but no original column name, and SQLite's gives neither, so
-  both use the server's own token rules with the catalog's column lists.
+- Bun's MySQL driver gives a table alias but no original column name, and SQLite's gives neither.
+  When a read can reach a credential, the Daemon uses the server's token rules to trace each result
+  position to a listed, safe column in its SELECT scope (V-526, V-530). It follows derived tables,
+  CTEs, and views under the same rule. Wildcards use catalog order; set operations require each arm
+  to be safe at the position. Both result name and width are checked. Unsupported SQL has no proof
+  and is hidden. A small allowlist of built-ins still shows when the inputs are traced, as does `count(*)`.
+  The PostgreSQL origin path and its fallback are unchanged.
 - MySQL keeps a view's definition from a user without SHOW VIEW, who can still select from the view. Such a view
   is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
   that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).

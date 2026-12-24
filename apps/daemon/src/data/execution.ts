@@ -229,14 +229,14 @@ async function credentialColumns(
       ? tx.savepoint(function listRelations(inner) {
           return postgresRelations(inner, sql, mode);
         })
-      : mysqlRelations(tx, sql, mode);
+      : mysqlRelations(tx, sql, mode, input.source.database);
 
   const catalog = await listed.catch(async function unlisted(): Promise<ReadCatalog> {
     return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
   });
 
   return {
-    columns: hiddenColumns(sql, raw.columns, mode, catalog),
+    columns: hiddenColumns(sql, raw.columns, mode, catalog, raw.width),
     ...(hiddenByClosedViews(sql, raw.columns, mode, catalog)
       ? { note: closedNote(catalog.closed ?? []) }
       : undefined),
@@ -281,7 +281,9 @@ export async function mysqlRead(
   const query = tx<RawResult>`${tx.unsafe(projection.sql, params)}`.raw();
   active.query = query;
 
-  return unpackBudget(await query, projection.columns, projection.tooWide);
+  return Object.assign(unpackBudget(await query, projection.columns, projection.tooWide), {
+    width: described.columns.length,
+  });
 }
 
 export async function cursorRead(

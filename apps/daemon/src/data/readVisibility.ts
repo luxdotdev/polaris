@@ -14,6 +14,7 @@ import {
   wholeRow,
 } from "./readShape.ts";
 import type { Closed } from "./closedViews.ts";
+import { hiddenFromOrigins, ReadOrigins } from "./readOrigins.ts";
 import { fromSyntax, readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 import { credentialColumn, credentialTable } from "./writeRedaction.ts";
 
@@ -23,7 +24,12 @@ export interface ReadRelation {
   readonly id?: number;
   readonly schema?: string;
   readonly name: string;
-  readonly columns: ReadonlyArray<{ readonly name: string; readonly number?: number }>;
+  readonly columns: ReadonlyArray<{
+    readonly name: string;
+    readonly number?: number;
+    /** MySQL invisible or SQLite virtual-table hidden columns must be named explicitly. */
+    readonly explicitOnly?: boolean;
+  }>;
   /** A view's statement, when this user may read it. */
   readonly definition?: string;
   /** A view that can't be traced to what it reads: any of its columns may hold a credential. */
@@ -32,6 +38,8 @@ export interface ReadRelation {
 
 export interface ReadCatalog {
   readonly relations: ReadonlyArray<ReadRelation>;
+  /** MySQL's default database for unqualified source names. */
+  readonly schema?: string;
   /** Something the statement calls may read a table with credentials that it doesn't name. */
   readonly hiddenReads?: boolean;
   /** A function the statement calls reads a view that can't be traced. */
@@ -99,7 +107,7 @@ const identifiers = (tokens: Tokens) =>
   new Set(
     tokens
       // SQLite reads `FROM 'users'` as a name.
-      .filter((token) => isIdentifier(token) || token.clause === "from")
+      .filter((token) => isIdentifier(token) || token.clause === "from" || token.text !== undefined)
       .map((token) => token.lower)
   );
 
@@ -107,19 +115,35 @@ const identifiers = (tokens: Tokens) =>
 export class Credentials {
   readonly #catalog: ReadCatalog | undefined;
   readonly #mode: ReadMode;
+  readonly #origins: ReadOrigins | undefined;
   readonly #hidden = new Map<ReadRelation, ReadonlySet<string>>();
+  readonly #byName = new Map<string, ReadRelation[]>();
 
   constructor(catalog: ReadCatalog | undefined, mode: ReadMode) {
     this.#catalog = catalog;
     this.#mode = mode;
+    const relations = catalog?.relations ?? [];
+    this.#origins =
+      mode.engine === "postgres"
+        ? undefined
+        : new ReadOrigins(mode.engine, catalog?.schema, relations);
+
+    for (const relation of relations) {
+      const name = relation.name.toLowerCase();
+      const named = this.#byName.get(name) ?? [];
+      named.push(relation);
+      this.#byName.set(name, named);
+    }
   }
 
   /** Lower-case names of the relation's columns to hide, whatever they are shown as. */
-  of(relation: ReadRelation): ReadonlySet<string> {
+  of(relation: ReadRelation, depth = 0): ReadonlySet<string> {
     const known = this.#hidden.get(relation);
 
     if (known) return known;
     const names = relation.columns.map((column) => column.name.toLowerCase());
+
+    if (this.#origins !== undefined && depth >= 16) return new Set(names);
 
     if (relation.closed === true) {
       this.#hidden.set(relation, new Set(names));
@@ -129,18 +153,25 @@ export class Credentials {
 
     const named = names.filter((name) => heads(name) || storedCredential(relation, name));
 
-    // Set before a view is read, so one that names itself ends.
-    this.#hidden.set(relation, new Set(named));
+    if (relation.definition === undefined) {
+      const hidden = new Set(named);
+      this.#hidden.set(relation, hidden);
 
-    if (relation.definition === undefined) return this.#hidden.get(relation)!;
+      return hidden;
+    }
 
-    const hidden = hiddenByTokens(
-      readTokens(relation.definition, this.#mode),
-      names,
-      this.#mode,
-      this.#catalog,
-      this
-    );
+    // Re-entering a view through its dependencies is not a proof of its origins.
+    this.#hidden.set(relation, new Set(this.#origins === undefined ? named : names));
+    const tokens = readTokens(relation.definition, this.#mode);
+
+    const hidden =
+      this.#origins === undefined
+        ? hiddenByTokens(tokens, names, this.#mode, this.#catalog, this)
+        : this.withoutOrigins(
+            tokens,
+            relation.columns.map((col) => col.name),
+            { view: relation, depth }
+          );
 
     const all = new Set([...named, ...names.filter((_, i) => hidden[i])]);
     this.#hidden.set(relation, all);
@@ -152,9 +183,32 @@ export class Credentials {
   named(tokens: Tokens) {
     const used = identifiers(tokens);
 
-    return (this.#catalog?.relations ?? []).filter((relation) =>
-      used.has(relation.name.toLowerCase())
-    );
+    return [...used].flatMap((name) => this.#byName.get(name) ?? []);
+  }
+
+  /** A MySQL or SQLite column is shown only with a proof once the read reaches a credential. */
+  withoutOrigins(
+    tokens: Tokens | undefined,
+    names: ReadonlyArray<string>,
+    options?: { view?: ReadRelation; depth?: number; width?: number }
+  ) {
+    const { view, depth = 0, width = names.length } = options ?? {};
+
+    if (tokens === undefined || this.#catalog?.unlisted === true) return names.map(() => true);
+    const catalog = this.#catalog;
+
+    const risk =
+      catalog?.hiddenReads === true ||
+      catalog?.closedReads === true ||
+      namesCredential(tokens) ||
+      this.named(tokens).some(
+        (relation) => relation !== view && this.of(relation, depth + 1).size > 0
+      );
+
+    if (!risk && catalog !== undefined) return names.map(() => false);
+    const traced = this.#origins?.trace(tokens, (relation) => this.of(relation, depth + 1), view);
+
+    return width === names.length ? hiddenFromOrigins(names, traced) : names.map(() => true);
   }
 
   /** A credential may reach a column that the statement gives another name or no name. */
@@ -179,7 +233,7 @@ export class Credentials {
   }
 }
 
-/** Decided from the statement alone: MySQL, SQLite and a view's definition carry no origins. */
+/** PostgreSQL's view definitions and fallback when the catalog is unavailable. */
 function hiddenByTokens(
   tokens: Tokens | undefined,
   names: ReadonlyArray<string>,
@@ -246,14 +300,22 @@ export const hiddenColumns = (
   sql: string,
   columns: ReadonlyArray<ReadColumn>,
   mode: ReadMode,
-  catalog?: ReadCatalog
+  catalog?: ReadCatalog,
+  width = columns.length
 ): ReadonlyArray<boolean> => {
   const tokens = readTokens(sql, mode);
   const credentials = new Credentials(catalog, mode);
 
   if (tokens === undefined) return columns.map(() => true);
 
-  if (mode.engine !== "postgres" || catalog === undefined || catalog.unlisted === true) {
+  if (mode.engine !== "postgres")
+    return credentials.withoutOrigins(
+      tokens,
+      columns.map((col) => col.name),
+      { width }
+    );
+
+  if (catalog === undefined || catalog.unlisted === true) {
     const hidden = hiddenByTokens(
       tokens,
       columns.map((column) => column.name),
@@ -286,10 +348,18 @@ export const hiddenByClosedViews = (
 ): boolean => {
   if ((catalog.closed ?? []).length === 0) return false;
 
+  const fromListedColumns = (relation: ReadRelation) => {
+    if (relation.closed !== true) return relation;
+    const { closed: _closed, definition: _definition, ...listed } = relation;
+
+    return listed;
+  };
+
   const traced = hiddenColumns(sql, columns, mode, {
     ...catalog,
     closedReads: false,
-    relations: catalog.relations.map((relation) => ({ ...relation, closed: false })),
+    // For the note only, assume the missing catalog grants prove the closed relations safe.
+    relations: catalog.relations.map(fromListedColumns),
   });
 
   return hiddenColumns(sql, columns, mode, catalog).some((hidden, i) => hidden && !traced[i]);

@@ -52,6 +52,22 @@ test("a column the driver traces to a table is judged by that table's column, no
   ).toEqual([true, false]);
 });
 
+test("PostgreSQL's unlisted fallback requires a plain name and a known table OID", () => {
+  const catalog = { relations: [], unlisted: true, tables: [1] };
+
+  const result = [
+    { name: "id", table: 1, number: 1 },
+    { name: "p", table: 4, number: 2 },
+    { name: "label", table: 1, number: 2 },
+  ];
+
+  expect(pgHidden("SELECT u.id, v.p, u.email AS label FROM users u, v", result, catalog)).toEqual([
+    false,
+    true,
+    true,
+  ]);
+});
+
 test("a column without an origin is hidden once a credential can reach it, and shown otherwise", () => {
   const expression = [{ name: "a", table: 0, number: 0 }];
 
@@ -96,7 +112,6 @@ test("without origins, a name given to anything is hidden and a plain column sta
     expect(hidden(sql, name), sql).toEqual([true]);
 
   for (const [sql, name] of [
-    ["SELECT * FROM users WHERE password IS NOT NULL", "email"],
     ["SELECT u.email FROM users u JOIN orders o ON o.id = u.id WHERE u.password <> ''", "email"],
     ["SELECT total t FROM orders", "t"],
     ["SELECT CASE WHEN total > 1 THEN 'big' END size FROM orders", "size"],
@@ -104,6 +119,14 @@ test("without origins, a name given to anything is hidden and a plain column sta
     ["SELECT value FROM settings", "value"],
   ] as const)
     expect(hidden(sql, name), sql).toEqual([false]);
+});
+
+test("a wildcard is checked against every result position", () => {
+  expect(
+    hidden("SELECT * FROM users WHERE password IS NOT NULL", "id", "email", "password")
+  ).toEqual([false, false, true]);
+  expect(hidden("SELECT * FROM users", "email")).toEqual([true]);
+  expect(hidden("SELECT id, email FROM users", "ID", "unexpected")).toEqual([false, true]);
 });
 
 test("SQLite's own identifier rules decide what a name is (V-310)", () => {
@@ -135,7 +158,14 @@ test("SQLite's own identifier rules decide what a name is (V-310)", () => {
   ] as const)
     expect(shown(sql, name), sql).toEqual([true]);
 
-  expect(shown("SELECT * FROM (SELECT * FROM users x, users y)", "email:1")).toEqual([false]);
+  expect(
+    hiddenColumns(
+      "SELECT * FROM (SELECT * FROM users x, users y)",
+      columns("id", "email", "password", "id:1", "email:1", "password:1"),
+      { engine: "sqlite" },
+      catalog
+    )
+  ).toEqual([false, false, true, false, false, true]);
   expect(shown("SELECT email FROM users WHERE password <> '' ORDER BY email", "email")).toEqual([
     false,
   ]);

@@ -115,12 +115,15 @@ An agent's read hides the columns that may show a credential under another name
 (`readVisibility.ts`, ADR 0091, "Read redaction"); a user's own read doesn't. On its own transaction the read
 lists the tables it touched. PostgreSQL: the locks it holds (`pg_locks`), which cover views and
 functions, and each result column's origin (table OID and attribute number). MySQL and SQLite: the
-tables and views the statement names, since neither driver gives a column's original name. A column
-traced to a table is judged by that table's column. One without an origin is hidden when the
-statement can carry a credential to it: it names one, uses a whole row, renames columns by position,
-or combines `*` in a set operation, over a table that has one. When the tables can't be listed,
-MySQL and SQLite reads hide everything, and PostgreSQL shows only a plain column of a table (not of a view)
-under its own name.
+tables and views the statement names, since neither driver gives a column's original name.
+On MySQL and SQLite, as soon as the read can reach a credential, a result is shown only if
+`readOrigins.ts` traces its position and name to a listed, safe column. It follows references
+within each SELECT's own sources, including derived tables, CTEs and readable views. A wildcard
+uses the catalog's column order. A set operation needs a safe origin at that position in every
+arm. Unmodeled expressions and sources are hidden; a short list of built-ins with traced inputs
+and `count(*)` still show. If the result width disagrees, every column is hidden. Reads that
+cannot reach a credential are unchanged. When the tables can't be listed, MySQL and SQLite
+hide everything, and PostgreSQL shows only a plain column of a table (not of a view) under its own name.
 
 A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
 hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a

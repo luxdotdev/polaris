@@ -183,6 +183,7 @@ const MysqlColumns = Schema.Array(
     schema_name: Schema.String,
     table_name: Schema.String,
     column_name: Schema.String,
+    extra: Schema.optionalKey(Schema.String),
     table_type: Schema.NullOr(Schema.String),
     definition: Schema.NullOr(Schema.String),
   })
@@ -212,7 +213,10 @@ const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
       const relation: ReadRelation = {
         schema,
         name,
-        columns: columns.map((column) => ({ name: column.column_name })),
+        columns: columns.map((column) => ({
+          name: column.column_name,
+          explicitOnly: column.extra?.toUpperCase().split(" ").includes("INVISIBLE") === true,
+        })),
         ...(unread ? undefined : { definition }),
         ...(unread && (type === null || type === "VIEW") ? { closed: true } : undefined),
       };
@@ -273,7 +277,8 @@ async function reach(
     const rows = Schema.decodeUnknownSync(MysqlColumns)(
       await tx.unsafe(
         `SELECT CAST(c.TABLE_SCHEMA AS CHAR) AS schema_name, CAST(c.TABLE_NAME AS CHAR) AS table_name,
-          CAST(c.COLUMN_NAME AS CHAR) AS column_name, CAST(t.TABLE_TYPE AS CHAR) AS table_type,
+          CAST(c.COLUMN_NAME AS CHAR) AS column_name, CAST(c.EXTRA AS CHAR) AS extra,
+          CAST(t.TABLE_TYPE AS CHAR) AS table_type,
           CAST(v.VIEW_DEFINITION AS CHAR) AS definition
         FROM information_schema.COLUMNS c
         LEFT JOIN information_schema.TABLES t
@@ -281,7 +286,8 @@ async function reach(
         LEFT JOIN information_schema.VIEWS v
           ON v.TABLE_SCHEMA = c.TABLE_SCHEMA AND v.TABLE_NAME = c.TABLE_NAME
         WHERE LOWER(c.TABLE_NAME) IN (${marks(names)})
-          AND (c.TABLE_SCHEMA = DATABASE() OR LOWER(c.TABLE_SCHEMA) IN (${marks(within)}))`,
+          AND (c.TABLE_SCHEMA = DATABASE() OR LOWER(c.TABLE_SCHEMA) IN (${marks(within)}))
+        ORDER BY BINARY c.TABLE_SCHEMA, BINARY c.TABLE_NAME, c.ORDINAL_POSITION`,
         [...names, ...within]
       )
     );
@@ -309,7 +315,8 @@ const traced = async (
 export async function mysqlRelations(
   tx: CatalogReader,
   sql: string,
-  mode: LexicalMode
+  mode: LexicalMode,
+  schema?: string
 ): Promise<ReadCatalog> {
   const statement = { text: sql, mode };
   const { relations, views, cut } = await reach(tx, [statement], [], mode);
@@ -317,12 +324,14 @@ export async function mysqlRelations(
   const marked = await traced([...relations.values()], partial, mode);
   const calls = cut ? READS_CREDENTIAL : await routineReads(tx, statement, views, partial);
 
-  return {
+  const catalog = {
     relations: marked.relations,
     hiddenReads: calls.credential,
     closedReads: calls.closed.length > 0,
     closed: [...marked.closed, ...calls.closed],
   };
+
+  return schema === undefined ? catalog : { ...catalog, schema };
 }
 
 /** The stored functions with these names that the user may see. */

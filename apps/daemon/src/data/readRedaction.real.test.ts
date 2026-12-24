@@ -217,6 +217,12 @@ const PG_VISIBLE: typeof VISIBLE = [
 const MYSQL_VISIBLE: typeof VISIBLE = [
   ["SELECT concat(rr_paid(), '') AS n", [["84"]]],
   ["SELECT id, email FROM rr_users USE INDEX (PRIMARY)", [[1, "a@example.test"]]],
+  ["SELECT u.email FROM (SELECT email FROM rr_users) AS u", [["a@example.test"]]],
+  [
+    "WITH c AS (SELECT id, email FROM rr_users) SELECT id, email AS ` mail` FROM c",
+    [[1, "a@example.test"]],
+  ],
+  ["SELECT id, length(email) AS size FROM rr_users", [[1, "[redacted]"]]],
 ];
 
 for (const engine of ["postgres", "mysql"] as const) {

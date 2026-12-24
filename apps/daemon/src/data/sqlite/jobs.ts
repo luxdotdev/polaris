@@ -23,7 +23,7 @@ export interface ReadJob {
 /** One table or view a read names, with a view's own SQL. */
 export interface NamedRelation {
   readonly name: string;
-  readonly columns: ReadonlyArray<{ readonly name: string }>;
+  readonly columns: ReadonlyArray<{ readonly name: string; readonly explicitOnly?: boolean }>;
   readonly definition?: string;
 }
 
@@ -41,6 +41,7 @@ export type SqliteJob = ReadJob | CatalogJob;
 export interface ReadOutput {
   readonly columns: ReadonlyArray<{ name: string; type: string }>;
   readonly rows: ReadonlyArray<ReadonlyArray<SqliteValue>>;
+  readonly width?: number;
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
@@ -163,9 +164,9 @@ function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation>
     const definition = row?.[2] === "view" ? text(row[1]) : null;
 
     const columns = db
-      .query("SELECT name FROM pragma_table_xinfo(?)")
+      .query("SELECT name, hidden FROM pragma_table_xinfo(?) ORDER BY cid")
       .values(name)
-      .map(([column]) => ({ name: String(column) }));
+      .map(([column, hidden]) => ({ name: String(column), explicitOnly: hidden === 1 }));
 
     if (columns.length === 0) return null;
     found.set(name, { name, columns, ...(definition === null ? undefined : { definition }) });
@@ -241,6 +242,7 @@ function finish(
     columns: names.map((name, i) => ({ name, type: (declared[i] ?? "").toLowerCase() })),
     rows: rows.slice(0, limit).map((row) => row.slice(0, 256)),
     clipped,
+    width,
     truncated: rows.length > limit || width > 256,
   };
 }

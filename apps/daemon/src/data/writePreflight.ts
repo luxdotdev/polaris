@@ -15,6 +15,22 @@ const unquote = (s: string) => (s.startsWith("`") ? s.slice(1, -1).replaceAll("`
 
 const READS = new Set(["UPDATE", "INTO", "FROM", "JOIN", "STRAIGHT_JOIN"]);
 
+const INSERT_MODIFIERS = new Set(["LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE"]);
+
+const inserts = (tokens: ReturnType<typeof sqlTokens>, i: number) =>
+  ["INSERT", "REPLACE"].includes(tokens[i]?.word ?? "") &&
+  !["(", "."].includes(tokens[i + 1]?.word ?? "") &&
+  tokens[i - 1]?.word !== ".";
+
+function insertTarget(tokens: ReturnType<typeof sqlTokens>, i: number) {
+  let at = i + 1;
+
+  while (INSERT_MODIFIERS.has(tokens[at]?.word ?? "")) at++;
+
+  // INTO is inspected in its own right.
+  return tokens[at]?.word === "INTO" || tokens[at] === undefined ? undefined : at;
+}
+
 const QUERIES = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
 
 const DDL = new Set(["CREATE", "TEMPORARY", "ALTER", "DROP", "TRUNCATE", "RENAME", "LOCK"]);
@@ -22,6 +38,8 @@ const DDL = new Set(["CREATE", "TEMPORARY", "ALTER", "DROP", "TRUNCATE", "RENAME
 /** Where the table read at a FROM, INTO, TABLE… starts; undefined at any other word or a query. */
 function tableAt(tokens: ReturnType<typeof sqlTokens>, i: number) {
   const { word } = tokens[i]!;
+
+  if (inserts(tokens, i)) return insertTarget(tokens, i);
 
   // `INSERT … TABLE t` reads t; `ALTER TABLE t` names the table it changes.
   if (word === "TABLE" ? DDL.has(tokens[i - 1]?.word ?? "") : !READS.has(word)) return undefined;
