@@ -15,7 +15,12 @@ import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
 import { closedNote } from "./closedViews.ts";
 import { mysqlRelations, postgresRelations, postgresTables } from "./readRelations.ts";
-import { hiddenByClosedViews, hiddenColumns, type ReadCatalog } from "./readVisibility.ts";
+import {
+  hiddenByClosedViews,
+  resultVisibility,
+  untracedNote,
+  type ReadCatalog,
+} from "./readVisibility.ts";
 
 const invalid = (message: string, fix: string) =>
   new DataError({ code: "E-DATA-SQL", message, fix });
@@ -235,12 +240,12 @@ async function credentialColumns(
     return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
   });
 
-  return {
-    columns: hiddenColumns(sql, raw.columns, mode, catalog, raw.width),
-    ...(hiddenByClosedViews(sql, raw.columns, mode, catalog)
-      ? { note: closedNote(catalog.closed ?? []) }
-      : undefined),
-  };
+  const { columns, untraced } = resultVisibility(sql, raw.columns, mode, catalog, raw.width);
+
+  if (hiddenByClosedViews(sql, raw.columns, mode, catalog))
+    return { columns, note: closedNote(catalog.closed ?? []) };
+
+  return untraced ? { columns, note: untracedNote } : { columns };
 }
 
 /** The result columns' origins that are tables; none when that can't be read either. */

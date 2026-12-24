@@ -196,6 +196,26 @@ const VISIBLE: ReadonlyArray<readonly [string, DataValue[][]]> = [
   ["SELECT rr_tidy(status) AS s FROM rr_orders WHERE id = 1", [["PAID"]]],
   ["SELECT total/**/t FROM rr_orders WHERE id = 1", [[40]]],
   ["WITH c(a, b) AS (SELECT id, status FROM rr_orders WHERE id = 1) SELECT b FROM c", [["paid"]]],
+  ["SELECT status FROM rr_orders JOIN (SELECT 1 AS id) b USING (id)", [["paid"]]],
+  ["SELECT status FROM rr_orders NATURAL JOIN (SELECT 1 AS id) b", [["paid"]]],
+  [
+    "SELECT status, max(total) AS highest FROM rr_orders GROUP BY status ORDER BY status",
+    [
+      ["open", 2],
+      ["paid", 40],
+    ],
+  ],
+  [
+    "SELECT status, max(status) OVER () AS highest FROM rr_orders ORDER BY id",
+    [
+      ["paid", "paid"],
+      ["open", "paid"],
+    ],
+  ],
+  [
+    "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 2) SELECT concat('', n) FROM c ORDER BY n",
+    [["1"], ["2"]],
+  ],
 ];
 
 const PG_VISIBLE: typeof VISIBLE = [
@@ -222,7 +242,8 @@ const MYSQL_VISIBLE: typeof VISIBLE = [
     "WITH c AS (SELECT id, email FROM rr_users) SELECT id, email AS ` mail` FROM c",
     [[1, "a@example.test"]],
   ],
-  ["SELECT id, length(email) AS size FROM rr_users", [[1, "[redacted]"]]],
+  ["SELECT `O`.`STATUS` AS `État` FROM rr_orders `O` WHERE id = 1", [["paid"]]],
+  ["SELECT 'literal' AS label, IF(NOW() IS NULL, 'no', 'yes') AS clock", [["literal", "yes"]]],
 ];
 
 for (const engine of ["postgres", "mysql"] as const) {
@@ -260,14 +281,16 @@ for (const engine of ["postgres", "mysql"] as const) {
       });
 
       /** The rows with their hidden columns masked, as the queries service masks them. */
-      const read = async (sql: string) => {
-        const { rows, columns, hidden } = await executeRead(
+      const read = async (sql: string, explain = false) => {
+        const { rows, columns, hidden, hiddenNote } = await executeRead(
           pools,
           { source, connection, sql, limit: 200, redact: true },
           new AbortController().signal
         );
 
         expect(hidden?.length, sql).toBe(columns.length);
+
+        if (explain) expect(hiddenNote).toContain("Select the columns you need directly");
 
         return rows.map((row) =>
           row.map((cell, i) =>
@@ -295,6 +318,11 @@ for (const engine of ["postgres", "mysql"] as const) {
           ...(engine === "postgres" ? PG_VISIBLE : MYSQL_VISIBLE),
         ])
           expect(await read(sql), sql).toEqual(rows);
+
+        if (engine === "mysql") {
+          const sql = "SELECT id, length(email) AS size FROM rr_users";
+          expect(await read(sql, true)).toEqual([[1, "[redacted]"]]);
+        }
       } finally {
         for (const statement of [...ENGINE_DROP[engine], ...DROP]) await admin.unsafe(statement);
         await pools.close();

@@ -332,6 +332,30 @@ test("an agent's read hides a credential behind a union, an alias or a view; the
         yield* rows("SELECT * FROM item_names WHERE name = 'item 1' UNION ALL SELECT 'x' AS name")
       ).toEqual([["item 1"], ["x"]]);
 
+      const computed = yield* queries.query({
+        ...agent,
+        sql: "SELECT id, length(email) AS size FROM users",
+      });
+
+      expect(computed.rows).toEqual([[1, "[redacted]"]]);
+      expect(computed.hiddenNote).toContain("Select the columns you need directly");
+
+      for (const sql of [
+        "SELECT x FROM (SELECT 7 AS x) a NATURAL JOIN (SELECT 7 AS x) b",
+        "SELECT x FROM (SELECT 7 AS x) a JOIN (SELECT 7 AS x) b USING (x)",
+        "SELECT max(n) OVER () FROM (SELECT 7 AS n)",
+        "WITH RECURSIVE c(n) AS (SELECT 6 UNION ALL SELECT n + 1 FROM c WHERE n < 7) SELECT max(n) FROM c",
+        'SELECT "Ä" FROM (SELECT 7 AS "Ä")',
+      ])
+        expect(yield* rows(sql), sql).toEqual([[7]]);
+
+      const explained = yield* queries.query({ ...agent, sql: "EXPLAIN SELECT 7" });
+      expect(explained.rows.length).toBeGreaterThan(0);
+      expect(explained.hiddenNote).toBeUndefined();
+      expect(yield* rows("SELECT name FROM pragma_table_info('items') WHERE name = 'id'")).toEqual([
+        ["id"],
+      ]);
+
       const described = yield* queries.describe({
         ...agent,
         tool: "describe",

@@ -14,7 +14,7 @@ import {
   wholeRow,
 } from "./readShape.ts";
 import type { Closed } from "./closedViews.ts";
-import { hiddenFromOrigins, ReadOrigins } from "./readOrigins.ts";
+import { ReadOrigins, untracedResult, visibilityFromOrigins } from "./readOrigins.ts";
 import { fromSyntax, readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 import { credentialColumn, credentialTable } from "./writeRedaction.ts";
 
@@ -171,7 +171,7 @@ export class Credentials {
             tokens,
             relation.columns.map((col) => col.name),
             { view: relation, depth }
-          );
+          ).columns;
 
     const all = new Set([...named, ...names.filter((_, i) => hidden[i])]);
     this.#hidden.set(relation, all);
@@ -194,7 +194,8 @@ export class Credentials {
   ) {
     const { view, depth = 0, width = names.length } = options ?? {};
 
-    if (tokens === undefined || this.#catalog?.unlisted === true) return names.map(() => true);
+    if (tokens === undefined || this.#catalog?.unlisted === true)
+      return untracedResult(names.length);
     const catalog = this.#catalog;
 
     const risk =
@@ -205,10 +206,12 @@ export class Credentials {
         (relation) => relation !== view && this.of(relation, depth + 1).size > 0
       );
 
-    if (!risk && catalog !== undefined) return names.map(() => false);
+    if (!risk && catalog !== undefined) return { columns: names.map(() => false), untraced: false };
     const traced = this.#origins?.trace(tokens, (relation) => this.of(relation, depth + 1), view);
 
-    return width === names.length ? hiddenFromOrigins(names, traced) : names.map(() => true);
+    return width === names.length
+      ? visibilityFromOrigins(names, traced)
+      : untracedResult(names.length);
   }
 
   /** A credential may reach a column that the statement gives another name or no name. */
@@ -295,25 +298,14 @@ const hiddenByOrigin = (relation: ReadRelation, column: ReadColumn, credentials:
   );
 };
 
-/** For each result column, whether to hide its values; without a catalog, from the SQL alone. */
-export const hiddenColumns = (
-  sql: string,
+function postgresVisibility(
+  tokens: Tokens | undefined,
   columns: ReadonlyArray<ReadColumn>,
   mode: ReadMode,
-  catalog?: ReadCatalog,
-  width = columns.length
-): ReadonlyArray<boolean> => {
-  const tokens = readTokens(sql, mode);
-  const credentials = new Credentials(catalog, mode);
-
+  credentials: Credentials,
+  catalog: ReadCatalog | undefined
+) {
   if (tokens === undefined) return columns.map(() => true);
-
-  if (mode.engine !== "postgres")
-    return credentials.withoutOrigins(
-      tokens,
-      columns.map((col) => col.name),
-      { width }
-    );
 
   if (catalog === undefined || catalog.unlisted === true) {
     const hidden = hiddenByTokens(
@@ -337,7 +329,38 @@ export const hiddenColumns = (
 
     return relation === undefined ? spreads : hiddenByOrigin(relation, column, credentials);
   });
+}
+
+export const untracedNote =
+  "Some values are [redacted] because Polaris couldn't trace them to safe columns. Select the columns you need directly from a table or view the database user can see.";
+
+export const resultVisibility = (
+  sql: string,
+  columns: ReadonlyArray<ReadColumn>,
+  mode: ReadMode,
+  catalog?: ReadCatalog,
+  width = columns.length
+) => {
+  const tokens = readTokens(sql, mode);
+  const credentials = new Credentials(catalog, mode);
+
+  if (mode.engine === "postgres")
+    return {
+      columns: postgresVisibility(tokens, columns, mode, credentials, catalog),
+      untraced: false,
+    };
+
+  return credentials.withoutOrigins(
+    tokens,
+    columns.map((col) => col.name),
+    { width }
+  );
 };
+
+/** For each result column, whether to hide its values. */
+export const hiddenColumns = (
+  ...args: Parameters<typeof resultVisibility>
+): ReadonlyArray<boolean> => resultVisibility(...args).columns;
 
 /** Whether a column is hidden only because a view it may come from can't be traced. */
 export const hiddenByClosedViews = (

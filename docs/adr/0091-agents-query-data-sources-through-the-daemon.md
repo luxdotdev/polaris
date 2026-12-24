@@ -140,7 +140,7 @@ Implementation and limits: [Data README, Writes](../../apps/daemon/src/data/READ
 - F5: revocation removes rules; Local write policy never supplies Remote defaults.
 - F6: complete key or row-image hashes bind drift independently of display caps; INSERT excludes database-filled columns and retains explicit values.
 - F7: upserts join ENG-669's refused forms; primary-key assignments are checked over the statement and case-insensitively on MySQL.
-- F8: MySQL statements and trigger dependencies stay within the approved database. Preflight inspects `INSERT` and `REPLACE` targets after their modifiers, even without `INTO` (V-528). PostgreSQL schema qualification remains allowed.
+- F8: MySQL statements and trigger dependencies stay within the approved database. Preflight inspects `INSERT` and `REPLACE` targets after their modifiers, even without `INTO` (V-528). An empty trigger catalog cannot prove a table has no triggers: MySQL omits them when the login lacks `TRIGGER`. Preflight requires an explicit grant in `SHOW GRANTS`; it does not infer roles or interpret partial revokes of `TRIGGER`. PostgreSQL schema qualification remains allowed.
 - F9: credential columns and shared-scrubber values are redacted before capped rows reach events or Clients.
 - F10: the spec models preflight, not-previewed triggers, identity drift and unknown; replay checks recorded events, projection, Query Log and database observations.
 - F11: grid grouping uses typed keys and actual matched identities to reject coercion duplicates.

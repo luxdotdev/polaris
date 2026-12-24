@@ -11,6 +11,8 @@ const Triggers = Schema.Array(Schema.Struct({ body: Schema.String }));
 
 const Names = Schema.Array(Schema.Struct({ name: Schema.String }));
 
+const GrantRows = Schema.Array(Schema.Tuple([Schema.String]));
+
 const unquote = (s: string) => (s.startsWith("`") ? s.slice(1, -1).replaceAll("``", "`") : s);
 
 const READS = new Set(["UPDATE", "INTO", "FROM", "JOIN", "STRAIGHT_JOIN"]);
@@ -89,6 +91,39 @@ function mysqlReferences(sql: string, source: DataSource, mode: LexicalMode) {
   });
 }
 
+function triggerGrant(statement: string, mode: LexicalMode) {
+  const tokens = sqlTokens(statement, mode);
+  const on = tokens.findIndex(({ word }) => word === "ON");
+
+  if (on < 0 || !tokens.slice(1, on).some(({ word }) => word === "TRIGGER" || word === "ALL"))
+    return undefined;
+  const verb = tokens[0]?.word;
+
+  if (verb === "REVOKE") return { revoked: true } as const;
+
+  if (verb !== "GRANT" || tokens[on + 2]?.word !== "." || tokens[on + 4]?.word !== "TO")
+    return undefined;
+  const schema = tokens[on + 1]!.raw;
+  const table = tokens[on + 3]!.raw;
+
+  return { revoked: false, schema, table } as const;
+}
+
+async function triggerAccess(tx: TransactionSQL, mode: LexicalMode) {
+  const rows = Schema.decodeUnknownSync(GrantRows)(await tx`SHOW GRANTS FOR CURRENT_USER`.values());
+  const grants = rows.flatMap(([grant]) => triggerGrant(grant, mode) ?? []);
+  const revoked = grants.some((grant) => grant.revoked);
+
+  return (schema: string, table: string) =>
+    !revoked &&
+    grants.some(
+      (grant) =>
+        !grant.revoked &&
+        (grant.schema === "*" || unquote(grant.schema) === schema) &&
+        (grant.table === "*" || unquote(grant.table) === table)
+    );
+}
+
 async function mysqlPreflight(
   tx: TransactionSQL,
   sql: string,
@@ -96,6 +131,7 @@ async function mysqlPreflight(
   mode: LexicalMode
 ) {
   const queue = mysqlReferences(sql, source, mode);
+  const mayInspectTriggers = await triggerAccess(tx, mode);
   const visited = new Set<string>();
   let hasTriggers = false;
 
@@ -116,6 +152,12 @@ async function mysqlPreflight(
 
     if (!tables.length)
       throw writeError("Every table touched by a write or its triggers must use InnoDB.");
+
+    if (!mayInspectTriggers(source.database, table))
+      throw writeError(
+        "Polaris can't verify that this MySQL user can see all triggers on a table the write touches.",
+        "Use a database user with a direct TRIGGER grant on the touched tables, or run the write in your database client."
+      );
 
     const triggers = Schema.decodeUnknownSync(Triggers)(
       await tx`SELECT ACTION_STATEMENT AS body FROM information_schema.TRIGGERS

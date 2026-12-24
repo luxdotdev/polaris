@@ -15,7 +15,7 @@ import { childEnv } from "../../service/childEnv.ts";
 import { isEmbeddedPath } from "../../platform/detect.ts";
 import type { CatalogJob, CatalogOutput, ReadJob, ReadOutput, SqliteValue } from "./jobs.ts";
 import { ChildFailure } from "./protocol.ts";
-import { hiddenColumns } from "../readVisibility.ts";
+import { resultVisibility, untracedNote } from "../readVisibility.ts";
 
 const childCommand = (): ReadonlyArray<string> =>
   isEmbeddedPath(import.meta.path)
@@ -249,10 +249,21 @@ export function sqliteParams(params: ReadonlyArray<DataValue>): SqliteValue[] {
   });
 }
 
-const sqliteHidden = (sql: string, { columns, relations, width }: ReadOutput) =>
-  relations == null
-    ? columns.map(() => true)
-    : hiddenColumns(sql, columns, { engine: "sqlite" }, { relations }, width);
+function sqliteVisibility(sql: string, { columns, relations, width }: ReadOutput) {
+  if (relations === undefined) return undefined;
+
+  if (relations === null) return { hidden: columns.map(() => true), hiddenNote: untracedNote };
+
+  const { columns: hidden, untraced } = resultVisibility(
+    sql,
+    columns,
+    { engine: "sqlite" },
+    { relations },
+    width
+  );
+
+  return untraced ? { hidden, hiddenNote: untracedNote } : { hidden };
+}
 
 export const sqliteRead = (
   file: string,
@@ -280,11 +291,9 @@ export const sqliteRead = (
         input.redact === true
       );
 
-      const { relations } = output;
-
       return {
         ...decodeSqliteRead(output),
-        ...(relations === undefined ? undefined : { hidden: sqliteHidden(input.sql, output) }),
+        ...sqliteVisibility(input.sql, output),
       };
     },
     catch: (error) =>

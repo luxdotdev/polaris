@@ -16,6 +16,7 @@ type Engine = "mysql" | "sqlite";
 interface Origin {
   readonly name?: string | undefined;
   readonly safe: boolean;
+  readonly untraced?: boolean | undefined;
   readonly explicitOnly?: boolean | undefined;
   /** The engine may spell an unaliased expression differently inside a derived table. */
   readonly displayOnly?: boolean;
@@ -42,7 +43,7 @@ interface Binding {
   readonly schema: string | undefined;
 }
 
-const UNKNOWN: Origin = { safe: false };
+const UNKNOWN: Origin = { safe: false, untraced: true };
 
 const WIDTH = 4096;
 
@@ -61,10 +62,25 @@ function mysqlLabel(label: string) {
 const sameOutput = (actual: string, expected: string | undefined) =>
   expected !== undefined && fold(actual) === fold(expected);
 
-export const hiddenFromOrigins = (names: ReadonlyArray<string>, columns: Origins | undefined) =>
-  names.length !== columns?.length
-    ? names.map(() => true)
-    : names.map((name, i) => !columns[i]!.safe || !sameOutput(name, columns[i]!.name));
+export const untracedResult = (width: number) => ({
+  columns: Array.from({ length: width }, () => true),
+  untraced: width > 0,
+});
+
+export function visibilityFromOrigins(names: ReadonlyArray<string>, origins: Origins | undefined) {
+  if (names.length !== origins?.length) return untracedResult(names.length);
+  let untraced = false;
+
+  const columns = names.map((name, i) => {
+    const origin = origins[i]!;
+    const agrees = sameOutput(name, origin.name);
+    untraced ||= !agrees || origin.untraced === true;
+
+    return !agrees || !origin.safe;
+  });
+
+  return { columns, untraced };
+}
 
 /** A duplicate name is not a usable origin, even when the first matching column is safe. */
 function unique<V>(map: Map<string, V | null>, name: string, value: V) {
@@ -193,7 +209,8 @@ function argument(fn: ReadToken, args: Tokens) {
 function expression(tokens: Tokens, scope: Scope): Origin {
   const path = pathOf(tokens);
 
-  if (path !== undefined) return { name: path.at(-1), safe: scope.column(path)?.safe === true };
+  if (path !== undefined)
+    return { ...(scope.column(path) ?? UNKNOWN), name: path.at(-1), explicitOnly: false };
 
   if (!symbol(tokens[1], "(") || !symbol(tokens.at(-1), ")")) return UNKNOWN;
   const args = tokens.slice(2, -1);
@@ -203,13 +220,14 @@ function expression(tokens: Tokens, scope: Scope): Origin {
     return { name: "count(*)", safe: true, displayOnly: true };
   const arg = argument(fn, args);
 
-  return arg === undefined
-    ? UNKNOWN
-    : {
-        name: `${fn.lower}(${arg.join(".")})`,
-        safe: scope.column(arg)?.safe === true,
-        displayOnly: true,
-      };
+  if (arg === undefined) return UNKNOWN;
+
+  return {
+    ...(scope.column(arg) ?? UNKNOWN),
+    name: `${fn.lower}(${arg.join(".")})`,
+    displayOnly: true,
+    explicitOnly: false,
+  };
 }
 
 function itemOrigin(item: Tokens, scope: Scope, engine: Engine): Origin {
@@ -223,7 +241,7 @@ function itemOrigin(item: Tokens, scope: Scope, engine: Engine): Origin {
 
   if (!explicit && (body.name === undefined || word(last, "isnull", "notnull"))) return UNKNOWN;
 
-  return { name: engine === "mysql" ? mysqlLabel(label) : label, safe: body.safe };
+  return { ...body, name: engine === "mysql" ? mysqlLabel(label) : label, displayOnly: false };
 }
 
 function starSources(item: Tokens, scope: Scope) {
@@ -271,7 +289,11 @@ function project(items: Select["items"], scope: Scope, engine: Engine): Origins 
 function combine(first: Origins, next: Origins | undefined): Origins | undefined {
   if (next?.length !== first.length) return undefined;
 
-  return first.map((origin, i) => ({ name: origin.name, safe: origin.safe && next[i]!.safe }));
+  return first.map((origin, i) => ({
+    ...origin,
+    safe: origin.safe && next[i]!.safe,
+    untraced: origin.untraced || next[i]!.untraced,
+  }));
 }
 
 export class ReadOrigins {
@@ -346,7 +368,7 @@ export class ReadOrigins {
         columns === undefined
           ? this.derived(output)
           : output?.length === columns.length
-            ? output.map((col, i) => ({ name: columns[i], safe: col.safe }))
+            ? output.map((col, i) => ({ ...col, name: columns[i], displayOnly: false }))
             : undefined;
 
       named.set(fold(cte.name), origins);
