@@ -67,7 +67,8 @@ const commandsAction = (text: string): ActionItem => ({
   aliases: [],
 });
 
-const ranked = (items: ReadonlyArray<MissionItem>, text: string) => {
+/** The rows every word of `text` matches, best first; all of them, as they are, without text. */
+export const ranked = (items: ReadonlyArray<MissionItem>, text: string) => {
   if (text === "") return items;
 
   return items

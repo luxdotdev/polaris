@@ -22,12 +22,17 @@ can feel magical, but nobody can say why a row is where it is, and it reorders u
 1. **One registry of places** in the Desktop App: each place has an id, a name, aliases, when it
    is visible and how it is opened. Mission Control, the sidebar's Settings list and deep links
    all read it. Commands stay in the Command Palette's registry; `>` in Mission Control hands the
-   query to it.
+   query to it. What Review holds (pull requests, and the open Review's files and findings) is one
+   of its kinds, `review`, built from Review's own stores as they change (ENG-1365): listing it
+   asks no Host or GitHub, so a pull request shows only once Review has read it.
 2. **Fixed sections, in a fixed order**, before anything is typed: Needs you, Finished (Unseen
    sessions, ADR 0140), Recent, Frequent, Working. Each is capped and hidden when empty; the
    order never blends. With a query, fuzzy ranking applies inside each kind, Needs You first.
 3. **Stable rows.** Results that arrive late never move the focused row or any row still present;
    only rows that left are replaced. Hover takes focus only after the pointer moves.
+4. **Tab looks inside** a Lead, a session (its Turns and changed files) and a Workspace (its
+   sessions and Worktrees), one level at a time (ENG-1370). A session's Turns come over its
+   ordinary feed, open only while inside it. There is no prefix for sessions or files.
 
 ## Considered
 

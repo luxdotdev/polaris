@@ -79,7 +79,10 @@ export const isWorkerSession = (item: MissionItem, workers: ReadonlySet<string>)
   item.kind === "session" && workers.has(item.sessionId);
 
 const isRow = (workers: ReadonlySet<string>) => (item: MissionItem) =>
-  (item.kind === "session" || item.kind === "lead" || item.kind === "place") &&
+  (item.kind === "session" ||
+    item.kind === "lead" ||
+    item.kind === "place" ||
+    item.kind === "review") &&
   !isWorkerSession(item, workers);
 
 /** Needs you · Finished · Recent · Frequent · Working, capped, empty ones left out. */

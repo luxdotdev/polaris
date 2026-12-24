@@ -1055,6 +1055,14 @@ The sidebar's second view, across all machines. Each waiting session is a `card`
   2. **IN PLAY**: at most 4 Tasks, ordered needs you, in review, blocked, working, each with the Constellation tab's rail glyph, mono id, title and state word ("asks you", "handed to you", "in review", "blocked" with "← R3"). The rest folds into one `text-subtle` line: "+ 2 in review · 14 working · 2 blocked".
   3. **GROUPS**: at most 3 lines, ranked by what needs attention. Each line is a 40px segmented bar, the group name and Task count, and a tally on the right. A Loop is one line: "↻ name round 2 of 3" with its open-Severity badge ("● 1 Medium"). Then "+ 4 groups, 58 done".
   4. Below the well, the pending question ("B2 ASKS YOU · BLOCKING" and its text), then Answer B2 ⌘↵ (primary), Open lead ↵ and Tasks tab.
+- **Review (ENG-1365).** With a query, what Review holds is one more kind: its pull requests ("#42 · acme/widgets", the author in the meta lane), and the open Review's findings ("path:line", the Severity's word) and files (their folder, "in review"). At most 5 of each show. They come from Review's own lists, so none shows before Review has read it. ↵ opens the pull request, or the diff at the file or finding. They never get a section of their own or count in Needs you; one opened from here can show in Recent.
+- **Inside a session or workspace (ENG-1370).** Tab looks inside either, as it does for a Lead.
+  - The chip is `✦ Retry webhooks ›` for a session, with its Celestial, and `# atlas ›` for a workspace. The placeholders are "Find a turn or file in this session" and "Find a session or worktree in this workspace".
+  - A session lists TURNS, newest first, then CHANGED FILES, each at the last turn that changed it. ↵ on a turn goes to it in the session and ⌘↵ opens it in Review; ↵ on a file opens Review at that turn and file.
+  - A workspace lists SESSIONS, needs you first, then WORKTREES by branch, without its main checkout or a worker's. ↵ on a worktree opens its session, or the workspace when it has none.
+  - Tab goes on from a workspace into one of its sessions or Leads, with a chip for each level. ⇧Tab, Esc and ⌫ on an empty field go back one level, to the query and row Tab was pressed on.
+  - Typing filters each group, and the group with the best match comes first.
+  - Each group shows at most 50 rows and counts the rest in its heading. The list says "Reading this session…" until the turns arrive, and "Connect the host to look inside this session" while its host is away.
 - **Drill-in (MC4-C2).** Tab on a Lead looks inside it.
   - The prompt gains a breadcrumb chip `✦ Billing v2 rollout ›` and the placeholder "Find a task in this constellation".
   - The list is the Constellation tab's rail tree at this card's size (see Constellation): the progress strip, groups with their counts, parents nested, Gates, and a Loop as its well with the Round stepper, the exit condition and the open Severity.
