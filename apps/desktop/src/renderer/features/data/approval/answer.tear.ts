@@ -273,7 +273,11 @@ const answer = (app: App, a: Extract<Act, { op: "answer" }>): Reply => {
   };
 
   // decide() dispatches before it awaits: a new call is an answer it sent.
-  app.decided.push(decide(target, decisionOf(a.answer), a.path === "auto"));
+  app.decided.push(
+    a.path === "inbox" && a.answer === "approved"
+      ? approve(target)
+      : decide(target, decisionOf(a.answer), a.path === "auto")
+  );
   const call = app.calls.length > before ? app.calls.at(-1) : undefined;
 
   return {
@@ -616,6 +620,9 @@ const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) =>
 
   if (r.path === "auto" && r.sent)
     expect(r.remember, `an-answer-for-the-user-leaves-no-rule:${r.name}`).toEqual(false);
+
+  if (r.path === "inbox" && r.sent)
+    expect(r.remember, `an-approve-that-shows-no-scope-leaves-no-rule:${r.name}`).toEqual(false);
 
   if (r.sent)
     state.records[r.name] = {

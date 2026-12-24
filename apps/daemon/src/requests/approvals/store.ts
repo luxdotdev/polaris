@@ -50,7 +50,7 @@ export class OriginApprovalStore {
           Match.tag("ApprovalResolved", ({ requestId, decision }) =>
             Match.value(decision).pipe(
               Match.tag("Allow", ({ remember, originScope }) =>
-                this.allowed(requestId, originScope ?? "reads", remember)
+                this.allowed(requestId, originScope, remember)
               ),
               Match.tag("Deny", ({ reason }) =>
                 this.denied(requestId, reason ?? "The user denied this origin.")
@@ -69,11 +69,22 @@ export class OriginApprovalStore {
   private opened(request: ApprovalRequest) {
     if (!request.origin) return;
     this.db
-      .query("INSERT OR IGNORE INTO origin_approval_requests VALUES (?,?,?,'pending',NULL,NULL)")
-      .run(request.id, request.sessionId, request.origin.origin);
+      .query("INSERT OR IGNORE INTO origin_approval_requests VALUES (?,?,?,'pending',?,NULL)")
+      .run(
+        request.id,
+        request.sessionId,
+        request.origin.origin,
+        request.origin.write ? "reads-and-writes" : "reads"
+      );
   }
 
-  private allowed(id: string, scope: OriginScope, remember: boolean) {
+  /**
+   * An Allow without a scope, from a place that showed none: once, it lets go what its card asked
+   * (a pending row's `scope`); remembered, it is reads only.
+   */
+  private allowed(id: string, asked: OriginScope | undefined, remember: boolean) {
+    const scope = asked ?? (remember ? "reads" : (this.row(id)?.scope ?? "reads"));
+
     const row = this.db
       .query<{ origin: string }, [string, string]>(
         "UPDATE origin_approval_requests SET status='approved',scope=? WHERE id=? AND status='pending' RETURNING origin"

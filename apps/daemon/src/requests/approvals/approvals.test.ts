@@ -199,6 +199,36 @@ test("allow once lets the waiting Send through once", () =>
     })
   ));
 
+// A phone, a notification or an Extension shows no scope, so its Allow names none (V-382).
+test("an Allow once with no scope lets go the Send its card showed, and no other kind", () =>
+  run(
+    Effect.gen(function* () {
+      const once = ApprovalDecision.cases.Allow.make({ remember: false });
+      const write = (yield* send("POST"))!;
+      yield* respond(write, once);
+      expect(yield* (yield* OriginApprovals).awaitApproval(write, true, 0)).toEqual({
+        status: "approved",
+      });
+      expect(yield* send("POST", undefined, write)).toBeUndefined();
+
+      const read = (yield* send("GET"))!;
+      yield* respond(read, once);
+      expect(yield* send("POST", undefined, read)).toBeDefined();
+      expect(yield* (yield* OriginApprovals).rules).toEqual([]);
+    })
+  ));
+
+test("a remembered Allow with no scope covers reads only", () =>
+  run(
+    Effect.gen(function* () {
+      const id = (yield* send("POST"))!;
+      yield* respond(id, ApprovalDecision.cases.Allow.make({ remember: true }));
+      expect(yield* (yield* OriginApprovals).rules).toEqual([
+        { origin: `${API}:443`, scope: "reads" },
+      ]);
+    })
+  ));
+
 test("a deny answers the Send with its reason and isn't remembered", () =>
   run(
     Effect.gen(function* () {

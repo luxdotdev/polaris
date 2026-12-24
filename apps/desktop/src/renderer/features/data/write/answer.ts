@@ -8,6 +8,7 @@ import { Data, Option } from "effect";
 import { useSyncExternalStore } from "react";
 import type { WriteOutcome } from "../../../store/sessionModel.ts";
 import { decide } from "../../needs-you/respond.ts";
+import { isDenyShown } from "./deny.ts";
 
 /** Why an answer didn't reach the Daemon: it refused (already toasted) or the send threw. */
 export type AnswerError = "refused" | "rejected";
@@ -38,6 +39,16 @@ export const answerWrite = (
 export const forgetAnswer = (key: string) => {
   sentAs.delete(key);
   answers.forget(key);
+};
+
+/**
+ * Requests that left pending with no card shown to do it: their answers go, a Deny's reason with
+ * them (V-393). One in flight stays until its reply; a mounted card keeps its own until the outcome.
+ */
+export const forgetLeftAnswers = (pending: ReadonlySet<string>) => {
+  for (const key of sentAs.keys())
+    if (!pending.has(key) && !isDenyShown(key) && answers.get(key).value !== "pending")
+      forgetAnswer(key);
 };
 
 /** The answer in flight for `key`: Run, Deny, or none. */

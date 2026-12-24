@@ -29,7 +29,7 @@ let next = 0;
 const fresh = (origin: OriginApproval = STAGING_POST) =>
   fixtureOriginApproval(FIXTURE_SESSION, `r-origin-${++next}`, origin);
 
-const card = (request: ApprovalRequest) => (
+const card = (request: ApprovalRequest, theirs = false) => (
   <OriginApprovalCard
     hostKey="local"
     request={request}
@@ -37,6 +37,7 @@ const card = (request: ApprovalRequest) => (
     who="Fix overdue totals"
     turn={12}
     hostLabel="Vega Studio"
+    theirs={theirs}
   />
 );
 
@@ -139,12 +140,28 @@ test("the thread's card and Requests' share the scope, and answering one settles
   );
 });
 
-test("the inbox and hover cards offer no Always allow, and Approve sends what the send needs", () => {
+// The card remembers; a place without its scope allows this send alone (V-382).
+test("the inbox and hover cards offer no Always allow, and Approve allows only what the send needs", () => {
   expect(offersAlwaysAllow(fresh(), false)).toBe(false);
-  expect(allowFor("no-origin-scope-chosen", fresh(), false)).toEqual(
-    Decisions.Allow({ remember: true, originScope: "reads-and-writes" })
+  expect(allowFor(fresh(), true)).toEqual(
+    Decisions.Allow({ remember: false, originScope: "reads-and-writes" })
   );
-  expect(allowFor("no-origin-scope-chosen", fresh(STAGING_GET), false)).toEqual(
-    Decisions.Allow({ remember: true, originScope: "reads" })
+  expect(allowFor(fresh(STAGING_GET), false)).toEqual(
+    Decisions.Allow({ remember: false, originScope: "reads" })
+  );
+});
+
+test("on a Host shared with you it allows this send once, with no scope to pick", async () => {
+  render(card(fresh(), true));
+
+  expect(screen.queryAllByRole("radio")).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  await waitFor(() =>
+    expect(decisions()).toEqual([
+      Decisions.Allow({ remember: false, originScope: "reads-and-writes" }),
+    ])
+  );
+  expect(screen.getByTestId("origin-approval-settled").textContent).toBe(
+    "Allowed once. The next send asks again."
   );
 });

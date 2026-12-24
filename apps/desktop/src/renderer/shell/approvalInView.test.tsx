@@ -103,7 +103,7 @@ const answered = () =>
         : []
     );
 
-test("⌘⇧A answers the card the user is in, with the scope it shows (F4)", async () => {
+test("⌘⇧A allows the card the user is in once, whatever scope it holds (F4, V-382)", async () => {
   const [first, second] = requests(2);
 
   if (first === undefined || second === undefined) throw new Error("two requests");
@@ -119,9 +119,7 @@ test("⌘⇧A answers the card the user is in, with the scope it shows (F4)", as
 
   expect(commands.run("approval.approve")).toBe(true);
   await waitFor(() =>
-    expect(answered()).toEqual([
-      [second.id, Decisions.Allow({ remember: true, dataScope: "server" })],
-    ])
+    expect(answered()).toEqual([[second.id, Decisions.Allow({ remember: false })]])
   );
 });
 
@@ -150,7 +148,7 @@ test("⌘⇧A answers the focused owner even when two cards share a request id",
       Commands.RespondToApproval({
         sessionId: child.sessionId,
         requestId: child.id,
-        decision: Decisions.Allow({ remember: true, dataScope: "target" }),
+        decision: Decisions.Allow({ remember: false }),
       }),
     ])
   );
@@ -209,7 +207,7 @@ test("with several pending and none in view, ⌘⇧A answers none", async () => 
   expect(answered()).toEqual([]);
 });
 
-test("the only one pending is answered from anywhere, as its card would (default: this database)", async () => {
+test("the only one pending is answered from anywhere, once", async () => {
   const [only] = requests(1);
 
   if (only === undefined) throw new Error("one request");
@@ -217,8 +215,6 @@ test("the only one pending is answered from anywhere, as its card would (default
 
   commands.run("approval.approve");
   await waitFor(() =>
-    expect(answered()).toEqual([
-      [only.id, Decisions.Allow({ remember: true, dataScope: "target" })],
-    ])
+    expect(answered()).toEqual([[only.id, Decisions.Allow({ remember: false })]])
   );
 });

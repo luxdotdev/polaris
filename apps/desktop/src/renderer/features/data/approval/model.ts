@@ -102,6 +102,9 @@ export const scopeNote = (target: DataSourceTarget, scope: DataScope) =>
 /** "Remembered on Vega Studio": an approval lives on the Host that holds the connection. */
 export const rememberedOn = (hostLabel: string) => `Remembered on ${hostLabel}`;
 
+/** On a Host shared with you, where only its owner allows more than one request. */
+export const TEAMMATE_REMEMBERED = "Only the owner can always allow it";
+
 export const DATA_APPROVAL_FOOTNOTE =
   "Reads only. Writes stay off until you allow them for this data source. Agents never see the password.";
 

@@ -91,6 +91,7 @@ export const originNote = (target: OriginApproval) =>
 
 export const ORIGIN_SETTLED = {
   approved: "Approved. Agents can send to it now.",
+  once: "Allowed once. The next send asks again.",
   denied: "Denied. The agent's send didn't go.",
 } as const;
 

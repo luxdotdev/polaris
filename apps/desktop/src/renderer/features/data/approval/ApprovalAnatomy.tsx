@@ -108,6 +108,8 @@ export interface ApprovalFrameProps {
   readonly problem?: string | null;
   readonly onDeny: () => void;
   readonly onApprove: () => void;
+  /** "Allow once" where Approve leaves nothing on the Host. */
+  readonly approveLabel?: string;
   /** The `data-testid` prefix: `<p>`, `<p>-approve`, `<p>-settled`. */
   readonly testId: string;
   readonly shownRef: Ref<HTMLElement>;
@@ -123,6 +125,7 @@ export const ApprovalFrame = ({
   problem = null,
   onDeny,
   onApprove,
+  approveLabel = "Approve",
   testId,
   shownRef,
   children,
@@ -172,7 +175,7 @@ export const ApprovalFrame = ({
             onClick={onApprove}
             data-testid={`${testId}-approve`}
           >
-            Approve
+            {approveLabel}
           </Button>
         </>
       ) : (
