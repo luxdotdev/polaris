@@ -1,68 +1,66 @@
-/** A new session's drafts as data: one store key per Host and Workspace, written after a pause. */
-import { storeKey } from "../runtime/storeKey.ts";
+/** A new session's drafts as data: one per Host and Workspace, written after a pause. */
 import type { Target } from "./model.ts";
-
-const PREFIX = "polaris.newSession.draft";
 
 /** Typing pauses this long before the draft is written. */
 export const SAVE_DELAY_MS = 500;
 
 export interface DraftStore {
-  readonly load: (key: string) => Promise<string | null>;
-  /** Empty text forgets the key. */
-  readonly save: (key: string, text: string) => Promise<void>;
+  /** This place's draft; null without one. */
+  readonly load: (target: Target) => Promise<string | null>;
+  /** Empty text forgets this place's draft. */
+  readonly save: (target: Target, text: string) => Promise<void>;
 }
 
-/** The store key of a Host and Workspace's draft. */
-export const draftKey = (target: Target): string =>
-  storeKey(PREFIX, target.hostId, target.workspaceId);
+/** A place's whole ids as one string, which no other place shares. */
+export const placeKey = ({ hostId, workspaceId }: Target): string =>
+  JSON.stringify([hostId, workspaceId]);
 
 export interface DraftWriter {
-  /** Writes `text` under `key` once typing pauses; a pending write to another key goes first. */
-  readonly write: (key: string, text: string) => void;
+  /** Writes `text` as `target`'s once typing pauses; a pending write to another place goes first. */
+  readonly write: (target: Target, text: string) => void;
   /** Writes what is pending now. */
   readonly flush: () => Promise<void>;
-  /** Drops a pending write to `key` and forgets its draft. */
-  readonly clear: (key: string) => Promise<void>;
+  /** Drops a pending write to `target` and forgets its draft. */
+  readonly clear: (target: Target) => Promise<void>;
 }
 
 /** `onSaved` hears each write that landed, with the text it wrote. */
 export const draftWriter = (
   store: DraftStore,
-  onSaved: (key: string, text: string) => void,
+  onSaved: (target: Target, text: string) => void,
   delayMs = SAVE_DELAY_MS
 ): DraftWriter => {
   let pending: {
-    readonly key: string;
+    readonly target: Target;
     readonly text: string;
     readonly timer: ReturnType<typeof setTimeout>;
   } | null = null;
 
   const flush = async () => {
     if (pending === null) return;
-    const { key, text, timer } = pending;
+    const { target, text, timer } = pending;
 
     clearTimeout(timer);
     pending = null;
-    await store.save(key, text);
-    onSaved(key, text);
+    await store.save(target, text);
+    onSaved(target, text);
   };
 
   return {
-    write: (key, text) => {
-      if (pending !== null && pending.key !== key) void flush();
+    write: (target, text) => {
+      if (pending !== null && placeKey(pending.target) !== placeKey(target)) void flush();
 
       if (pending !== null) clearTimeout(pending.timer);
-      pending = { key, text, timer: setTimeout(() => void flush(), delayMs) };
+      pending = { target, text, timer: setTimeout(() => void flush(), delayMs) };
     },
     flush,
-    clear: async (key) => {
-      if (pending?.key === key) {
+    clear: async (target) => {
+      if (pending !== null && placeKey(pending.target) === placeKey(target)) {
         clearTimeout(pending.timer);
         pending = null;
       }
 
-      await store.save(key, "");
+      await store.save(target, "");
     },
   };
 };

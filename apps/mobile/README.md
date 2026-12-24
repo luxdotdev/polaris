@@ -125,6 +125,11 @@ where the Host announces `session.plan-mode`, and sends `supervised` where it do
 through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (with `-polarisDevTheme`, and
 `-polarisDevSlowRise 10` to slow the rise) opens the states from fixtures in a development build.
 
+A draft is kept per Host and Workspace until the first send (`draftStore.ts`, SecureStore). The
+store's key is a hash of ids the Host picks, so each record holds the whole ids and one that differs
+isn't read (V-532). An earlier app's draft is text alone: the first place to open it takes it, and it
+is written back with that place's ids.
+
 ## Attach and the mic
 
 `src/composer/` is shared by the thread's composer (M4) and a new agent session (MX-AO); each
