@@ -123,7 +123,13 @@ const readers: ReadonlyArray<[string, () => Promise<string>]> = [
       const { root, entries } = await scanFolder(dir, new AbortController().signal);
 
       try {
-        const handle = await openEntry(root, entries[0]!);
+        const entry = entries[0]!;
+
+        // Windows asks the kernel which file it opened, past the stubbed stats.
+        const handle = await openEntry(root, entry, {
+          os: process.platform,
+          identify: (opened) => ({ path: opened, dev: entry.dev, ino: ids.path }),
+        });
 
         try {
           return await handle.readFile("utf8");
