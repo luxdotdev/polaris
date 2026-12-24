@@ -324,3 +324,38 @@ onDatabase(
     expect(await rows(f)).toEqual([{ id: 2 }]);
   }
 );
+
+onDatabase("mysql", "a column the UPDATE sets by itself is marked as set by the run", async (f) => {
+  await f.admin.unsafe(
+    `CREATE TABLE ${f.name}(id int PRIMARY KEY, v int, day date AS (CAST(\`At\` AS DATE)) STORED, \`At\` datetime(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6), made datetime(6) DEFAULT CURRENT_TIMESTAMP(6))`
+  );
+  await f.admin.unsafe(`INSERT INTO ${f.name}(id, v) VALUES (1,0),(2,0),(3,0)`);
+
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+    [`UPDATE ${f.name} SET v=v+1 WHERE id=2`, ["day", "At"]],
+    [`UPDATE ${f.name} SET v=v+1, at=NOW(6) WHERE id=2`, ["day", "At"]],
+    [`UPDATE ${f.name} SET v=v+1, at='2026-01-02' WHERE id=2`, []],
+    [`DELETE FROM ${f.name} WHERE id=2`, []],
+  ];
+
+  for (const [sql, filled] of cases) {
+    const preview = await f.write(sql);
+    expect(preview, sql).toMatchObject({ previewed: true, databaseFilledColumns: filled });
+    expect((await approved(f, preview, sql)).affected, sql).toBe(1);
+  }
+});
+
+onDatabase(
+  "postgres",
+  "a column computed from a time is marked as set by the run too",
+  async (f) => {
+    await f.admin.unsafe(
+      `CREATE TABLE ${f.name}(id int PRIMARY KEY, v int, "At" timestamp, day date GENERATED ALWAYS AS ("At"::date) STORED, twice int GENERATED ALWAYS AS (v * 2) STORED)`
+    );
+    await f.admin.unsafe(`INSERT INTO ${f.name}(id, v) VALUES (1,0)`);
+    const sql = `UPDATE ${f.name} SET v=1, "At"=now()`;
+    const preview = await f.write(sql);
+    expect(preview).toMatchObject({ previewed: true, databaseFilledColumns: ["At", "day"] });
+    expect((await approved(f, preview, sql)).affected).toBe(1);
+  }
+);

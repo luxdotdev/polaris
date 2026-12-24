@@ -5,7 +5,14 @@ import { attributeNames, functionCalls, type LexicalMode } from "./guard.ts";
 import { names } from "./writeProof.ts";
 import { commaList, closing, type Tokens } from "./writeRedaction.ts";
 import { explicitInsertColumns } from "./writeRows.ts";
-import { QUERY, sqlTokens, topLevel, updatedColumns, type writePlan } from "./writeSql.ts";
+import {
+  QUERY,
+  identifier,
+  sqlTokens,
+  topLevel,
+  updatedColumns,
+  type writePlan,
+} from "./writeSql.ts";
 import type { WriteTable } from "./writeTable.ts";
 
 const words = (text: string) => new Set(text.toUpperCase().split(" "));
@@ -135,10 +142,61 @@ async function volatileCalls(tx: TransactionSQL, sql: string, mode: LexicalMode)
   ).map(({ name }) => name);
 }
 
+const Computed = Schema.Array(Schema.Struct({ name: Schema.String, expression: Schema.String }));
+
+/**
+ * What an UPDATE also sets when it runs: MySQL's `ON UPDATE CURRENT_TIMESTAMP` columns it doesn't
+ * name, and columns computed from those or from `byRun`.
+ */
+async function setByItself(
+  tx: TransactionSQL,
+  plan: Plan,
+  mode: LexicalMode,
+  table: WriteTable,
+  byRun: ReadonlyArray<string>
+): Promise<ReadonlyArray<string>> {
+  if (mode.engine === "postgres") {
+    if (byRun.length === 0) return [];
+
+    return Schema.decodeUnknownSync(Names)(
+      await tx`SELECT DISTINCT g.attname::text AS name FROM pg_catalog.pg_attribute g
+        JOIN pg_catalog.pg_attrdef d ON d.adrelid=g.attrelid AND d.adnum=g.attnum
+        JOIN pg_catalog.pg_depend p ON p.classid='pg_catalog.pg_attrdef'::regclass AND p.objid=d.oid
+          AND p.refclassid='pg_catalog.pg_class'::regclass AND p.refobjid=g.attrelid
+        JOIN pg_catalog.pg_attribute b ON b.attrelid=g.attrelid AND b.attnum=p.refobjsubid
+        WHERE g.attrelid=to_regclass(${table.sql}) AND g.attgenerated<>'' AND g.attnum<>b.attnum
+          AND b.attname = ANY(${[...byRun]}::text[])`
+    ).map(({ name }) => name);
+  }
+
+  const columns = Schema.decodeUnknownSync(Computed)(
+    await tx`SELECT CAST(COLUMN_NAME AS CHAR) AS name,CAST(COALESCE(GENERATION_EXPRESSION,'') AS CHAR) AS expression
+      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=${table.schema} AND TABLE_NAME=${table.table}
+      AND (EXTRA LIKE '%on update current_timestamp%' OR COALESCE(GENERATION_EXPRESSION,'')<>'')
+      ORDER BY ORDINAL_POSITION`
+  );
+
+  const written = updatedColumns(plan.sql, mode);
+
+  const found = columns
+    .filter(({ name, expression }) => expression === "" && !names(written, name, "mysql"))
+    .map(({ name }) => name);
+
+  // In order: a computed column may read only the computed columns before it.
+  for (const { name, expression } of columns)
+    if ([...byRun, ...found].some((column) => reads(expression, column))) found.push(name);
+
+  return found;
+}
+
+/** Whether MySQL's stored text of a computed column names `column`. */
+const reads = (expression: string, column: string) =>
+  expression.toLowerCase().includes(identifier(column, "mysql").toLowerCase());
+
 export interface Varying {
   /** The preview would show a value or rows that the approved run need not repeat. */
   readonly unprovable: boolean;
-  /** Columns whose whole value is the time or a fresh id, set when the statement runs. */
+  /** Columns set when the statement runs: to the time, to a fresh id, or computed from one. */
   readonly generated: ReadonlyArray<string>;
 }
 
@@ -184,5 +242,8 @@ export async function varying(
           !table.primaryKey.length &&
           !plain(plan.sql.slice(plan.targetEnd), mode))));
 
-  return { unprovable, generated: byRun };
+  const more =
+    plan.keyword === "UPDATE" && !unprovable ? await setByItself(tx, plan, mode, table, byRun) : [];
+
+  return { unprovable, generated: [...byRun, ...more] };
 }

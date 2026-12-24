@@ -222,7 +222,7 @@ interface Prepared {
   readonly plan: Plan;
   readonly mode: LexicalMode;
   readonly table: WriteTable | undefined;
-  /** Columns whose whole value is the time or a fresh id. */
+  /** Columns set when the statement runs, whose previewed value is provisional. */
   readonly generated: ReadonlyArray<string>;
 }
 

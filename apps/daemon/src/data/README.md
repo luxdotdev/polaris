@@ -291,7 +291,8 @@ statement or by run can't be shown honestly, so it is **not previewed** (`writeV
 volatile function (from `pg_proc`; a fixed list on MySQL), a MySQL `@` variable, the clock inside a
 computed value, and any statement whose dry run reaches other rows than its WHERE picked. A column
 set to just the time or a fresh id keeps its preview, and is listed in `databaseFilledColumns` as
-set by the run. MySQL without a primary key previews only a WHERE over the row's own columns.
+set by the run. So is a MySQL `ON UPDATE CURRENT_TIMESTAMP` column the UPDATE doesn't name, and a
+column computed from any of these. MySQL without a primary key previews only a WHERE over the row's own columns.
 
 An explicit requestId binds a retry to its Agent Session and durable argument hash. Without one,
 the fingerprint binds the Session, Turn, source, target, SQL, parameters and reason. Changed
