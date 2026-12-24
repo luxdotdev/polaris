@@ -122,7 +122,7 @@ const tracked = (session: AgentSession): Tracked => ({
 });
 
 const categoryOf = (request: ApprovalRequest) =>
-  request.kind === "question" || request.kind === "secret" || request.profileAttach !== undefined
+  request.kind === "question" || request.kind === "secret"
     ? "question"
     : plainAlwaysAllowed(request)
       ? "approval"
@@ -139,7 +139,7 @@ const needsYou = (
   hostName: context.hostName,
   sessionId: request.sessionId,
   requestId: request.id,
-  // A secret or an attach is answered in the app: `question` has no actions and opens it.
+  // A secret is typed in the app: `question` has no actions and opens it.
   category: categoryOf(request),
   title: cut(
     request.kind === "secret"

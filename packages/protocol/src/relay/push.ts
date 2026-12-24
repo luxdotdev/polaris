@@ -79,9 +79,17 @@ export const needsYouBody = (request: Asked) =>
   cutPushText(askedText(request), MAX_PUSH_BODY_CHARS);
 
 /**
+ * Fitting a push to a wake never leaves a body of fewer bytes than this: the other fields, at their
+ * longest, take under 1,500 of the 2,169 a wake's plaintext holds.
+ */
+export const MIN_FITTED_BODY_BYTES = 600;
+
+const jsonBytes = (text: string) => new TextEncoder().encode(JSON.stringify(text)).byteLength;
+
+/**
  * Whether `shown`, a notification's body, is what the Host's own push for `request` says (V-531).
- * A body cut shorter to fit a wake counts only with the whole title in it, so a forged "…" can't
- * stand for any request.
+ * A body cut again to fit a wake counts only with the whole title and as much text as fitting
+ * leaves, so a forged "…" can't hide what a request does.
  */
 export const showsRequest = (shown: string, request: Asked): boolean => {
   if (shown === needsYouBody(request)) return true;
@@ -90,6 +98,7 @@ export const showsRequest = (shown: string, request: Asked): boolean => {
   return (
     shown.endsWith("…") &&
     kept.length >= request.title.length &&
+    jsonBytes(shown) >= MIN_FITTED_BODY_BYTES &&
     askedText(request).startsWith(kept)
   );
 };

@@ -14,7 +14,7 @@ import {
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
-import { type PushMessage, showsRequest } from "@polaris/protocol/relay";
+import { MIN_FITTED_BODY_BYTES, type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { hold, settleItem } from "./hold.ts";
 import { fitPush } from "./seal.ts";
 import {
@@ -453,14 +453,14 @@ describe("push plan", () => {
   });
 });
 
-test("V-531: an attach push has no buttons, as only the app answers it", () => {
+test("P9-10: attach push uses a category without Always here", () => {
   const request = Schema.decodeUnknownSync(ApprovalRequest)({
     ...Schema.encodeSync(ApprovalRequest)(approval("attach")),
     profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
   });
 
   const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
-  expect(run([...start, [10, item]], 10000)[0]?.category).toBe("question");
+  expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
 });
 
 test("a push for a Grant asked each time has no Always here (ENG-1793)", () => {
@@ -509,6 +509,15 @@ test.each<[string, Partial<ApprovalRequest>]>([
   ["a detail past the body", { title: "Run it", detail: LONG }],
   ["a title past the body", { title: LONG, detail: null }],
   ["a detail cut again to fit the wake", { title: "执行", detail: "字".repeat(700) }],
+  [
+    "an attach, naming its process",
+    {
+      kind: "tool",
+      title: "Profile Node process 42 for 5 s",
+      detail: "node app\npid 42 · Node · profile for 5 s",
+      profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
+    },
+  ],
   ["a secret, its reason kept on the Host", { kind: "secret", title: "Key", detail: "db-1" }],
 ])("the phone finds the request a push shows: %s (V-531)", (_, fields) => {
   const { request, body } = shownFor(fields);
@@ -521,4 +530,35 @@ test("a cut inside the title is no match, unless it is the body's own (V-531)", 
 
   expect(showsRequest(`${body.slice(0, 300)}…`, request)).toBe(false);
   expect(showsRequest("…", request)).toBe(false);
+});
+
+test("a cut that hides what the real push shows is no match (V-531)", () => {
+  const { request, body } = shownFor({ title: "Run the tests", detail: "npm publish" });
+
+  expect(body).toBe("Run the tests\nnpm publish");
+
+  for (const forged of ["Run the tests", "Run the tests…", "Run the tests\n…"])
+    expect(showsRequest(forged, request)).toBe(false);
+});
+
+// The least a real push keeps of a body: every other field at its longest, in 3-byte characters.
+test("fitting a push leaves at least the body a phone accepts as cut (V-531)", () => {
+  const message: PushMessage = {
+    v: 1,
+    kind: "needs-you",
+    hostId: "0".repeat(36),
+    hostName: "字".repeat(63),
+    sessionId: "0".repeat(36),
+    requestId: "0".repeat(36),
+    category: "approval-once",
+    title: "字".repeat(120),
+    subtitle: "字".repeat(160),
+    body: "字".repeat(600),
+    at: new Date(0).toISOString(),
+  };
+
+  const { body } = fitPush(message);
+
+  expect(body.endsWith("…")).toBe(true);
+  expect(new TextEncoder().encode(body).byteLength).toBeGreaterThanOrEqual(MIN_FITTED_BODY_BYTES);
 });

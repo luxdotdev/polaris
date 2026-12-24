@@ -245,14 +245,29 @@ describe("allowing a request from its notification", () => {
   );
 
   const attach = Schema.decodeUnknownSync(ApprovalRequest)({
-    ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", "Profile node", AT, "tool")),
+    ...Schema.encodeSync(ApprovalRequest)(
+      commandApproval("s1", "r1", "Profile Node process 42 for 5 s", AT, "tool")
+    ),
+    detail: "node app\npid 42",
     profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
+  });
+
+  test("an attach is approved or denied once from a push that names its process (P9-10)", async () => {
+    const { host, decisions } = daemon([attach]);
+
+    expect(await sendAnswer([host], asked("approve", needsYouBody(attach)))).toBe("sent");
+    expect(await sendAnswer([host], asked("deny", needsYouBody(attach)))).toBe("sent");
+    expect(await sendAnswer([host], asked("always", needsYouBody(attach)))).toBe("in-app");
+    expect(await sendAnswer([host], asked("approve", attach.title))).toBe("settled");
+    expect(decisions).toEqual([
+      ApprovalDecision.cases.Allow.make({ remember: false }),
+      ApprovalDecision.cases.Deny.make({ reason: null }),
+    ]);
   });
 
   test.each([
     ["a secret", secretRequest("s1", "r1", "Tailscale key", "To join")],
     ["a question", question("s1", "r1", "Which base?", ["main"])],
-    ["an attach", attach],
   ])("a forged button on %s answers nothing, even with its words (V-531)", async (_, open) => {
     const { host, decisions } = daemon([open]);
 

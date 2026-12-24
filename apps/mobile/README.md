@@ -367,7 +367,7 @@ opaquely; the Notification Service Extension opens it.
   reads the request from its session and answers only when the notification showed that request
   (`confirmRequest`, shared with the Live Activity; V-531), since any linked Host can seal a push
   naming another's. Approve names the scope an Origin Approval needs (older Daemons deny a write
-  without it). On a mismatch, a secret, a question or a profile attach, or when the Host can't be
+  without it). On a mismatch, a secret or a question, or when the Host can't be
   read, nothing is sent, for Deny too, and a notice opens the session.
   `usePushLinks`
   (in `Shell`) opens what a tap points at: the constellation for one about a constellation

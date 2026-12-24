@@ -38,7 +38,15 @@ export const confirmedBy = (feed: HostFeedState, answer: LiveAnswer): ApprovalRe
 
     // Exact: a prefix match would let a forged "…" stand for any request.
     return Option.getOrNull(
-      Result.getSuccess(confirmRequest(request, answer.decision, (r) => r.title === answer.line))
+      Result.getSuccess(
+        confirmRequest(
+          request,
+          answer.decision,
+          (r) => r.title === answer.line,
+          // The takeover shows the title alone, not the process an attach reads.
+          (r) => r.profileAttach !== undefined
+        )
+      )
     );
   }
 

@@ -112,4 +112,4 @@ socket; only Schedule trouble waits for it while it is down.
 - Every linked Host holds the device's push key, so one can seal a push naming another's request.
   The app therefore reads the request from the Host the push names and answers only when the body
   it showed is that request's own (`needsYouBody` and `showsRequest` in `@polaris/protocol/relay`,
-  V-531). A secret, a question and a profile attach carry no buttons: only the app answers them.
+  V-531). A secret and a question carry no buttons: only the app answers them.

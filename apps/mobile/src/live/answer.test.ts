@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { ApprovalDecision, HostStreamItem } from "@polaris/protocol";
+import { ApprovalDecision, ApprovalRequest, HostStreamItem } from "@polaris/protocol";
 import { decodeHostSlice } from "@polaris/protocol/relay";
 import { answerTo, askedOf, PushAction, type PushResponse } from "../push/answer.ts";
-import { Option, Result } from "effect";
+import { Option, Result, Schema } from "effect";
 import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
   commandApproval,
@@ -201,3 +201,20 @@ test.each([
     });
   }
 );
+
+test("the takeover leaves an attach to the app, even when its line matches", () => {
+  const attach = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", "git push", minutesAgo(1))),
+    profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
+  });
+
+  const feed = applyHostItem(
+    emptyHostFeed,
+    snapshot({ sessions: [summary(session({ id: "s1", state: "needs-you" }), [attach])] })
+  );
+
+  for (const decision of ["approve", "deny"] as const)
+    expect(
+      confirmedBy(feed, Option.getOrThrow(decodeLiveAnswer({ ...target, decision })))
+    ).toBeNull();
+});

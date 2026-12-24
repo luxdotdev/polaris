@@ -167,18 +167,19 @@ export type Refusal = "settled" | "in-app";
 
 /**
  * The Host's own `request`, when it is the one the user was shown and `reply` can answer it
- * outside the app; the one check for notifications and the Live Activity.
+ * outside the app; the one check for notifications and the Live Activity. `inAppOnly` names what
+ * that surface leaves to the app besides a secret.
  */
 export const confirmRequest = (
   request: ApprovalRequest | null,
   reply: PushReply,
-  shows: (request: ApprovalRequest) => boolean
+  shows: (request: ApprovalRequest) => boolean,
+  inAppOnly: (request: ApprovalRequest) => boolean
 ): Result.Result<ApprovalRequest, Refusal> => {
   if (request === null || !shows(request)) return Result.fail("settled");
 
   return request.kind === "secret" ||
-    request.kind === "question" ||
-    request.profileAttach !== undefined ||
+    inAppOnly(request) ||
     // A Daemon from before ENG-1793 offers these "Always here".
     (reply === "always" && !plainAlwaysAllowed(request))
     ? Result.fail("in-app")
@@ -191,7 +192,13 @@ export const answerTo = (
   open: ApprovalRequest | null
 ): Result.Result<Answer, Refusal> =>
   Result.map(
-    confirmRequest(open, reply, (request) => showsRequest(shown, request)),
+    confirmRequest(
+      open,
+      reply,
+      (request) => showsRequest(shown, request),
+      // A question needs its choices. An attach's push names the process, so it may be answered.
+      (request) => request.kind === "question"
+    ),
     (request) => approvalAnswer(hostId, sessionId, requestId, decisionOf(request, { kind: reply }))
   );
 
