@@ -33,16 +33,19 @@ export const joinArgv = (argv: ReadonlyArray<string>, limit = Number.POSITIVE_IN
   return words.join(" ");
 };
 
-// `TOKEN=a⏎b`: an Approval shows the second line, as it may run. What is stored hides the argument.
-const withoutVariable = (arg: string): string => {
-  const name = /^[A-Z][A-Z0-9_]*(?==[^])/.exec(arg)?.[0];
+// `TOKEN=a`, `--env=TOKEN=a` and `X-Api-Key: a`.
+const namedArg = /^(?:--?[A-Za-z][\w-]*=)?([A-Za-z_][\w.-]*)(?:=|:[ \t]*(?!\/\/))(?=[^])/;
 
-  return name !== undefined && sensitive(name) ? `${name}=[redacted]` : arg;
+// An Approval shows what follows a line break in a value, as it may run. What is stored hides it all.
+const withoutNamed = (arg: string): string => {
+  const [named, name] = namedArg.exec(arg) ?? [];
+
+  return name !== undefined && sensitive(name) ? `${named}[redacted]` : arg;
 };
 
 /** An argv as one redacted command line; a flag and its value sit in different elements. */
 export const redactArgv = (argv: ReadonlyArray<string>): string =>
-  redactCommand(joinArgv(argv.map(withoutVariable)));
+  redactCommand(joinArgv(argv.map(withoutNamed)));
 
 const scalarText = (part: OtlpValue): string | undefined => {
   if (part.stringValue !== undefined) return part.stringValue;

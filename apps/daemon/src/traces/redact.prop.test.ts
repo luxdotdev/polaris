@@ -32,11 +32,20 @@ const secret = gen
 
 const flagged = gen
   .tuple(
-    gen.constantFrom(["--password"], ["--token="], ["--api-key"], ["-u", "bob:"], ["DB_PASSWORD="]),
+    gen.constantFrom(
+      ["--password"],
+      ["--token="],
+      ["--api-key"],
+      ["-u", "bob:"],
+      ["DB_PASSWORD="],
+      ["password="],
+      ["--env=apiToken="],
+      ["Authorization: "]
+    ),
     secret
   )
   .map(([[flag = "", before = ""], value]) =>
-    flag.endsWith("=") ? [flag + value] : [flag, before + value]
+    /[= ]$/.test(flag) ? [flag + value] : [flag, before + value]
   );
 
 const other = gen.constantFrom(
