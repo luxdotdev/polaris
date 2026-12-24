@@ -127,11 +127,14 @@ export const awayFrom = (root: string, names: ReadonlyArray<string>, own: string
 /** Goes on with the folder's name (`app.worktrees`), so it isn't that folder. */
 const GOES_ON = /^[\w.-]/;
 
-/** `text` without the paths in `inner`; one that climbs out of it stays. */
+/** A path that goes up again (`/src/../..`), so it may leave the folder it starts with. */
+const CLIMBS = /^\/(?:[^\s'"`;&|()<>]*\/)?\.\.(?![\w.-])/;
+
+/** `text` without the paths in `inner`; one that may climb out of it stays. */
 const withoutInner = (text: string, inner: string) =>
   text
     .split(inner)
-    .reduce((left, rest) => left + (/^[\w.-]|^\/\.\./.test(rest) ? inner : "\0") + rest);
+    .reduce((left, rest) => left + (GOES_ON.test(rest) || CLIMBS.test(rest) ? inner : "\0") + rest);
 
 /** Whether a command's text names the checkout, other than by a session's own folder in it. */
 const namesRoot = ({ names, inner }: Away, text: string) => {

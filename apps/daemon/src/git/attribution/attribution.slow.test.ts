@@ -677,6 +677,20 @@ describe("a Teammate's Share of one session", () => {
     expect(other).toEqual({ files: [], more: 1 });
   });
 
+  it("so is one whose command was seen to change nothing in its own repository", async () => {
+    const { checkout, mine } = await alone();
+    const away = await fromElsewhere(checkout);
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await away.command(() => {}, { command: `cp plan.md ${checkout.root}/src/private.ts` });
+    checkout.write("src/private.ts", "secret plan\n");
+    await mine.end();
+    await away.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+  });
+
   it("one that stayed in its own folder hides nothing", async () => {
     const { checkout, mine } = await alone();
     const away = await fromElsewhere(checkout);

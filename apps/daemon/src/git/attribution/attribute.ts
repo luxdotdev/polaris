@@ -147,16 +147,21 @@ const itemsOf = Effect.fnUntraced(function* (
 
 type Items = Effect.Success<ReturnType<typeof itemsOf>>;
 
-/** Leaves out others' ended Turns that only read and talked: they can't be whose change it is. */
+/**
+ * Leaves out others' ended Turns that only read and talked: they can't be whose change it is. One
+ * `away` stays, since its commands' snapshots are of another repository.
+ */
 const thatWrote = (
   worked: ReadonlyArray<Worked>,
   items: Items,
   viewer: SessionId,
-  window: Window
+  window: Window,
+  away: ReadonlySet<SessionId>
 ) =>
   worked.filter(
-    ({ owner, turn }) =>
+    ({ owner, record, turn }) =>
       owner === viewer ||
+      away.has(record.session.id) ||
       turn.endedAt === null ||
       (items.get(turn.id)?.some((log) => log.items.some((item) => mayWrite(item, window))) ?? true)
   );
@@ -447,7 +452,7 @@ export const attribute = Effect.fn("git.attribute")(function* (request: Attribut
     contending.map(({ turn }) => turn)
   );
 
-  const wrote = thatWrote(nearbyTurns, theirItems, me, window);
+  const wrote = thatWrote(nearbyTurns, theirItems, me, window, away);
 
   if (wrote.every(({ owner }) => owner === me)) return null;
 

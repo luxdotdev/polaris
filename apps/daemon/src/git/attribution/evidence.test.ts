@@ -211,6 +211,7 @@ test("a session's folder inside the root hides no other way the command names th
 
   expect(under(`cd ${own} && cp a.ts ~/code/app/a.ts`)).toBe(true);
   expect(under(`cp a.ts ${own}/../../a.ts`)).toBe(true);
+  expect(under(`cp a.ts ${own}/src/../../../a.ts`)).toBe(true);
   expect(under(`cd ${own} && make`)).toBe(false);
 });
 

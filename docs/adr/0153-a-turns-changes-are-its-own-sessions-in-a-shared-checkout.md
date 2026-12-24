@@ -128,8 +128,8 @@ answer names the pair, so Review expands context from the trees it diffed.
   when this session's file tool also edited it, or when the write was a file tool's not yet recorded.
 - For the owner, a session that started outside the checkout isn't looked for: every session of the
   Host would have its Turns searched on each diff. What it wrote shows as this session's.
-- A command from elsewhere that reaches the checkout by a relative path, a symlink or a script isn't
-  recognised, for a Teammate either.
+- A session at work elsewhere that reaches the checkout only by a relative path, a symlink other than
+  the one the shared session started through, or a script isn't recognised, for a Teammate either.
 - A session at work elsewhere is known to write in the checkout once the first item that does is
   recorded. Until then a Teammate may read that one write as this session's. Counting every running
   Turn on the Host instead would hide this session's command files whenever anyone else works.
