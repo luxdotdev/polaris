@@ -354,49 +354,73 @@ describe("host model", () => {
     });
   });
 
-  const polarisTurns = [
-    [
-      "a Constellation's digest",
-      TurnTrigger.cases.ConstellationDigest.make({ constellationId: ConstellationId.make("c1") }),
-      "A1 claimed",
-    ],
-    [
-      "Polaris Subagent reports",
-      TurnTrigger.cases.SubagentsReported.make({
-        reports: [{ sessionId: SessionId.make("s-neon"), name: "neon", turnId: TurnId.make("tn") }],
+  test("a Constellation digest opens a user Turn, but preserves the last user prompt", () => {
+    const authored = turnWith({
+      id: TurnId.make("t-polaris"),
+      index: 1,
+      prompt: "A1 claimed",
+      trigger: TurnTrigger.cases.ConstellationDigest.make({
+        constellationId: ConstellationId.make("c1"),
       }),
-      "neon reported: the parser is split",
-    ],
-  ] as const;
+      startedAt: "2026-10-19T09:40:00.000Z",
+    });
 
-  test.each(polarisTurns)(
-    "a Turn Polaris started for %s is the session's user Turn, as the Daemon counts it, but its prompt isn't the user's",
-    (_label, trigger, prompt) => {
-      const authored = turnWith({
-        id: TurnId.make("t-polaris"),
+    const model = applyHostItems(
+      emptyHostModel,
+      cloned([
+        snapshot,
+        event(4, E.TurnStarted.make({ turn })),
+        event(5, E.TurnStarted.make({ turn: authored })),
+      ])
+    );
+
+    const entry = model.sessions.get(sessionId);
+
+    expect(entry?.userTurn).toEqual({
+      id: authored.id,
+      startedAt: authored.startedAt,
+      prompt: "count to three",
+    });
+    expect(entry?.lastTurnPreview).toBe("count to three");
+  });
+
+  test.each([1, 2])(
+    "a live Subagent report stamped %i keeps the user Turn between prompts",
+    (stamp) => {
+      const opening = turnWith({ userTurnNumber: 1 });
+
+      const report = turnWith({
+        id: TurnId.make("t-report"),
         index: 1,
-        prompt,
-        trigger,
-        startedAt: "2026-10-19T09:40:00.000Z",
+        userTurnNumber: stamp,
+        prompt: "neon reported: the parser is split",
+        trigger: TurnTrigger.cases.SubagentsReported.make({
+          reports: [
+            { sessionId: SessionId.make("s-neon"), name: "neon", turnId: TurnId.make("tn") },
+          ],
+        }),
       });
 
-      const model = applyHostItems(
-        emptyHostModel,
-        cloned([
-          snapshot,
-          event(4, E.TurnStarted.make({ turn })),
-          event(5, E.TurnStarted.make({ turn: authored })),
-        ])
+      const next = turnWith({ id: TurnId.make("t-next"), index: 2, userTurnNumber: 2 });
+
+      const starts = [opening, report, next].map((turn, i) =>
+        event(4 + i, E.TurnStarted.make({ turn }))
       );
 
-      const entry = model.sessions.get(sessionId);
+      const entries = starts.map((_, i) =>
+        applyHostItems(emptyHostModel, cloned([snapshot, ...starts.slice(0, i + 1)])).sessions.get(
+          sessionId
+        )
+      );
 
-      expect(entry?.userTurn).toEqual({
-        id: authored.id,
-        startedAt: authored.startedAt,
-        prompt: "count to three",
-      });
-      expect(entry?.lastTurnPreview).toBe("count to three");
+      expect(
+        entries.map((entry) => [entry?.session.currentUserTurn?.number, entry?.userTurn?.id])
+      ).toEqual([
+        [1, opening.id],
+        [1, opening.id],
+        [2, next.id],
+      ]);
+      expect(entries[1]?.lastTurnId).toBe(report.id);
     }
   );
 

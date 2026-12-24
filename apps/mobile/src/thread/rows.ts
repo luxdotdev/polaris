@@ -623,8 +623,8 @@ const sameRows = (
 
 /**
  * Oldest first, every Turn open; a run, or a run of Watch Turns, opens when its row's key is in
- * `expanded`. Developer Mode (`unfold`) shows Watch Turns in full. A report Turn shares the
- * receipt and Turn menu of the Turn before it, as on the Desktop App (`turnGroups.ts`).
+ * `expanded`. Developer Mode (`unfold`) shows Watch Turns in full. Continuations share the
+ * opening Turn's receipt and menu (`turnGroups.ts`).
  */
 export const threadRows = (
   turns: ReadonlyArray<TurnEntry>,

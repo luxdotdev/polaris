@@ -5,7 +5,7 @@
 import {
   type AgentSession,
   type DomainEvent,
-  harnessTriggered,
+  continuesUserTurn,
   type Turn,
   watchTriggered,
 } from "@polaris/protocol";
@@ -34,12 +34,10 @@ const started =
   (session) => {
     const current = session.currentUserTurn;
 
-    const harness = harnessTriggered(turn.trigger) || turn.idleCompaction === true;
-
     return {
       turnCount: Math.max(session.turnCount, turn.index + 1),
       currentUserTurn:
-        current !== null && current !== undefined && harness
+        current != null && continuesUserTurn(turn)
           ? current
           : { turnId: turn.id, number: (current?.number ?? 0) + 1, startedAt: turn.startedAt },
       backgroundReportsPending: false,

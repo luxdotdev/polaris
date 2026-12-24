@@ -266,3 +266,32 @@ test("the Host feed previews the user's prompt, not a Harness Turn's", () => {
 
   expect(hostFeed([...envelopes, more]).sessions.get(id)?.lastTurnPreview).toBe("prompt 1");
 });
+
+test("a live Subagent report shares the Daemon's user Turn number on both feeds", () => {
+  const report = TurnTrigger.cases.SubagentsReported.make({
+    reports: [{ sessionId: SessionId.make("s-neon"), name: "neon", turnId: TurnId.make("tn") }],
+  });
+
+  const log = [
+    ...envelopes.slice(0, 2),
+    ...[turn(0), turn(1, { trigger: report }), turn(2)].map(
+      (turn, i) =>
+        new EventEnvelope({
+          sequence: Sequence.make(i + 3),
+          occurredAt: turn.startedAt,
+          commandId: null,
+          event: cases.TurnStarted.make({ turn }),
+        })
+    ),
+  ];
+
+  const prefixes = [3, 4, 5].map((end) => log.slice(0, end));
+
+  expect(prefixes.map((events) => daemon(events).session.currentUserTurn?.number)).toEqual([
+    1, 1, 2,
+  ]);
+  expect(
+    prefixes.map((events) => hostFeed(events).sessions.get(id)?.session.currentUserTurn?.number)
+  ).toEqual([1, 1, 2]);
+  expect(sessionFeed(log, 2).turns.map(({ turn }) => turn.userTurnNumber)).toEqual([1, 1, 2]);
+});

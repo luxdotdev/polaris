@@ -1,18 +1,10 @@
-/**
- * Turns as the Desktop App groups them (its `model/turnGroups.ts`): a Turn Polaris began with
- * Subagent reports (ADR 0143) folds into the Turn before it, which then shares one receipt and
- * one Turn menu. The Turns themselves are unchanged; only the thread's rows group them.
- */
+/** Continuations share their opening Turn's receipt and menu, as on Desktop. */
+import { continuesUserTurn } from "@polaris/protocol";
 import type { TurnEntry } from "./fold.ts";
-import { compactionLine } from "./idleCompaction.ts";
-import { reportsLine } from "./subagents.ts";
+import { isIdleCompaction } from "./idleCompaction.ts";
 import { isWatchTurn } from "./watch.ts";
 
-/**
- * Each listed Turn's group, opening Turn first; the same array for every member. Idle compaction
- * sits outside groups without breaking one; a Watch Turn takes no reports; a report Turn with
- * no Turn before it stands alone.
- */
+/** Idle compaction stays a quiet line outside the menu; Watch Turns have a separate disclosure. */
 export const turnGroups = (
   turns: ReadonlyArray<TurnEntry>
 ): ReadonlyMap<TurnEntry, ReadonlyArray<TurnEntry>> => {
@@ -20,9 +12,9 @@ export const turnGroups = (
   let open: Array<TurnEntry> | null = null;
 
   for (const entry of turns) {
-    if (compactionLine(entry.turn) !== null) continue;
+    if (isIdleCompaction(entry.turn)) continue;
 
-    if (open !== null && reportsLine(entry.turn) !== null) open.push(entry);
+    if (open !== null && continuesUserTurn(entry.turn)) open.push(entry);
     else open = isWatchTurn(entry) ? null : [entry];
 
     if (open !== null) groups.set(entry, open);

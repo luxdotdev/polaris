@@ -7,7 +7,7 @@ import {
   type ConstellationListings,
   constellationListings,
   foldConstellationListings,
-  harnessTriggered,
+  continuesUserTurn,
   isAttachedNavigator,
   navigatedLeads,
   orderWorkspaces,
@@ -204,10 +204,12 @@ const onSession =
 type TurnFacts = Pick<Turn, "id" | "sessionId" | "index" | "prompt" | "startedAt"> &
   Partial<Pick<Turn, "trigger" | "userTurnNumber" | "replyPreview" | "idleCompaction" | "status">>;
 
-/** The Daemon's user Turn (`session.user-turns`): a Turn with a higher number opens the next one. */
+/** A numbered opener moves the user Turn forward; a continuation keeps its opener. */
 const currentUserTurn = (session: SessionData, turn: TurnFacts): CurrentUserTurn | null => {
   const number = turn.userTurnNumber ?? null;
   const current = session.currentUserTurn ?? null;
+
+  if (current !== null && continuesUserTurn(turn)) return current;
 
   return number !== null && number > (current?.number ?? 0)
     ? { turnId: turn.id, number, startedAt: turn.startedAt }
@@ -245,13 +247,14 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean, quietNavigator: bo
     quietTurnEnd:
       ended &&
       (quietNavigator || !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger))),
-    userTurn: !harnessTriggered(turn.trigger)
-      ? {
-          id: turn.id,
-          startedAt: turn.startedAt,
-          prompt: promptPreview(turn, entry.userTurn?.prompt ?? ""),
-        }
-      : entry.userTurn,
+    userTurn:
+      turn.index === 0 || !continuesUserTurn(turn)
+        ? {
+            id: turn.id,
+            startedAt: turn.startedAt,
+            prompt: promptPreview(turn, entry.userTurn?.prompt ?? ""),
+          }
+        : entry.userTurn,
     session: {
       ...entry.session,
       turnCount: Math.max(entry.session.turnCount, turn.index + 1),
