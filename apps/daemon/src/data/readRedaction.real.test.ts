@@ -496,9 +496,18 @@ test.skipIf(!pgUrl)(
       expect(await hidden(`SELECT id, note FROM ${user}_t`)).toEqual([false, false]);
       expect(await hidden(union)).toEqual([true, true]);
       expect(await hidden(`SELECT note AS n FROM ${user}_t`)).toEqual([true]);
-      // Nothing says what a view shows then, even in a column under its own name (V-521).
-      expect(await hidden(`SELECT id, p FROM ${user}_v`)).toEqual([true, true]);
-      expect(await hidden(`SELECT x.p FROM (SELECT p FROM ${user}_v) x`)).toEqual([true]);
+
+      // Nothing says what a view reads then, so it is refused, not only hidden (V-521, ENG-1643).
+      const refusal = (sql: string) =>
+        hidden(sql).then(
+          () => "answered",
+          (error: Error) => error.message
+        );
+
+      expect(await refusal(`SELECT id, p FROM ${user}_v`)).toContain("can't read pg_locks");
+      expect(await refusal(`SELECT x.p FROM (SELECT p FROM ${user}_v) x`)).toContain(
+        "can't read pg_locks"
+      );
     } finally {
       await admin.unsafe("GRANT SELECT ON pg_catalog.pg_locks TO PUBLIC");
       await pools.close();

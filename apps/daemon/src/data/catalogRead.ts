@@ -7,14 +7,15 @@ import {
   type SourceSpan,
   type Tokens,
 } from "./readProjection.ts";
-import { flatSelectList, isIdentifier, symbol } from "./readShape.ts";
+import { flatSelectList, isIdentifier, symbol, word } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
 
-export const catalogReadRefused = (reason?: string) =>
+export const catalogReadRefused = (reason?: string, fix?: string) =>
   new DataError({
     code: "E-DATA-READ-ONLY",
     message: reason ?? "Polaris only shows known schema facts from database catalogs to agents.",
-    fix: "Select documented schema columns directly from a supported catalog, or use describe.",
+    fix:
+      fix ?? "Select documented schema columns directly from a supported catalog, or use describe.",
   });
 
 type NamedSource = Extract<Source, { span: SourceSpan }>;
@@ -52,11 +53,25 @@ function nameKey(name: string, mode: ReadMode) {
   return name;
 }
 
+interface Found {
+  /** Where a CTE is named, by its own definition or a source that reads it. */
+  readonly local: SourceSpan[];
+  /** Aliases the statement gives a source, other than the source's own name. */
+  readonly aliases: string[];
+}
+
+function givenAlias(source: Source) {
+  const named =
+    "table" in source ? source.table : "metadata" in source ? source.metadata : undefined;
+
+  return source.alias === named ? [] : [source.alias];
+}
+
 function catalogSources(
   query: Query,
   mode: ReadMode,
   parent: ReadonlySet<string>,
-  local: SourceSpan[]
+  found: Found
 ): NamedSource[] {
   const bindings = new Set(parent);
   const sources: NamedSource[] = [];
@@ -64,20 +79,22 @@ function catalogSources(
   if (query.recursive) for (const { name } of query.ctes) bindings.add(nameKey(name, mode));
 
   for (const cte of query.ctes) {
-    local.push(cte.span);
-    sources.push(...catalogSources(cte.query, mode, bindings, local));
+    found.local.push(cte.span);
+    sources.push(...catalogSources(cte.query, mode, bindings, found));
     bindings.add(nameKey(cte.name, mode));
   }
 
   for (const arm of query.arms)
     for (const source of arm.sources) {
-      if ("query" in source) sources.push(...catalogSources(source.query, mode, bindings, local));
+      found.aliases.push(...givenAlias(source));
+
+      if ("query" in source) sources.push(...catalogSources(source.query, mode, bindings, found));
       else if (
         "table" in source &&
         source.schema === undefined &&
         bindings.has(nameKey(source.table, mode))
       )
-        local.push(source.span);
+        found.local.push(source.span);
       else sources.push(source);
     }
 
@@ -89,6 +106,31 @@ const inSpan = (start: number, spans: ReadonlyArray<SourceSpan>) =>
 
 function watchedTokens(tokens: Tokens, watches: CatalogPolicy["watches"]) {
   return tokens.filter((_, i) => watches(tokens, i));
+}
+
+/** After one of these a dotted name is a relation's, whatever the FROM clause's own tracking says. */
+const BEFORE_RELATION = "table from join straight_join update into only of in".split(" ");
+
+/** `alias.column` or `alias.*` where an expression stands: never a relation, a call or a longer path. */
+const qualifiesColumn = (tokens: Tokens, i: number) =>
+  tokens[i]!.clause !== "from" &&
+  !symbol(tokens[i - 1], ".") &&
+  !word(tokens[i - 1], ...BEFORE_RELATION) &&
+  symbol(tokens[i + 1], ".") &&
+  (isIdentifier(tokens[i + 2]) || symbol(tokens[i + 2], "*")) &&
+  !symbol(tokens[i + 3], ".") &&
+  !symbol(tokens[i + 3], "(");
+
+/** An alias that is also a catalog's name would make that name mean two things in one statement. */
+function refuseCatalogAlias(aliases: ReadonlyArray<string>, watched: Tokens) {
+  const names = new Set(watched.map((token) => token.lower));
+  const alias = aliases.find((name) => names.has(name.toLowerCase()));
+
+  if (alias !== undefined)
+    throw catalogReadRefused(
+      `The alias ${alias} is also the name of a database catalog.`,
+      "Give this source another alias."
+    );
 }
 
 /** Project catalog sources before predicates, joins, and result clipping can read them. */
@@ -109,8 +151,9 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
   const query = readProjection(tokens, mode.engine, false);
 
   if (query === undefined || tokens.some((token) => symbol(token, ";"))) throw catalogReadRefused();
-  const local: SourceSpan[] = [];
-  const sources = catalogSources(query, mode, new Set(), local);
+  const found: Found = { local: [], aliases: [] };
+  const sources = catalogSources(query, mode, new Set(), found);
+  refuseCatalogAlias(found.aliases, watched);
 
   const edits = sources.flatMap((source): Edit[] => {
     const replacement = policy.project(source);
@@ -127,17 +170,14 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
   );
 
   const qualifiers = new Set(
-    tokens.filter(
-      (token, i) =>
-        token.clause !== "from" && projected.has(token.lower) && symbol(tokens[i + 1], ".")
-    )
+    tokens.filter((token, i) => projected.has(token.lower) && qualifiesColumn(tokens, i))
   );
 
   if (
     (edits.length === 0 && policy.force === true) ||
     watched.some(
       (token) =>
-        !qualifiers.has(token) && !inSpan(token.start, edits) && !inSpan(token.start, local)
+        !qualifiers.has(token) && !inSpan(token.start, edits) && !inSpan(token.start, found.local)
     )
   )
     throw catalogReadRefused();

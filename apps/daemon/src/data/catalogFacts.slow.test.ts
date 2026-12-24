@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import { DataError } from "@polaris/protocol";
+import { Redacted } from "effect";
 import { executeRead } from "./execution.ts";
 import { DataPools } from "./pools.ts";
 import { disposable } from "./schemaCatalog.real.testing.ts";
@@ -363,6 +365,153 @@ test.skipIf(!pg)(
       expect((await read("SELECT ordinal FROM cf_extension_items")).rows).toEqual([[7]]);
     });
   }
+);
+
+/** Each names a catalog the policy omits where a relation stands, beside an alias spelled like it. */
+const MYSQL_ALIASED = [
+  "SELECT mysql.TABLE_NAME FROM information_schema.tables AS mysql WHERE EXISTS (TABLE mysql.user)",
+  "SELECT sys.TABLE_NAME FROM information_schema.tables AS sys WHERE EXISTS (TABLE sys.processlist)",
+  "SELECT 1 FROM information_schema.tables AS performance_schema WHERE EXISTS (TABLE performance_schema.threads)",
+  "SELECT 1 FROM information_schema.tables AS `MySQL` WHERE ('a', 'b', 'c') IN (TABLE mysql.component)",
+  "SELECT 1 FROM information_schema.tables AS mysql WHERE EXISTS (SELECT 1 FROM cf_items USE INDEX FOR ORDER BY (PRIMARY), mysql.user)",
+  "WITH c AS (SELECT 1 AS id) SELECT id FROM c AS mysql",
+] as const;
+
+test.skipIf(!mysql)("MySQL refuses an alias that names a system schema (ENG-1643)", async () => {
+  await reader("mysql", mysql!, async (db, _database, read) => {
+    await db`CREATE TABLE cf_items (id int PRIMARY KEY)`;
+    await db`INSERT INTO cf_items VALUES (7)`;
+
+    for (const sql of MYSQL_ALIASED) {
+      const error = await readError(read(`${sql} LIMIT 1`));
+
+      expect(error.code, sql).toBe("E-DATA-READ-ONLY");
+      expect(error.message, sql).toMatch(
+        /^The alias \w+ is also the name of a database catalog\.$/
+      );
+    }
+
+    const facts = "SELECT t.TABLE_NAME FROM information_schema.tables AS t";
+    const named = "t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = 'cf_items'";
+
+    expect((await read(`${facts} WHERE ${named} AND EXISTS (TABLE cf_items)`)).rows).toEqual([
+      ["cf_items"],
+    ]);
+    expect((await read("SELECT t.id FROM cf_items AS t")).rows).toEqual([[7]]);
+    expect((await read("TABLE cf_items")).rows).toEqual([[7]]);
+  });
+});
+
+// A server with lower_case_table_names=1 takes this dotted capital for an `i`; others know no such name.
+test.skipIf(!mysql)(
+  "MySQL refuses a catalog spelled as the server folds it (ENG-1643)",
+  async () => {
+    await reader("mysql", mysql!, async (_, _database, read) => {
+      for (const table of ["columns", "processlist"]) {
+        const error = await readError(
+          read(`SELECT COUNT(*) FROM \`\u0130nformation_schema\`.${table}`)
+        );
+
+        expect(error.code, table).toBe("E-DATA-READ-ONLY");
+      }
+    });
+  }
+);
+
+test.skipIf(!pg)("PostgreSQL keeps a catalog's name for its own columns (ENG-1643)", async () => {
+  await reader("postgres", pg!, async (db, _database, read) => {
+    await db`CREATE TABLE cf_items (id int PRIMARY KEY)`;
+
+    const refusals = [
+      "SELECT pg_authid.relname FROM pg_class AS pg_authid",
+      'SELECT "PG_AUTHID".relname FROM pg_class AS "PG_AUTHID" WHERE EXISTS (TABLE pg_authid)',
+      "SELECT columns.column_name FROM information_schema.columns WHERE EXISTS (TABLE columns.stats)",
+    ];
+
+    for (const sql of refusals)
+      expect((await readError(read(sql))).code, sql).toBe("E-DATA-READ-ONLY");
+
+    expect(
+      (
+        await read(`SELECT pg_class.relname, columns.column_name FROM pg_class
+          JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
+          JOIN information_schema.columns ON columns.table_name = pg_class.relname
+          WHERE pg_class.relname = 'cf_items' ORDER BY pg_namespace.nspname, columns.column_name`)
+      ).rows
+    ).toEqual([["cf_items", "id"]]);
+  });
+});
+
+test.skipIf(!pg)(
+  "PostgreSQL refuses a read that could reach a catalog when pg_locks can't be read (ENG-1643)",
+  async () => {
+    const user = `cf_reader_${crypto.randomUUID().slice(0, 8)}`;
+    const long = `cf_${"v".repeat(60)}`;
+    const admin = new SQL(pg!);
+
+    try {
+      await admin.unsafe(`CREATE ROLE ${user} LOGIN PASSWORD 'cf-pass'`);
+      await disposable("postgres", pg!, async (db, { source, connection }) => {
+        const pools = new DataPools();
+        const login = { ...connection, username: user, password: Redacted.make("cf-pass") };
+
+        const read = (sql: string) =>
+          executeRead(
+            pools,
+            { source, connection: login, sql, limit: 10, redact: true },
+            AbortSignal.timeout(30_000)
+          );
+
+        const unchecked = async (sql: string) => {
+          const error = await readError(read(sql));
+          expect(error.code, sql).toBe("E-DATA-READ-ONLY");
+          expect(error.message, sql).toContain("can't read pg_locks");
+        };
+
+        try {
+          await db`CREATE TABLE cf_items (id int, label text)`;
+          await db`INSERT INTO cf_items VALUES (7, 'draft')`;
+          await db`CREATE TABLE cf_rows (id int)`;
+          await db`ALTER TABLE cf_rows ENABLE ROW LEVEL SECURITY`;
+          await db`CREATE VIEW cf_roles AS SELECT rolname FROM pg_catalog.pg_authid`;
+          await db.unsafe(`CREATE VIEW ${long} AS SELECT rolname FROM pg_catalog.pg_authid`);
+          await db`CREATE VIEW "cf_ÉTAT" AS SELECT rolname FROM pg_catalog.pg_authid`;
+          await db`CREATE FUNCTION cf_count() RETURNS bigint LANGUAGE SQL STABLE SECURITY DEFINER
+            AS 'SELECT count(*) FROM pg_catalog.pg_authid'`;
+          await db.unsafe(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${user}`);
+
+          const facts = "SELECT relname FROM pg_catalog.pg_class WHERE relname = 'cf_items'";
+          expect((await read(facts)).rows).toEqual([["cf_items"]]);
+          await db`REVOKE SELECT ON pg_catalog.pg_locks FROM PUBLIC`;
+
+          await unchecked(facts);
+          await unchecked("SELECT 1 FROM cf_roles WHERE rolname LIKE 'cf%'");
+          await unchecked(`SELECT 1 FROM ${long}_past_the_limit`);
+          await unchecked('SELECT 1 FROM "cf_ÉTAT"');
+          await unchecked("SELECT id FROM cf_rows");
+
+          const table = await read("SELECT id, label FROM cf_items WHERE lower(label) = 'draft'");
+          expect(table.rows).toEqual([[7, "draft"]]);
+          expect(table.hidden).toEqual([false, false]);
+
+          await db`CREATE FUNCTION cf_same(int, int) RETURNS boolean LANGUAGE SQL STABLE
+            AS 'SELECT count(*) > 0 FROM pg_catalog.pg_class'`;
+          await db`CREATE OPERATOR === (LEFTARG = int, RIGHTARG = int, FUNCTION = cf_same)`;
+          await unchecked("SELECT id FROM cf_items WHERE id === 7");
+          await db`DROP OPERATOR === (int, int)`;
+
+          await db`CREATE DOMAIN cf_known AS int CHECK (cf_same(VALUE, VALUE))`;
+          await unchecked("SELECT id::cf_known FROM cf_items");
+        } finally {
+          await pools.close();
+        }
+      });
+    } finally {
+      await admin.unsafe(`DROP ROLE IF EXISTS ${user}`);
+      await admin.close({ timeout: 0 });
+    }
+  },
+  60_000
 );
 
 test.skipIf(!mysql)(

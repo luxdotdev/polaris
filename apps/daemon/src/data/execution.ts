@@ -10,6 +10,7 @@ import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
 import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
 import {
   checkPostgresCatalogLocks,
+  checkPostgresReadWithoutLocks,
   postgresCatalogLocks,
   postgresCatalogRead,
 } from "./postgresCatalogFacts.ts";
@@ -236,11 +237,20 @@ async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active)
 
   const before = redact ? await postgresCatalogLocks(tx) : undefined;
 
+  if (redact && before === undefined)
+    await checkPostgresReadWithoutLocks(
+      tx,
+      checked.sql,
+      mode,
+      otherRoutines === true || plan.sql !== checked.sql
+    );
+
   const raw = await cursorRead(tx, active, plan.sql, params, input.limit + 1, {
     catalog: plan.sql === checked.sql ? undefined : mode,
   });
 
-  if (redact) await checkPostgresCatalogLocks(tx, before, otherRoutines ? [] : plan.ids);
+  if (before !== undefined)
+    await checkPostgresCatalogLocks(tx, before, otherRoutines ? [] : plan.ids);
 
   return { raw, hidden: await credentialColumns(tx, active, input, plan.sql, mode, raw) };
 }

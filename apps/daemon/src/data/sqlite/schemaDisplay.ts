@@ -179,6 +179,10 @@ function displayDefault(value: SqliteValue) {
     : REDACTED;
 }
 
+/** SQLite takes a string as a table's name: in FROM, after a schema, and in `x IN 'table'`. */
+const namesRelation = (tokens: Tokens, i: number) =>
+  tokens[i]!.clause === "from" || symbol(tokens[i - 1], ".") || word(tokens[i - 1], "in");
+
 export function sqliteCatalogReadSql(db: Database, sql: string) {
   return projectCatalog(sql, SQLITE, {
     quote,
@@ -189,7 +193,7 @@ export function sqliteCatalogReadSql(db: Database, sql: string) {
       return (
         token !== undefined &&
         token.kind !== "symbol" &&
-        (token.kind !== "literal" || token.clause === "from") &&
+        (token.kind !== "literal" || namesRelation(tokens, i)) &&
         sqliteCatalogName(token.lower)
       );
     },

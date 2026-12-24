@@ -137,7 +137,10 @@ with a note pointing to `describe`. The reviewed projections cover PostgreSQL 14
 CTEs and derived tables can read projected facts. A catalog in a predicate subquery that the parser
 cannot project is refused. The PostgreSQL reservation checks newly acquired locks for unlisted
 catalog relations and unreviewed extension views, including through routines. It allows the backing
-relations of a projected catalog view, not arbitrary reads of those relations.
+relations of a projected catalog view, not arbitrary reads of those relations. When the login can't read
+`pg_locks`, an agent's read runs only over plain tables; anything that could reach a catalog is refused.
+An alias that is also a catalog's name is refused. A catalog's own name may qualify its columns, not
+another relation.
 MySQL's basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table` use the same bounded
 projection; they do not run the server's unrestricted SHOW. This does not add server EXPLAIN support.
 

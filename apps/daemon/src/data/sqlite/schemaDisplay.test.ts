@@ -20,6 +20,25 @@ test.each([
   ]);
 });
 
+test.each([
+  "SELECT ('table', 'notes', 'notes', 2, 'x') IN 'sqlite_master'",
+  "SELECT ('table', 'notes', 'notes', 2, 'x') IN main.'SQLITE_schema'",
+  "SELECT (0, 'body', 'TEXT', 0, 'x', 0) IN 'pragma_table_info'('notes')",
+])("a string that names a catalog is refused: %s", (sql) => {
+  using db = new Database(":memory:");
+  db.exec("CREATE TABLE notes (body TEXT)");
+
+  expect(() => read(db, sql)).toThrow("Polaris only shows known schema facts");
+});
+
+test("a string beside IN's list or in a value stays a string", () => {
+  using db = new Database(":memory:");
+
+  expect(read(db, "SELECT 'sqlite_master' IN ('sqlite_master', 'x') AS listed").rows).toEqual([
+    [1],
+  ]);
+});
+
 test("catalog displays harmless defaults even beside a credential column", () => {
   using db = new Database(":memory:");
   db.exec(`CREATE TABLE users (password TEXT, active BOOLEAN DEFAULT TRUE, state INT DEFAULT 1,
