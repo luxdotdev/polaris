@@ -177,14 +177,18 @@ const MYSQL_WORD =
 /** PostgreSQL cuts a longer identifier to 63 bytes (NAMEDATALEN - 1), at a character boundary. */
 const serverIdentifier = (name: string, pg: boolean) => {
   if (!pg) return name;
-  const bytes = Buffer.from(name);
+  let bytes = 0;
+  let end = 0;
 
-  if (bytes.length <= 63) return name;
-  let end = 63;
+  for (const char of name) {
+    const code = char.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
 
-  while ((bytes[end]! & 0xc0) === 0x80) end--;
+    if (bytes > 63) return name.slice(0, end);
+    end += char.length;
+  }
 
-  return bytes.subarray(0, end).toString();
+  return name;
 };
 
 const DIGIT = /[0-9]/;
