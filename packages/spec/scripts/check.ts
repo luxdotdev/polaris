@@ -13,6 +13,7 @@
  */
 import {
   CONSTELLATION_WITNESSES,
+  CRASH_WITNESSES,
   FEED_WITNESSES,
   FINDINGS,
   MUTANTS,
@@ -747,6 +748,8 @@ simulateWitnessed("review", REVIEW_WITNESSES);
 simulateWitnessed("removal", REMOVAL_WITNESSES);
 
 simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
+
+simulateWitnessed("current", CRASH_WITNESSES, "polaris.qnt", "crashStep");
 
 simulateWitnessed("current", FEED_WITNESSES, "polaris.qnt", "feedStep");
 

@@ -34,6 +34,7 @@ The orchestration engine: `decider.ts` validates Client commands, the `Engine` s
 | `review.ts` | The decider's Review commands: `SendFeedback` (with `commentIds`: one Turn whose Actor is the sender, the batch's comments then each carried Comment crediting its author, `commentsPrompt`; `Turn.commentIds` records them) and `AcceptTurns` through the session machine, the Review Checkout commands through the checkout machine, `LinkPullRequest`, `RecordVerdict`. |
 | `checkout.ts` | The Review Checkout lifecycle machine (below). |
 | `loop.ts` | The Loop lifecycle machine (ADR 0122): running, exited, capped, unchecked, ended. `../constellation/README.md` has its diagram; the Constellation decider and fold are its only callers. |
+| `session.exit.ts` | `harness.exited` in the machine: the Turn in flight ends, requests go, and the session is Failed, or Dormant after a clean exit or a crash while Idle (below). |
 | `session.interrupt.ts` | Stop in the machine (below): `turn.interrupt` records the request, `turn.interruptUnattended` ends a Turn no Harness runs, `turn.interruptExpired` ends one whose Harness never answered where closing it stops the work, and otherwise records `InterruptUnconfirmed` and keeps the Turn in flight until Stop is forced; `turn.forceStopFailed` says on the Turn that a forced Stop couldn't restart the server. |
 | `session.settle.ts` | How the machine's transition functions answer: the folded session they read (`Context`, `need`), and `settle` (emit events and the state change they lead to), `reject` and `HANDLED`. |
 | `session.queue.ts` | Queued Turns in the machine (below): when a sent Turn waits, the head as the Turn it starts as, the pause on an Interrupt and the resume, the drop when a Turn does not end, and who may cancel or edit. |
@@ -116,7 +117,8 @@ stateDiagram-v2
   in_terminal --> in_terminal: inspector / data approval requested, answered or withdrawn
   in_terminal --> in_terminal: daemon.recover upgrade (withdraw Daemon-owned approvals)
   in_terminal --> starting: terminal.return
-  live --> failed: harness.turnEnded (failed), harness.exited (error), session.fail
+  live --> failed: harness.turnEnded (failed), harness.exited (error, with a Turn in flight), session.fail
+  idle --> dormant: harness.exited (error: a Notice on the last Turn, which keeps its status)
   live --> limited: harness.turnEnded (usage limit without Stop; Turn Interrupted, quiescent worker slot freed)
   limited --> starting: turn.send, turn.deliver, turn.continue (user or reset timer; workers reacquire a Host slot, tied to the held Attempt)
   limited --> working: harness.turnStarted (including background reports; prior owner known, current assignment admitted)
@@ -142,6 +144,8 @@ Not drawn: `model.set` changes no Session State (it records `SessionModelChanged
 
 Starting never waits forever: the supervisor gives a Harness `harnessStartTimeout` (90 seconds) to open (`supervisor.start.ts`), and a crash while opening, or anywhere in StartSession's reactor, becomes `session.fail` (→ Failed) with a line naming the Harness and the Host, rather than a log line that leaves the session Starting.
 
+A Harness that crashes while Idle failed no Turn, so the session doesn't Fail (ENG-1172, `session.exit.ts`): the last Turn gains an Error item (`exited:`) with what the Harness said, the Notice, and the session goes Dormant (reason `harness-crashed`); its next Turn resumes it. A paused queue stays.
+
 ### Guards (illegal transitions are refused)
 
 | Input | Accepted in | Refused with |
@@ -150,7 +154,7 @@ Starting never waits forever: the supervisor gives a Harness `harnessStartTimeou
 | `queue.resume` | a paused queue (Turns queued, none in flight) in a state that takes a Turn: Idle (→ Working), Dormant, Failed, Limited (→ Starting) | "a Turn is working; the queue is not paused", "no Turns are queued", and `turn.send`'s refusals |
 | `queue.cancel` / `queue.edit` | a Turn still queued, from its author or the owner (`mayChangeQueuedTurn`); an edit needs a prompt | "that Turn is no longer queued", "only its author or the session's owner can cancel a queued Turn" (or "… edit …"), "the prompt is empty" |
 | `turn.continue` | the same states and Limited, and only when the last Turn is Interrupted | "there is no Interrupted Turn to continue", "the session is \<state\>" |
-| `turn.retry` | the same states, and only when the last Turn Failed; a new Turn with its prompt and attachments | "there is no Failed Turn to retry", "the session is \<state\>" |
+| `turn.retry` | the same states, and only when the last Turn Failed; a new Turn with its prompt and attachments | "there is no Failed Turn to retry", "the session is \<state\>", and for a shell command recorded with its live secret redacted (`commandWasRedacted`, ENG-1776) "that command held a secret, which Polaris doesn't record; type the command again to run it" |
 | `turn.steer` / `turn.recall` / `turn.interrupt` | a Turn in flight (steer and recall: not In Terminal; steer: the Harness supports it, and takes attachments in a steer if it carries any); an interrupt records `InterruptRequested` once, and again while it is pending records nothing; with `force`, only a Turn that didn't stop (`interruptUnconfirmedAt`), and it records nothing; with `turnId` (ENG-1685), only when that Turn is the one in flight, forced or not | "there is no Turn in flight …", "that Turn is no longer in flight", "the Harness may still stop this Turn; force is for a Turn that didn't stop" |
 | `approval.respond` | a pending request (the last answer in Needs You → Working, if a Turn is in flight) | "request … is already resolved" (first Client wins) |
 | `session.archive` | any state but Archived, only with no Turn in flight (withdraws anything still pending) | "interrupt the Turn in flight before archiving", "already Archived" |
@@ -282,8 +286,8 @@ Every state but `absent` and `removing` takes `checkout.reportHead` (it records 
 
 | Driver | States (shortest paths) | State-changing transitions (one path each) |
 |---|---|---|
-| Claude (sequential hand-off) | 47 | 307 |
-| Codex (live co-attach) | 55 | 421 |
+| Claude (sequential hand-off) | 44 | 297 |
+| Codex (live co-attach) | 52 | 411 |
 
 Each driver has two Limited → Working paths for an admitted native background report: with and without an already reported background task. Replay uses the model's wall time for Harness reset hints while sleeps stay live. The default hint is in the future; focused paths check that past and malformed hints leave the Turn Interrupted and the reset unknown.
 

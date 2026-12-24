@@ -225,6 +225,12 @@ const INTERRUPT_FORCED = "interrupt-forced";
 /** Dormant's reason for a session beside a forced Stop, with nothing in flight (`RECOVERY_DORMANT`). */
 const HARNESS_RESTARTED = "harness-restarted";
 
+/** The Dormant reason of a Harness that crashed while Idle (`session.exit.ts`). */
+const HARNESS_CRASHED = "harness-crashed";
+
+const isIdleCrash = (e: TEvent) =>
+  e.tag === "SessionStateChanged" && e.state === "dormant" && e.reason === HARNESS_CRASHED;
+
 /** The Daemon withdrawing what was pending as it ends a Turn whose Stop went unanswered. */
 const isStopWithdrawal = (e: TEvent) =>
   e.tag === "ApprovalWithdrawn" && byOf(e) === "daemon" && e.reason === "Interrupted";
@@ -483,6 +489,19 @@ class Replayer {
     });
   }
 
+  /** An item alone, or the Notice of a crash while Idle, which its Dormant follows in one decision. */
+  private itemCompleted(e: TEvent, s: string) {
+    this.i++;
+    const dormant = this.take(s, isIdleCrash);
+
+    if (dormant !== null) {
+      this.harness(s, "HCrashed", [e, dormant]);
+    } else {
+      const report = e.inputRefused === true ? "HInputRefused" : "HItem";
+      this.harness(s, report, [e], false, this.itemTurn(s, e));
+    }
+  }
+
   private turnStarted(e: TEvent, s: string) {
     this.i++;
 
@@ -508,9 +527,10 @@ class Replayer {
 
       this.harness(s, `HRequest(${q(e.requestId!)})`, followed ? [e, followed] : [e]);
     } else if (e.tag === "TurnItemCompleted") {
+      this.itemCompleted(e, s);
+    } else if (isIdleCrash(e)) {
       this.i++;
-      const report = e.inputRefused === true ? "HInputRefused" : "HItem";
-      this.harness(s, report, [e], false, this.itemTurn(s, e));
+      this.harness(s, "HCrashed", [e]);
     } else if (e.tag === "InterruptUnconfirmed") {
       this.i++;
       this.harness(s, "HStopStuck", [e]);

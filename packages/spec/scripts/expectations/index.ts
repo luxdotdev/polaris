@@ -39,6 +39,10 @@ export const REMOVAL_WITNESSES = ["witnessRemoveRefused"];
 
 export const STOP_WITNESSES = ["witnessStopPending", "witnessServerLost"];
 
+/** The same for the `current` instance with Harnesses that crash (ENG-1172). */
+
+export const CRASH_WITNESSES = ["witnessIdleCrash"];
+
 /** The `current_constellations` instance, one entry per step that drives it (constellations.qnt). */
 
 export const CONSTELLATION_WITNESSES: ReadonlyArray<{

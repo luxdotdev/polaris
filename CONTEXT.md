@@ -240,7 +240,7 @@ _Avoid_: Detached, external
 The state of an Agent Session whose Harness process is not running but which can be resumed on demand or automatically.
 
 **Failed**:
-The state of an Agent Session whose Harness process crashed or errored out of a Turn.
+The state of an Agent Session whose Harness process crashed during a Turn, errored out of one, or could not start. A crash while Idle leaves the session Dormant, with a line in the conversation saying so.
 _Avoid_: Errored, dead
 
 **Limited**:

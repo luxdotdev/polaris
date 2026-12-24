@@ -64,6 +64,7 @@ import {
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem } from "./session.failure.ts";
+import { exited } from "./session.exit.ts";
 import { turnEnded } from "./session.turnEnded.ts";
 import {
   requestChildStop,
@@ -143,35 +144,6 @@ const reportBackground = (
   for (const effect of idleStopEffect(record)) enq.emit(effect);
 
   return settle(enq, record, nativeEndReport(record, backgroundTasksChanged(record, event)));
-};
-
-type ExitedInput = Extract<SessionInput, { type: "harness.exited" }>;
-
-/** The Harness went away: its Turn ends, its requests go, the session Fails or goes Dormant. */
-const exited = (record: SessionRecord, event: ExitedInput, enq: Enqueue, withState: boolean) => {
-  const turn = workingTurn(record);
-  const reason = event.error ?? "The Harness exited";
-  const failed = turn !== undefined && event.error !== null;
-
-  const events = [
-    ...childOwnerLost(record),
-    ...(failed ? failureItem(record.session.id, turn, event.error, event.errorRecorded) : []),
-    ...endBackgroundWork(record, event.at),
-    ...(turn ? [endTurn(turn, failed ? "failed" : "interrupted", event.at)] : []),
-    ...withdrawPending(record, "harness", reason),
-    ...dropQueue(record, reason),
-  ];
-
-  return settle(
-    enq,
-    record,
-    events,
-    !withState
-      ? undefined
-      : event.error !== null
-        ? { state: "failed", reason: event.error }
-        : { state: "dormant", reason: "harness-exited" }
-  );
 };
 
 type RecoverInput = Extract<SessionInput, { type: "daemon.recover" }>;
