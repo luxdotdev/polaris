@@ -7,16 +7,15 @@
  */
 import {
   decodeDataFrame,
+  decodeNonce,
   decodeRelayControl,
   encodeControl,
   encodeDataFrame,
-  fromBase64Url,
   type RelayAddress,
   type RelayLimits,
   RelayOp,
-  toBase64Url,
 } from "@polaris/protocol/relay";
-import { proveRelayKey, type RelayIdentity } from "@polaris/protocol/relay/party";
+import { proveToRelay, type RelayIdentity } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
 import { Pacer } from "./pacer.ts";
 
@@ -302,7 +301,7 @@ export class RelaySocket {
   }
 
   private authenticate(ws: WebSocket, nonce: string, limits: RelayLimits): void {
-    const bytes = Option.getOrNull(fromBase64Url(nonce));
+    const bytes = Option.getOrNull(decodeNonce(nonce));
 
     if (bytes === null) {
       ws.close();
@@ -315,8 +314,7 @@ export class RelaySocket {
       encodeControl({
         t: "auth",
         role: "device",
-        key: toBase64Url(this.options.identity.publicKey),
-        sig: toBase64Url(proveRelayKey(this.options.identity, bytes, "device")),
+        ...proveToRelay(this.options.identity, bytes, "device", this.options.url),
       })
     );
   }

@@ -6,23 +6,22 @@
  */
 import {
   decodeDataFrame,
+  decodeNonce,
   decodeRelayControl,
   encodeControl,
   encodeDataFrame,
-  fromBase64Url,
   type Live,
   type LiveGone,
   RelayAddress,
   type RelayControl,
   type RelayLimits,
   RelayOp,
-  toBase64Url,
   type Wake,
   type WakeOutcome,
 } from "@polaris/protocol/relay";
 import {
   acceptHandshake,
-  proveRelayKey,
+  proveToRelay,
   readRecord,
   RecordType,
   type RelayIdentity,
@@ -260,7 +259,7 @@ export class RelayLink {
   }
 
   private authenticate(nonce: string, limits: RelayLimits): void {
-    const bytes = fromBase64Url(nonce);
+    const bytes = decodeNonce(nonce);
 
     if (Option.isNone(bytes)) {
       this.ws?.close(1000, "bad challenge");
@@ -275,8 +274,7 @@ export class RelayLink {
       encodeControl({
         t: "auth",
         role: "host",
-        key: toBase64Url(this.options.identity.publicKey),
-        sig: toBase64Url(proveRelayKey(this.options.identity, bytes.value, "host")),
+        ...proveToRelay(this.options.identity, bytes.value, "host", this.options.url),
         peers: [...this.options.peers()],
       })
     );
