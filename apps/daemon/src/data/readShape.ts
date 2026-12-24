@@ -28,10 +28,10 @@ const READS_NEXT = new Set([
 /** What follows `AS` when it defines a query, not a name. */
 const QUERY_OPENS = new Set(["(", "materialized", "not"]);
 
-const symbol = (token: ReadToken | undefined, text: string) =>
+export const symbol = (token: ReadToken | undefined, text: string) =>
   token?.kind === "symbol" && token.lower === text;
 
-const word = (token: ReadToken | undefined, ...words: ReadonlyArray<string>) =>
+export const word = (token: ReadToken | undefined, ...words: ReadonlyArray<string>) =>
   token?.kind === "word" && words.includes(token.lower);
 
 export const isIdentifier = (token: ReadToken | undefined) =>
@@ -114,7 +114,8 @@ export const wholeRow = (
     );
   });
 
-const closing = (tokens: Tokens, open: number) => {
+/** Where the bracket opened at `open` closes. */
+export const closing = (tokens: Tokens, open: number) => {
   let depth = 0;
 
   for (let i = open; i < tokens.length; i++) {

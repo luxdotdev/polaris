@@ -1,11 +1,20 @@
 /** The tables and views an agent's read touched, listed on its own transaction for redaction. */
 import type { SQL } from "bun";
 import { Array as Arrays, Schema } from "effect";
-import { markClosed, unlistedIn, type Closed } from "./closedViews.ts";
+import {
+  bodyTables,
+  doubtedTables,
+  markClosed,
+  unseenIn,
+  type Body,
+  type Closed,
+} from "./closedViews.ts";
 import { functionCalls, type LexicalMode } from "./guard.ts";
+import { partialTables, type PartialTables } from "./partialTables.ts";
 import { isIdentifier } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
 import { Credentials, type ReadCatalog, type ReadRelation } from "./readVisibility.ts";
+import { routineKey, storedCalls } from "./storedCalls.ts";
 import { credentialColumn } from "./writeRedaction.ts";
 
 const PostgresRows = Schema.Array(
@@ -183,6 +192,7 @@ const Routines = Schema.Array(
   Schema.Struct({
     schema_name: Schema.String,
     name: Schema.String,
+    sql_mode: Schema.String,
     definition: Schema.NullOr(Schema.String),
   })
 );
@@ -214,9 +224,13 @@ const mysqlGrouped = (rows: typeof MysqlColumns.Type) =>
 /** How deep views and functions are followed; past it a read counts as reaching a credential. */
 const DEPTH = 8;
 
-interface ViewText {
-  readonly schema: string;
+interface SqlText {
   readonly text: string;
+  readonly mode: LexicalMode;
+}
+
+interface ViewText extends SqlText {
+  readonly schema: string;
 }
 
 interface Reached {
@@ -229,7 +243,7 @@ interface Reached {
 /** The tables and views some SQL names, and those the views are made of. */
 async function reach(
   tx: CatalogReader,
-  sql: ReadonlyArray<string>,
+  sql: ReadonlyArray<SqlText>,
   schemas: ReadonlyArray<string>,
   mode: LexicalMode
 ): Promise<Reached> {
@@ -241,7 +255,9 @@ async function reach(
   for (let depth = 0, from = 0; from < texts.length; depth++) {
     if (depth === DEPTH) return { relations, views, cut: true };
 
-    const names = [...new Set(texts.slice(from).flatMap((text) => namesIn(text, mode)))].filter(
+    const names = [
+      ...new Set(texts.slice(from).flatMap((item) => namesIn(item.text, item.mode))),
+    ].filter(
       // MySQL's catalog holds no name past U+FFFF, and comparing one is an error.
       (name) => !asked.has(name) && !/[\u{10000}-\u{10ffff}]/u.test(name)
     );
@@ -274,13 +290,20 @@ async function reach(
       relations.set(key, relation);
 
       if (relation.definition === undefined) continue;
-      texts.push(relation.definition);
-      views.push({ schema: relation.schema ?? "", text: relation.definition });
+      const view = { schema: relation.schema ?? "", text: relation.definition, mode };
+      texts.push(view);
+      views.push(view);
     }
   }
 
   return { relations, views, cut: false };
 }
+
+const traced = async (
+  relations: ReadonlyArray<ReadRelation>,
+  partial: PartialTables,
+  mode: LexicalMode
+) => markClosed(relations, await partial(doubtedTables(relations, mode)), mode);
 
 /** MySQL lists no locks to a reader, so tables are found by name, a view's from its definition. */
 export async function mysqlRelations(
@@ -288,9 +311,11 @@ export async function mysqlRelations(
   sql: string,
   mode: LexicalMode
 ): Promise<ReadCatalog> {
-  const { relations, views, cut } = await reach(tx, [sql], [], mode);
-  const marked = markClosed([...relations.values()], mode);
-  const calls = cut ? READS_CREDENTIAL : await routineReads(tx, sql, views, mode);
+  const statement = { text: sql, mode };
+  const { relations, views, cut } = await reach(tx, [statement], [], mode);
+  const partial = partialTables(tx, mode);
+  const marked = await traced([...relations.values()], partial, mode);
+  const calls = cut ? READS_CREDENTIAL : await routineReads(tx, statement, views, partial);
 
   return {
     relations: marked.relations,
@@ -305,26 +330,13 @@ const routinesNamed = async (tx: CatalogReader, names: ReadonlyArray<string>) =>
   Schema.decodeUnknownSync(Routines)(
     await tx.unsafe(
       `SELECT LOWER(CAST(ROUTINE_SCHEMA AS CHAR)) AS schema_name,
-        LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(ROUTINE_DEFINITION AS CHAR) AS definition
+        LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(SQL_MODE AS CHAR) AS sql_mode,
+        CAST(ROUTINE_DEFINITION AS CHAR) AS definition
       FROM information_schema.ROUTINES
       WHERE ROUTINE_TYPE = 'FUNCTION' AND LOWER(ROUTINE_NAME) IN (${marks(names)})`,
       [...names]
     )
   );
-
-const routineKey = (schema: string, name: string) => `${schema}\0${name}`.toLowerCase();
-
-/**
- * MySQL's own text of a view quotes a stored function's name and never a built-in's, so one that
- * `routinesNamed` doesn't list is there but closed to this user.
- */
-const storedCalls = ({ schema, text }: ViewText, mode: LexicalMode) =>
-  (readTokens(text, mode) ?? []).flatMap((token, i, tokens) => {
-    if (token.kind !== "name" || tokens[i + 1]?.lower !== "(") return [];
-    const within = tokens[i - 1]?.lower === "." ? tokens[i - 2]!.lower : schema;
-
-    return [routineKey(within, token.lower)];
-  });
 
 interface RoutineReads {
   readonly credential: boolean;
@@ -334,30 +346,38 @@ interface RoutineReads {
 
 const READS_CREDENTIAL: RoutineReads = { credential: true, closed: [] };
 
-/** The functions' reads of tables: a credential column, or a view that can't be traced. */
-const bodyReads = (
-  rows: ReadonlyArray<{ readonly schema: string; readonly body: string }>,
+type RoutineBody = Body & SqlText;
+
+const callsIn = ({ text, schema, mode }: ViewText, writer: "server" | "person") =>
+  storedCalls(readTokens(text, mode) ?? [], schema, writer);
+
+/** The functions' reads of tables: a credential column, or something that can't be traced. */
+const bodyReads = async (
+  bodies: ReadonlyArray<RoutineBody>,
   reached: Reached,
+  partial: PartialTables,
   mode: LexicalMode
-): RoutineReads => {
-  const { relations, closed } = markClosed([...reached.relations.values()], mode);
+): Promise<RoutineReads> => {
+  const { relations, closed } = await traced([...reached.relations.values()], partial, mode);
   const credentials = new Credentials({ relations }, mode);
 
+  const credential =
+    reached.cut ||
+    relations.some(
+      (relation) =>
+        relation.closed !== true &&
+        (credentials.of(relation).size > 0 ||
+          // The user may see only some of a view's columns, and a function takes any.
+          (relation.definition !== undefined &&
+            credentials.spreads(readTokens(relation.definition, mode) ?? [])))
+    );
+
+  if (credential) return READS_CREDENTIAL;
+  const keptBack = await partial(bodies.flatMap((body) => bodyTables(body, relations)));
+
   return {
-    credential:
-      reached.cut ||
-      relations.some(
-        (relation) =>
-          relation.closed !== true &&
-          (credentials.of(relation).size > 0 ||
-            // The user may see only some of a view's columns, and a function takes any.
-            (relation.definition !== undefined &&
-              credentials.spreads(readTokens(relation.definition, mode) ?? [])))
-      ),
-    closed: [
-      ...closed,
-      ...rows.flatMap(({ schema, body }) => unlistedIn(body, schema, relations, mode)),
-    ],
+    credential,
+    closed: [...closed, ...bodies.flatMap((body) => unseenIn(body, relations, keptBack))],
   };
 };
 
@@ -367,19 +387,20 @@ const bodyReads = (
  */
 async function routineReads(
   tx: CatalogReader,
-  sql: string,
+  statement: SqlText,
   used: ReadonlyArray<ViewText>,
-  mode: LexicalMode
+  partial: PartialTables
 ): Promise<RoutineReads> {
+  const { mode } = statement;
   const asked = new Set<string>();
   const listed = new Set<string>();
   const closed: Closed[] = [];
-  let texts: ReadonlyArray<string> = [sql];
+  let bodies: ReadonlyArray<RoutineBody> = [];
   let views = used;
 
   for (let depth = 0; depth < DEPTH; depth++) {
-    const calls = [...texts, ...views.map((view) => view.text)].flatMap((text) =>
-      functionCalls(text, mode)
+    const calls = [statement, ...bodies, ...views].flatMap((source) =>
+      functionCalls(source.text, source.mode)
     );
 
     const names = [...new Set(calls.map((call) => call.name.toLowerCase()))].filter(
@@ -391,27 +412,28 @@ async function routineReads(
 
     for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
 
-    if (views.some((view) => storedCalls(view, mode).some((call) => !listed.has(call))))
-      return READS_CREDENTIAL;
+    const stored = [
+      ...views.flatMap((view) => callsIn(view, "server")),
+      ...bodies.flatMap((body) => callsIn(body, "person")),
+    ];
+
+    // One that isn't listed is there, but closed to this user.
+    if (stored.some((call) => !listed.has(call))) return READS_CREDENTIAL;
 
     if (rows.length === 0) return { credential: false, closed };
 
-    const read = rows.flatMap(({ schema_name: schema, definition: body }) =>
-      body === null ? [] : [{ schema, body }]
+    bodies = rows.flatMap(({ schema_name: schema, sql_mode: sqlMode, definition: text }) =>
+      text === null ? [] : [{ schema, text, mode: { engine: "mysql", sqlMode } as const }]
     );
 
-    const bodies = read.map(({ body }) => body);
-
-    if (bodies.length < rows.length || bodies.some((body) => opaque(body, mode)))
-      return READS_CREDENTIAL;
+    if (bodies.length < rows.length || bodies.some(opaque)) return READS_CREDENTIAL;
 
     const schemas = rows.map((row) => row.schema_name);
     const reached = await reach(tx, bodies, schemas, mode);
-    const reads = bodyReads(read, reached, mode);
+    const reads = await bodyReads(bodies, reached, partial, mode);
 
     if (reads.credential) return READS_CREDENTIAL;
     closed.push(...reads.closed);
-    texts = bodies;
     views = reached.views;
   }
 
@@ -419,8 +441,8 @@ async function routineReads(
 }
 
 /** A function body that names a credential column, calls a procedure, has an ODBC `{oj …}` or can't be split. */
-const opaque = (sql: string, mode: LexicalMode) =>
-  readTokens(sql, mode)?.some(
+const opaque = ({ text, mode }: SqlText) =>
+  readTokens(text, mode)?.some(
     (token) =>
       credentialColumn(token.lower) ||
       (token.kind === "word" && token.lower === "call") ||

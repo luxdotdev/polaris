@@ -162,6 +162,12 @@ credential to it. Statements over tables without credential columns are unaffect
   is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
   that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).
   The result names the grant that lets Polaris check the view.
+- MySQL lists only the columns a user has a privilege on, and a stored function or a view runs with its definer's.
+  So a function whose body, or anything behind it, reads a table with an unlisted column has its result hidden, and the
+  result names the grant (V-527). Which columns the body takes isn't decided: it was written by a person, with
+  aliases, `*` and variables that share a column's name, and a wrong guess shows a credential. The cost is that a
+  function reading only listed columns of such a table is hidden too. Functions over tables listed in full are
+  unaffected. A call in a body that is neither listed nor one of MySQL's own functions hides the result as well.
 - Only agents' reads are redacted this way; the user's own Data reads show what the database returns.
 
 ### Errors (V-525)

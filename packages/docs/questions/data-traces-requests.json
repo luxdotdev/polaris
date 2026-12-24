@@ -44,7 +44,7 @@
     ]
   },
   "what-agents-can-do-with-a-data-source": {
-    "hash": "2e1f2454a12c9dac",
+    "hash": "60e5ce8978e093be",
     "questions": [
       "can the agent write to my production database",
       "does the agent see my database password",

@@ -136,7 +136,10 @@ const withClauses = (lexemes: ReadonlyArray<Lexeme>, mode: ReadMode): ReadToken[
       !isSymbol(before, ".") &&
       (keywords[0] !== "as" || (lexeme.lower === "select" && !level.selects));
 
-    if (isSymbol(lexeme, "(") || isSymbol(lexeme, "[")) {
+    // A stored function's body is many statements.
+    if (isSymbol(lexeme, ";"))
+      levels.splice(0, levels.length, { clause: "other", selects: false, joining: false });
+    else if (isSymbol(lexeme, "(") || isSymbol(lexeme, "[")) {
       const item =
         level.clause === "from" &&
         lexeme.lower === "(" &&

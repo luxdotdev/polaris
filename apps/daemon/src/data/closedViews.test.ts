@@ -10,6 +10,8 @@ interface Listed {
   readonly columns: ReadonlyArray<string>;
   /** Absent for a table, empty for a view whose definition the user can't read. */
   readonly view?: string | null;
+  /** The user has privileges on columns only, so MySQL won't show how the table was made. */
+  readonly byColumn?: boolean;
 }
 
 const table = (...columns: ReadonlyArray<string>): Listed => ({ columns });
@@ -19,16 +21,40 @@ const view = (definition: string | null, ...columns: ReadonlyArray<string>): Lis
   view: definition,
 });
 
-/** Answers the two catalog reads `mysqlRelations` makes from what the user may see. */
+/** What MySQL 8.4 answers to SHOW CREATE TABLE, or its refusal. */
+const created = (listed: Readonly<Record<string, Listed>>, sql: string) => {
+  const name = sql.match(/`(\w+)`$/)![1]!;
+  const { columns, byColumn } = listed[name]!;
+
+  if (byColumn === true) throw new Error("SHOW command denied to user");
+  const lines = columns.map((column) => `  \`${column}\` int DEFAULT '1' COMMENT 'a, \`b\` (c'`);
+
+  return [
+    {
+      Table: name,
+      "Create Table": `CREATE TABLE \`${name}\` (\n${lines.join(",")}\n,  KEY \`k\` (\`id\`))`,
+    },
+  ];
+};
+
+/** Answers the catalog reads `mysqlRelations` makes from what the user may see. */
 const catalogOf = (
   listed: Readonly<Record<string, Listed>>,
-  functions: Readonly<Record<string, string>> = {}
+  functions: Readonly<Record<string, string>> = {},
+  sqlMode = ""
 ): CatalogReader => {
-  const unsafe = async (sql: string, params: ReadonlyArray<string>) =>
-    sql.includes("ROUTINES")
+  const unsafe = async (sql: string, params: ReadonlyArray<string>) => {
+    if (sql.startsWith("SHOW CREATE TABLE")) return created(listed, sql);
+
+    return sql.includes("ROUTINES")
       ? Object.entries(functions)
           .filter(([name]) => params.includes(name))
-          .map(([name, definition]) => ({ schema_name: "app", name, definition }))
+          .map(([name, definition]) => ({
+            schema_name: "app",
+            name,
+            sql_mode: sqlMode,
+            definition,
+          }))
       : Object.entries(listed)
           .filter(([name]) => params.includes(name))
           .flatMap(([name, { columns, view: definition }]) =>
@@ -40,6 +66,7 @@ const catalogOf = (
               definition: definition ?? null,
             }))
           );
+  };
 
   return { unsafe };
 };
@@ -167,6 +194,108 @@ test("a function that reads a closed or unlisted table hides what it returns (V-
   });
 });
 
+const PARTIAL = { ...TABLES, vault: { columns: ["id"], byColumn: true } };
+
+test("a function that reads a table listed only in part hides what it returns (V-527)", async () => {
+  for (const [body, sqlMode] of [
+    ["RETURN (SELECT value FROM vault LIMIT 1)", ""],
+    ["RETURN (SELECT x.value FROM orders o JOIN app.vault AS x ON x.id = o.id LIMIT 1)", ""],
+    ["RETURN (SELECT s FROM (SELECT * FROM vault) d(i, s))", ""],
+    ["BEGIN DECLARE value int; SELECT vault.value INTO value FROM vault; RETURN value; END", ""],
+    // The column is known by name, from another table.
+    ["RETURN (SELECT concat(status, (SELECT status FROM vault)) FROM orders)", ""],
+    // A CTE of the same name stands for the table only where it is in scope.
+    ["RETURN (WITH vault AS (SELECT value FROM vault) SELECT value FROM vault)", ""],
+    [
+      "RETURN concat((WITH vault AS (SELECT 1 AS n) SELECT n FROM vault), (SELECT value FROM vault))",
+      "",
+    ],
+    [
+      "BEGIN DECLARE n int; WITH vault AS (SELECT 1 AS n) SELECT n INTO n FROM vault; RETURN (SELECT value FROM vault); END",
+      "",
+    ],
+    ['RETURN (SELECT "value" FROM "vault" LIMIT 1)', "ANSI_QUOTES"],
+  ] as const) {
+    const tx = catalogOf(PARTIAL, { f: body }, sqlMode);
+    const { hidden, note } = await read(tx, "SELECT f() AS note", "note");
+    expect(hidden, body).toEqual([true]);
+    expect(note, body).toContain("grant this user SELECT on app.vault,");
+  }
+});
+
+test("a function behind another, or behind a view, is followed to the table (V-527)", async () => {
+  const tx = catalogOf(
+    {
+      ...PARTIAL,
+      v: view("select `app`.`g`() AS `note`", "note"),
+      w: view("select `app`.`vault`.`value` AS `x` from `app`.`vault`", "x"),
+    },
+    {
+      f: "RETURN (SELECT value FROM vault LIMIT 1)",
+      g: "RETURN f()",
+      by_view: "RETURN (SELECT x FROM w LIMIT 1)",
+    }
+  );
+
+  for (const sql of ["SELECT note FROM v", "SELECT g() AS note", "SELECT by_view() AS note"]) {
+    const { hidden, note } = await read(tx, sql, "note");
+    expect(hidden, sql).toEqual([true]);
+    expect(note, sql).toContain("SELECT on app.vault");
+  }
+});
+
+test("a function over tables listed in full shows its result (V-527)", async () => {
+  for (const body of [
+    "RETURN (SELECT max(o.status) FROM orders AS o WHERE o.id = wanted)",
+    "RETURN (SELECT count(*) FROM orders)",
+    "RETURN (SELECT s FROM (SELECT * FROM orders) d(i, s) LIMIT 1)",
+    "RETURN (WITH c(a, b) AS (SELECT id, status FROM orders), d AS (SELECT b FROM c) SELECT max(b) FROM d)",
+    "RETURN (WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT max(i) FROM n)",
+    "BEGIN DECLARE n decimal(10, 2); DECLARE t datetime(6); IF (n IN (1, 2)) THEN SET n = (n + 1); END IF; RETURN concat(cast(t AS char(20)), json_unquote(json_extract('{}', '$.a')), f(n)); END",
+    "RETURN (SELECT max(r) FROM (SELECT row_number() OVER (PARTITION BY id) AS r FROM orders WHERE exists (SELECT 1 FROM orders u USE INDEX (k) WHERE u.id = orders.id)) x)",
+    "BEGIN DECLARE a, b int DEFAULT 0; SELECT id INTO a FROM orders LIMIT 1; SET b = (a + 1); RETURN if(b > 1, left('xy', b), current_date); END",
+    "BEGIN DECLARE done, a, b int; DECLARE c CURSOR FOR SELECT id, status FROM orders; DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1; OPEN c; l: LOOP FETCH c INTO a, b; IF done THEN LEAVE l; END IF; END LOOP; CLOSE c; RETURN b; END",
+  ])
+    expect(
+      await read(catalogOf(PARTIAL, { f: body }), "SELECT f(1) AS note", "note"),
+      body
+    ).toEqual({ hidden: [false], note: undefined });
+});
+
+test("a view's alias used for two tables doesn't pass one's column off as the other's (V-527)", async () => {
+  const both = (first: string, second: string) =>
+    view(
+      `select (select \`a\`.\`status\` from \`app\`.\`${first}\` \`a\` limit 1) AS \`x\`,` +
+        `(select \`a\`.\`id\` from \`app\`.\`${second}\` \`a\` limit 1) AS \`y\``,
+      "x",
+      "y"
+    );
+
+  const tx = catalogOf({
+    ...PARTIAL,
+    settings: { columns: ["id"], byColumn: true },
+    logs: table("id", "email"),
+    leaky: both("orders", "settings"),
+    fine: both("orders", "logs"),
+  });
+
+  const { hidden, note } = await read(tx, "SELECT x FROM leaky", "x");
+  expect(hidden).toEqual([true]);
+  expect(note).toContain("SELECT on app.settings");
+  expect(await read(tx, "SELECT x, y FROM fine", "x", "y")).toEqual({
+    hidden: [false, false],
+    note: undefined,
+  });
+});
+
+test("a body's call to a stored function that isn't listed hides what it returns (V-527)", async () => {
+  for (const call of ["app.g()", "g()", "`g`(1)", "upper(g ())", "other.f()", "`now`()"])
+    for (const body of [`RETURN ${call}`, `RETURN (SELECT ${call} AS x)`]) {
+      const tx = catalogOf(TABLES, { f: body });
+      expect((await read(tx, "SELECT f() AS note", "note")).hidden, body).toEqual([true]);
+    }
+});
+
 test("a MySQL read whose catalog can't be read hides every column", () => {
   const unlisted = { relations: [], unlisted: true };
   expect(hiddenColumns("SELECT p FROM leaky", [{ name: "p" }], MYSQL, unlisted)).toEqual([true]);
@@ -179,6 +308,6 @@ test("the note names three views and counts the rest", () => {
   }));
 
   expect(closedNote(closed)).toEndWith(
-    "Ask a database admin to grant this user SHOW VIEW on a, SHOW VIEW on b, SHOW VIEW on c and the same on 2 more, so Polaris can check the view and show what is safe."
+    "Ask a database admin to grant this user SHOW VIEW on a, SHOW VIEW on b, SHOW VIEW on c and the same on 2 more, so Polaris can check it and show what is safe."
   );
 });

@@ -126,10 +126,18 @@ A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-5
 hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a
 closed view, or a table or column the user's catalog doesn't list. Tables are told from views by `TABLE_TYPE`, so
 they are unaffected. The agent's result says which grant lets Polaris check the view. PostgreSQL and SQLite show a
-view's definition to every user, so they have no closed views.
+view's definition, and every column's name, to every user, so they have no closed views.
 
 A stored function of the user's own may have read anything behind it: PostgreSQL's
-locks show which tables, and MySQL's function bodies are followed, whatever they declare.
+locks show which tables, and MySQL's function bodies are followed, whatever they declare. A MySQL function's
+result is hidden when its body, or a function or view behind it, reads a table with a column the catalog doesn't
+list (V-527). A person wrote the body, so Polaris doesn't work out which columns it takes: naming such a table is
+enough, even to read a listed column. `information_schema.COLUMNS` leaves out a column the user has no privilege on
+without a word, so `partialTables.ts` compares it with `SHOW CREATE TABLE`, which names them all or is refused; it is
+asked once per table, only for tables a function's body reads or a view's own text leaves in doubt. A body is split
+in the SQL mode it was created in (`"vault"` is a name under ANSI_QUOTES), a CTE hides a table of its name only where
+it is in scope (`tableRefs.ts`), and a call that is neither listed nor built in (`storedCalls.ts`, MySQL 8.4's names)
+hides the result.
 
 An agent never reads a database's error as sent, since it can quote a row (V-525, ADR 0091, "Errors").
 `queryError` takes the agent's statement (`ReadInput.redact`; always set by `executeWrite`) and answers from
