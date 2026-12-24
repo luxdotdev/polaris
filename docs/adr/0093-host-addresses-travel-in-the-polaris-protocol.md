@@ -44,4 +44,6 @@ certificate: its bytes travel only over Polaris's authenticated link and the Hos
 - Names a Host's hosts file maps to loopback (Portless `.test`, custom domains) are Host
   addresses too (ENG-621): the Daemon reads the file on each `hostAddress.names` and
   `hostAddress.open`, and connects such a name to the address the file gives it. The Desktop
-  App asks at each partition setup and keeps those exact names out of the bypass rules.
+  App asks at each partition setup and keeps those exact names out of the bypass rules. The
+  proxy sends a name to the Host while any partition pointing at it does, since that partition
+  passes any certificate for the name (V-247); a Host that can't answer keeps its last names.
