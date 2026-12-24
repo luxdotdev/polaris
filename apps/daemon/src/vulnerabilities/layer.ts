@@ -18,6 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Clock, Effect, Layer, Option, Result, Stream } from "effect";
 import { enclosingLoop } from "../constellation/loop/model.ts";
+import { withWorkerText } from "../constellation/statusPrivacy.ts";
 import { CrossBookAccess, NO_PAIRED_SWEEPS, sameChain } from "../constellation/sweeps/index.ts";
 import { CommitResult, EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
@@ -44,6 +45,7 @@ import {
   selectBooks,
   sweepHomesOf,
 } from "./books.ts";
+import { projectBookNames } from "./bookNames.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
@@ -809,7 +811,17 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const picked = yield* selectBooks(model, workspaceId, checkout, view.all);
       const known = yield* loadKnownWorktrees(store, model, workspaceId);
-      const listing = fullBookListing(model, workspaceId, known, view.all);
+
+      // Names are incidental to the read, so a fenced one is left out rather than fencing the reader.
+      const listing = yield* withWorkerText(
+        store,
+        { kind: "session", sessionId },
+        (allow) =>
+          Effect.succeed(
+            projectBookNames(model, fullBookListing(model, workspaceId, known, view.all), allow)
+          ),
+        "implicit"
+      );
 
       return {
         ...picked,

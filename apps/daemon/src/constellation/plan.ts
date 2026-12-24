@@ -59,6 +59,10 @@ const clipId = (id: string) =>
 /** A question id as a refusal shows it: bare when valid, quoted when a legacy record holds other text. */
 export const questionRef = (id: string) => (validQuestionId(id) ? id : frameInline(clipId(id)));
 
+/** `given` is the reference shown for `id`, with or without its quotes: how a long legacy id is copied. */
+export const refersToQuestion = (given: string, id: string) =>
+  given === questionRef(id) || given === clipId(id) || frameInline(given) === questionRef(id);
+
 /** Refuses a question id a worker chose that breaks the rule; true when it may be used. */
 export const validateQuestionId = (d: GraphDecision, id: string) => {
   if (validQuestionId(id)) return true;

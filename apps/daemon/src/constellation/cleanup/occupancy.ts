@@ -63,7 +63,8 @@ export const occupancyOf = (model: ReadModel, hostId: HostId, graph: Constellati
       const live = here.find((a) => LIVE_ATTEMPT.has(a.attempt.state));
 
       if (live !== undefined)
-        return `Attempt ${live.attempt.taskId} of ${live.graph.name} is still live in the worktree`;
+        // The reason is kept as text and read by any Lead: an id, never another author's name.
+        return `Attempt ${live.attempt.taskId}${live.graph.id === graph.id ? "" : ` of Constellation ${live.graph.id}`} is still live in the worktree`;
 
       if (here.some((a) => ACTIVE.has(sessionState(a.attempt.sessionId))))
         return "Its worker session has a running Turn";

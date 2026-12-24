@@ -8,6 +8,7 @@ import {
   type SessionId,
   type TaskDefinition,
   type TaskId,
+  TaskSweep,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { ConstellationRecord } from "../store/constellation.ts";
@@ -24,12 +25,25 @@ export const localWorkerSources = (
 /** Only the strings still in the Task's description are retained; identical text keeps its author on edit. */
 export type TaskSources = ReadonlyMap<TaskId, ReadonlyMap<string, TextSources>>;
 
+/** A review Task's scope, and each pair's part of it. */
+const sweepScopes = (sweep: TaskSweep | null) =>
+  sweep === null
+    ? []
+    : TaskSweep.match(sweep, {
+        Paired: ({ scope, pairs }) => [
+          scope,
+          ...pairs.flatMap((pair) => (pair.scope === undefined ? [] : [pair.scope])),
+        ],
+        Pair: ({ scope }) => [scope],
+      });
+
 const description = (task: TaskDefinition) => [
   task.title,
   task.brief,
   ...task.criteria,
   ...task.area,
   ...(task.group === null ? [] : [task.group]),
+  ...sweepScopes(task.sweep),
 ];
 
 export const combinedSources = (sources: ReadonlyArray<TextSources>): TextSources =>
