@@ -160,9 +160,11 @@ export const redactValid = (
 
 /** Length of the longest suffix of `text` that could still grow into one of `forms`. */
 export const pendingTail = (text: string, forms: ReadonlyArray<string>) => {
-  const longest = Math.max(0, ...forms.map((form) => form.length - 1));
+  const longest = forms.reduce((most, form) => Math.max(most, form.length - 1), 0);
+  const first = new Set(forms.map((form) => form[0]));
 
   for (let start = Math.max(0, text.length - longest); start < text.length; start++) {
+    if (!first.has(text[start])) continue;
     const suffix = text.slice(start);
 
     if (forms.some((form) => form.length > suffix.length && form.startsWith(suffix)))

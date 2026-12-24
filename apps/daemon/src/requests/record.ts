@@ -9,13 +9,20 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { pendingTail, redactDeep, type TextRedaction } from "../secrets/redaction.ts";
+import { heldTail, redactDeep, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
 import { maskDecoded } from "./decodedRuns.ts";
 import { scrubBody, scrubPath, scrubPathAndQuery } from "./scrub.ts";
-import { base64Forms, enumeratedForms, secretPatterns } from "./secretForms.ts";
+import {
+  base64Forms,
+  encodedForms,
+  encodedSource,
+  enumeratedForms,
+  MIN_SUBSTRING_LENGTH,
+  secretPatterns,
+} from "./secretForms.ts";
 import type { WireResponse } from "./transmit.ts";
 
 export interface Masker {
@@ -32,7 +39,17 @@ export interface Masker {
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
-const NOTHING: ViewMatchers = { pattern: /(?!)/g, holdsSecret: () => false };
+/** What the text without whitespace is searched for: long secrets, and their encodings wrapped or not. */
+const compactMatchers = (secrets: ReadonlyArray<string>): ViewMatchers => {
+  const long = secrets.filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH);
+  const patterns = secretPatterns(long);
+  const sources = patterns.map((pattern) => pattern.source);
+
+  return {
+    pattern: new RegExp([...sources, encodedSource(long)].join("|"), "g"),
+    holdsSecret: (decoded) => patterns.some((pattern) => decoded.search(pattern) >= 0),
+  };
+};
 
 /**
  * Resolved secrets become the mask, also when quoted, escaped or dumped; then `live` (the Host's
@@ -54,10 +71,12 @@ export const masker = (
     holdsSecret,
   };
 
+  const compact = compactMatchers(secrets);
+
   const own = (value: string) =>
     patterns.length === 0
       ? value
-      : redactViews(maskDecoded(replaced(value), holdsSecret, MASK), views, NOTHING, MASK);
+      : redactViews(maskDecoded(replaced(value), holdsSecret, MASK), views, compact, MASK);
 
   const text = (value: string) => (live === null ? own(value) : live.text(own(value)));
 
@@ -77,14 +96,14 @@ export const masker = (
 
   const forms = [
     ...new Set([
-      ...secrets.flatMap((s) => [...enumeratedForms(s), ...base64Forms(s)]),
+      ...secrets.flatMap((s) => [...enumeratedForms(s), ...base64Forms(s), ...encodedForms(s)]),
       ...(live?.forms ?? []),
     ]),
   ];
 
   const truncatedBody = (value: string) => {
     const masked = body(value);
-    const tail = pendingTail(masked, forms);
+    const tail = forms.length === 0 ? 0 : heldTail(masked, forms);
 
     return tail === 0 ? masked : `${masked.slice(0, masked.length - tail)}${MASK}`;
   };

@@ -4,6 +4,8 @@
  */
 import {
   base64Forms,
+  encodedForms,
+  encodedSource,
   enumeratedForms,
   MIN_SUBSTRING_LENGTH,
   secretPatterns,
@@ -19,13 +21,6 @@ const WORD = "[A-Za-z0-9]";
 
 /** A short secret starts after no letter or digit; an escape like `\n` or `%0A` is a boundary too. */
 const BEFORE = `(?:(?<=\\\\[nrtbf])|(?<=%[0-9A-Fa-f]{2})|(?<!${WORD}))`;
-
-/** A secret's UTF-8 bytes in hex, as `xxd -p` and `od -x`-like tools print them. */
-const hexForms = (secret: string) => {
-  const hex = Buffer.from(secret, "utf8").toString("hex");
-
-  return [hex, hex.toUpperCase()];
-};
 
 /** One secret's pattern: the Send Log's encodings plus the JSON-escaped forms Turn text carries. */
 const sourceOf = (secret: string) =>
@@ -52,7 +47,7 @@ const formsOf = (secret: string) => [
   ...quotedForms(secret),
   ...base64Forms(secret),
   ...enumeratedForms(secret),
-  ...(secret.length >= MIN_SUBSTRING_LENGTH ? hexForms(secret) : []),
+  ...encodedForms(secret),
 ];
 
 /** Redaction for `secrets`, or null when there are none. */
@@ -79,10 +74,7 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
   const plain = { pattern: new RegExp(sources.join("|"), "g"), holdsSecret };
 
   const compact = {
-    pattern: new RegExp(
-      [...long.map(sourceOf), ...long.flatMap(hexForms).map(escapeRegExp)].join("|") || "(?!)",
-      "g"
-    ),
+    pattern: new RegExp([...long.map(sourceOf), encodedSource(long)].join("|"), "g"),
     holdsSecret: (decoded: string) => longHolders.some((holder) => holder.test(decoded)),
   };
 

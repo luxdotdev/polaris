@@ -11,6 +11,73 @@ export const base64Forms = (secret: string) => {
   return [standard, standard.replace(/=+$/, ""), url];
 };
 
+/** A secret's UTF-8 bytes in hex, as `xxd -p` and `od -x`-like tools print them. */
+const hexForms = (secret: string) => {
+  const hex = Buffer.from(secret, "utf8").toString("hex");
+
+  return [hex, hex.toUpperCase()];
+};
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/** Bytes in RFC 4648 base32, without padding. */
+const base32 = (bytes: Buffer) => {
+  let out = "";
+  let bits = 0;
+  let held = 0;
+
+  for (const byte of bytes) {
+    held = ((held << 8) | byte) & 0xfff;
+    bits += 8;
+
+    for (; bits >= 5; bits -= 5) out += BASE32[(held >> (bits - 5)) & 31];
+  }
+
+  return bits > 0 ? out + BASE32[(held << (5 - bits)) & 31] : out;
+};
+
+/**
+ * The characters a secret alone decides when it is encoded among other bytes, once per offset it
+ * can start at in a group of `group` bytes; the characters it shares with its neighbours are left out.
+ */
+const embedded = (
+  secret: string,
+  encode: (bytes: Buffer) => string,
+  bitsPerChar: number,
+  group: number
+) => {
+  const bytes = Buffer.from(secret, "utf8");
+
+  return Array.from({ length: group }, (_, before) =>
+    encode(Buffer.concat([Buffer.alloc(before), bytes])).slice(
+      Math.ceil((8 * before) / bitsPerChar),
+      Math.floor((8 * (before + bytes.length)) / bitsPerChar)
+    )
+  );
+};
+
+/**
+ * A secret's bytes in hex, base32 or base64, alone or inside a longer encoded value. Literal text,
+ * so a wrapped or cut encoding is found without decoding; only for secrets matched as substrings.
+ */
+export const encodedForms = (secret: string): ReadonlyArray<string> =>
+  secret.length < MIN_SUBSTRING_LENGTH
+    ? []
+    : [
+        ...hexForms(secret),
+        base32(Buffer.from(secret, "utf8")),
+        ...embedded(secret, base32, 5, 5),
+        ...embedded(secret, (bytes) => bytes.toString("base64"), 6, 3),
+        ...embedded(secret, (bytes) => bytes.toString("base64url"), 6, 3),
+      ];
+
+/** Pattern source for every secret's {@link encodedForms}, longest first; never matches when empty. */
+export const encodedSource = (secrets: ReadonlyArray<string>) =>
+  [...new Set(secrets.flatMap(encodedForms))]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|") || "(?!)";
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** `n` as `width` hex digits, each letter in either case. */
