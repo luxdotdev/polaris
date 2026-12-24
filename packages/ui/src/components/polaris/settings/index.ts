@@ -4,8 +4,10 @@ export { SettingsButton, settingsButtonVariants, type SettingsButtonProps } from
 export { SettingsCard, SettingsWell, type SettingsCardProps, type SettingsWellProps } from "./card";
 
 export {
+  SettingsAskingRow,
   SettingsConfirmRow,
   useSettingsConfirm,
+  type SettingsAskingRowProps,
   type SettingsConfirm,
   type SettingsConfirmRowProps,
 } from "./confirm";
