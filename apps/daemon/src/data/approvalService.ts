@@ -19,7 +19,9 @@ export class DataApprovals extends Context.Service<
     ) => Effect.Effect<void, DataError | DataApprovalRequired>;
     readonly awaitApproval: (
       id: RequestId,
-      timeoutMs: number
+      timeoutMs: number,
+      /** The session asking: a Teammate's answer counts only for the one its request is on. */
+      sessionId: SessionId
     ) => Effect.Effect<DataApprovalOutcome, DataError>;
     readonly change: (
       source: DataSource,

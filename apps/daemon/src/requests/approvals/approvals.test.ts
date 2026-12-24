@@ -18,10 +18,12 @@ import { seedDataSession, started } from "../../data/approvals.testing.ts";
 import { registerLiveRedaction } from "../../secrets/liveRedaction.ts";
 import { sessionRedaction } from "../../secrets/sessionRedaction.ts";
 import {
+  OriginApprovalRequired,
   OriginApprovals,
   READS_ONLY,
   originApprovalsLayer,
   originGate,
+  type AgentSend,
   type OwnerLookup,
 } from "./index.ts";
 
@@ -198,6 +200,80 @@ test("allow once lets the waiting Send through once", () =>
       yield* respond(id, allow("reads-and-writes", false));
       expect(yield* send("POST", undefined, id)).toBeUndefined();
       expect(yield* send("POST", undefined, id)).toBeString();
+    })
+  ));
+
+// A phone, a notification or an Extension shows no scope, so its Allow names none (V-382).
+test("an Allow once with no scope lets go the Send its card showed, and no other kind", () =>
+  run(
+    Effect.gen(function* () {
+      const once = ApprovalDecision.cases.Allow.make({ remember: false });
+      const write = (yield* send("POST"))!;
+      yield* respond(write, once);
+      expect(yield* (yield* OriginApprovals).awaitApproval(write, true, 0)).toEqual({
+        status: "approved",
+      });
+      expect(yield* send("POST", undefined, write)).toBeUndefined();
+
+      const read = (yield* send("GET"))!;
+      yield* respond(read, once);
+      expect(yield* send("POST", undefined, read)).toBeDefined();
+      expect(yield* (yield* OriginApprovals).rules).toEqual([]);
+    })
+  ));
+
+test("an Allow once goes to the Send its card showed, not to another that joined the card", () =>
+  run(
+    Effect.gen(function* () {
+      const id = (yield* send("POST"))!;
+      const elsewhere = `${API}/v1/invoices`;
+      expect(yield* send("PUT", elsewhere)).toBe(id);
+      yield* respond(id, ApprovalDecision.cases.Allow.make({ remember: false }));
+
+      const asked = yield* send("PUT", elsewhere, id);
+      expect(asked).toBeDefined();
+      expect(asked).not.toBe(id);
+      expect((yield* pending)[0]?.origin).toMatchObject({ method: "PUT", path: "/v1/invoices" });
+      expect(yield* send("POST", undefined, id)).toBeUndefined();
+    })
+  ));
+
+for (const [shown, other] of [
+  [
+    { tokenSource: { file: ".env", name: "STAGING_TOKEN" } },
+    { tokenSource: { file: ".env", name: "LIVE_TOKEN" } },
+  ],
+  [
+    { variable: "api", environment: "staging" },
+    { variable: "api", environment: "live" },
+  ],
+] satisfies ReadonlyArray<readonly [Partial<AgentSend>, Partial<AgentSend>]>)
+  test(`an Allow once isn't spent by a Send whose card would name another ${Object.keys(shown).at(-1)}`, () =>
+    run(
+      Effect.gen(function* () {
+        const approvals = yield* OriginApprovals;
+        const base = { url: `${API}/v1/items`, method: "POST" } as const;
+        const first = yield* Effect.flip(approvals.require(sessionId, { ...base, ...shown }));
+
+        if (!Predicate.isTagged(first, "OriginApprovalRequired")) throw new Error(first.message);
+        const { approvalId } = first;
+        yield* respond(approvalId, ApprovalDecision.cases.Allow.make({ remember: false }));
+
+        expect(
+          yield* Effect.flip(approvals.require(sessionId, { ...base, ...other }, { approvalId }))
+        ).toBeInstanceOf(OriginApprovalRequired);
+        yield* approvals.require(sessionId, { ...base, ...shown }, { approvalId });
+      })
+    ));
+
+test("a remembered Allow with no scope covers reads only", () =>
+  run(
+    Effect.gen(function* () {
+      const id = (yield* send("POST"))!;
+      yield* respond(id, ApprovalDecision.cases.Allow.make({ remember: true }));
+      expect(yield* (yield* OriginApprovals).rules).toEqual([
+        { origin: `${API}:443`, scope: "reads" },
+      ]);
     })
   ));
 

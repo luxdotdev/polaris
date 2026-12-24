@@ -34,7 +34,12 @@ const fresh = (): ApprovalRequest =>
     id: `r-card-${++next}`,
   });
 
-const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED, revokeWins = true) => {
+const card = (
+  request: ApprovalRequest,
+  sources: SourcesView = NOT_APPROVED,
+  revokeWins = true,
+  theirs = false
+) => {
   const target = dataSourceTarget(request);
 
   if (target === null) throw new Error("the fixture is a Data Source Approval");
@@ -46,6 +51,7 @@ const card = (request: ApprovalRequest, sources: SourcesView = NOT_APPROVED, rev
       target={target}
       who="Backfill currency"
       hostLabel="Vega Studio"
+      theirs={theirs}
       sources={sources}
       revokeWins={revokeWins}
     />
@@ -90,6 +96,22 @@ test("Approve sends the scope chosen, remembered", async () => {
 
   await waitFor(() =>
     expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "server" })])
+  );
+});
+
+// The Host refuses a Teammate's Allow that carries a scope (ENG-1628).
+test("on a Host shared with you it allows once, with no scope to pick", async () => {
+  render(card(fresh(), NOT_APPROVED, true, true));
+
+  expect(screen.queryAllByRole("radio")).toEqual([]);
+  expect(screen.getByTestId("data-approval").textContent).not.toContain("Remembered on");
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+
+  await waitFor(() => expect(decisions()).toEqual([Decisions.Allow({ remember: false })]));
+  await waitFor(() =>
+    expect(screen.getByTestId("data-approval-settled").textContent).toBe(
+      "Allowed once. The next read asks again."
+    )
   );
 });
 
@@ -151,7 +173,7 @@ test("a request whose target is approved while it waits settles itself, once (F3
     )
   );
   // Sent for the user, it lets this request go on and leaves no rule on the Host.
-  expect(decisions()).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
+  expect(decisions()).toEqual([Decisions.Allow({ remember: false })]);
 });
 
 test.each([

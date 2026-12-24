@@ -1497,6 +1497,8 @@ Lesson persistence and the separate Share/Fork fence are not represented by this
 
 `data_approvals` in `polaris.qnt` refines the existing HRequest/Respond lifecycle with exact target and whole-server remembering, duplicate requests, bounded waits, revocation and restart. `engine/session.ts` decides `data.approvalRequested`; `data/approvals.ts` commits its events, and `data/approvalStore.ts` projects durable decisions into data.sqlite. Approvals remain pending only with a Turn in flight; waits leave the card in place. Target identity includes engine, host, port, database and user; source names are not permission keys. The existing commit/replay/first-response-wins properties still apply. `verification/dataApprovals.model.slow.test.ts` drives the real machine and persistence against an independent model.
 
+A Teammate's answer (V-396) decides the request for the session it is on, leaves no Host rule, and has the sessions that only joined ask again (`teammateAllow`, `teammateDeny`). A revoke is a `DataAccessRevoked` event committed with the withdrawals it causes (V-395), so `rebuild`, the projection folded again from the log, keeps it. No Client is sent that event.
+
 Origin Approvals (ENG-809, ADR 0098) are the same lifecycle with the target key `scheme://host:port`: `engine/session.approvals.ts` admits `data.approvalRequested` with an `origin` once per pending origin and refuses it from a Harness, `requests/approvals/layer.ts` commits it, and `requests/approvals/store.ts` projects decisions keyed by origin. The decision rules don't change, so the spec doesn't; the origin scope (`reads` denies a write Send) is decided per Send outside the machine and tested in `requests/approvals/approvals.test.ts`.
 
 ### Findings
@@ -1629,8 +1631,8 @@ RX fix-round coverage (ENG-644): `data-approvals.qnt` supplies the refined model
 `data_approvals`. It models two sessions, Local/Remote changes, writes-policy changes, shared
 pending cards, Turn end and one-request grant consumption. Safety checks executed-read audit
 counts, remaining grant credits and card cardinality rather than restating the admission
-predicate. `data_approvals_default_mutant`, `data_approvals_once_mutant` and
-`data_approvals_cards_mutant` must each violate safety; the spec runner checks their witnesses
+predicate. `data_approvals_default_mutant`, `data_approvals_once_mutant`,
+`data_approvals_cards_mutant`, `data_approvals_teammate_mutant` and `data_approvals_revoke_mutant` must each violate safety; the spec runner checks their witnesses
 and simulator failures. The real projection model varies locality, writes, server user,
 remembering, restart and Turn end across two Session records. `data/approvals.test.ts` also
 exercises the composed EventStore service with two concurrent waiters and one-request retries.

@@ -217,7 +217,7 @@ run("Data write safety", [
   "--max-steps=60",
 ]);
 
-for (const mutant of ["default", "once", "cards"]) {
+for (const mutant of ["default", "once", "cards", "teammate", "revoke"]) {
   const main = `data_approvals_${mutant}_mutant`;
   run(`Data approval ${mutant} regression witness`, ["test", "polaris.qnt", `--main=${main}`]);
   run(

@@ -107,6 +107,14 @@ request, consumed once for its session and active Turn; it never authorizes a wr
 Remote execute still requires remembered read approval, writes enabled and a separate approval
 for each statement.
 
+Access rules are folded from the event log only: a revoke is a Daemon-only `DataAccessRevoked` event,
+committed with the withdrawals it causes (ENG-1628, V-395). The writes policy stays a Host setting in
+`data.sqlite`. A Teammate's answer decides for the session shared with them, never for the Host or
+for another session on the same card (V-396).
+
+Allow once is the only answer from a place that doesn't show the scope: a notification, the Inbox, a
+hover card, the shortcut, or a Host shared with you (ENG-1628, V-382).
+
 
 ## RW write fixes (ENG-645)
 

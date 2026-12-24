@@ -2,7 +2,6 @@
  * Settings → Devices, pure (Paper D1, D1b; ENG-461): each Host's Relay route and
  * Linked Devices, folded into one row per device across Hosts (by its Noise key).
  */
-import { Match } from "effect";
 import type { HostView } from "../../../shared/api.ts";
 import type { LinkedDeviceView, RelayRouteView } from "../../../shared/linkedDevicesContract.ts";
 import type { UserAccessView } from "../../../shared/userAccessContract.ts";
@@ -121,7 +120,7 @@ export const devicesOf = (hosts: ReadonlyArray<HostRelay>): ReadonlyArray<Device
 
       byKey.set(device.noiseKey, {
         noiseKey: device.noiseKey,
-        relayAddress: device.relayAddress,
+        relayAddress: seen?.relayAddress ?? device.relayAddress,
         name: seen?.name ?? device.name,
         linkedAt:
           seen === undefined || device.createdAt < seen.linkedAt ? device.createdAt : seen.linkedAt,
@@ -257,6 +256,23 @@ export const unlinkConsequence = (reach: UnlinkReach): string => {
   return `${cut} ${names(reach.unseen)} ${verb} connected to this app: if it's linked there, it stays linked until you unlink it again.`;
 };
 
+/**
+ * What Retry does, said before it happens (V-342): which Hosts the key came from, since one of them
+ * could have listed a key the user never linked, and where it would be let in.
+ */
+export const shareConsequence = (device: DeviceSummary, listedBy: ReadonlyArray<string>): string =>
+  `${names(listedBy)} ${listedBy.length === 1 ? "lists" : "list"} this device. Sharing links it on ${names(device.notShared.map((h) => h.label))} too, where it can do anything you can do here. Share it only if you linked it.`;
+
+/** What a Retry's confirmation was asked about: it closes when any of this changes. */
+export const shareKey = (device: DeviceSummary): string =>
+  JSON.stringify([
+    device.noiseKey,
+    device.relayAddress,
+    device.name,
+    device.on.map((o) => o.hostKey),
+    device.notShared,
+  ]);
+
 /** "Linked Oct 20 · on 3 hosts", or "… · on 2 of 3 hosts · not shared with Raspberry Pi 4". */
 export const sharedLine = (device: DeviceSummary): string => {
   const linked = `Linked ${day(device.linkedAt)}`;
@@ -299,29 +315,6 @@ export const liveOn = (
   host.route.connected &&
   on !== undefined &&
   (on.connectedSince === undefined ? recentlyUsed(on.lastUsedAt, now) : on.connectedSince !== null);
-
-/** The relay lane of "Hosts your devices reach". `action` is "Turn on" when the user can. */
-export const relayLine = (
-  host: HostRelay
-): { readonly text: string; readonly live: boolean; readonly action: boolean } =>
-  Match.value(host).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      offline: ({ state }) => ({
-        text: `Host ${state.replace("-", " ")}`,
-        live: false,
-        action: false,
-      }),
-      unsupported: () => ({ text: "Daemon too old · upgrade it", live: false, action: false }),
-      loading: () => ({ text: "Checking…", live: false, action: false }),
-      failed: ({ message }) => ({ text: message, live: false, action: false }),
-      ready: ({ route }) =>
-        route.state === "off"
-          ? { text: "Relay off", live: false, action: true }
-          : route.connected
-            ? { text: "Relay connected", live: true, action: false }
-            : { text: "Relay connecting", live: false, action: false },
-    })
-  );
 
 /** "4:32 left" until `expiresAt`. */
 export const timeLeft = (expiresAt: string, now: number): string => {

@@ -8,7 +8,8 @@ import { Data } from "effect";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 
-export type Answer = "approved" | "denied";
+/** `once` lets this request go on and leaves no rule on the Host. */
+export type Answer = "approved" | "once" | "denied";
 
 export const APPROVAL_ANSWER_STATES = ["open", "sending", "accepted", "refused"] as const;
 
@@ -84,6 +85,8 @@ export const ApprovalCardView = Data.taggedEnum<ApprovalCardView>();
 
 export const APPROVED = "Approved. Agents can read it now.";
 
+export const APPROVED_ONCE = "Allowed once. The next read asks again.";
+
 export const DENIED = "Denied. No agent can reach it.";
 
 export const APPROVED_ALREADY = "Approved already. Agents can read it now.";
@@ -93,10 +96,15 @@ export const LETTING_GO_ON = "Approved already. Letting the agent go on…";
 export const AUTO_REFUSED =
   "Approved already, but the answer didn't reach the host. Approve to let the agent go on.";
 
-const SENDING: Record<Answer, string> = { approved: "Approving…", denied: "Denying…" };
+const SENDING: Record<Answer, string> = {
+  approved: "Approving…",
+  once: "Approving…",
+  denied: "Denying…",
+};
 
 const REFUSED: Record<Answer, string> = {
   approved: "Couldn't approve it. Try again.",
+  once: "Couldn't approve it. Try again.",
   denied: "Couldn't deny it. Try again.",
 };
 
@@ -113,7 +121,7 @@ export interface ApprovalCardInput {
 const settledLine = (answer: Answer | null, alreadyApproved: boolean) => {
   if (answer === "denied") return alreadyApproved ? APPROVED_ALREADY : DENIED;
 
-  return APPROVED;
+  return answer === "once" && !alreadyApproved ? APPROVED_ONCE : APPROVED;
 };
 
 const refusedProblem = ({ answer, auto }: ApprovalCardInput) =>

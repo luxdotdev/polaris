@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { dismissToast } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -144,7 +144,12 @@ test("a Grant change waits for this visit's read: it never writes back the view 
 
   await waitFor(() =>
     expect(fake.sent("remoteAgents.setGrant")).toEqual([
-      { hostKey: "studio", grant: ["read", "turn"], permissionMode: "plan" },
+      {
+        hostKey: "studio",
+        grant: ["read", "turn"],
+        permissionMode: "plan",
+        expected: { grant: ["read"], permissionMode: "plan" },
+      },
     ])
   );
 });
@@ -180,7 +185,39 @@ test("a page left open writes a Grant only over the one the host holds now, and 
   fireEvent.click(turns());
   await waitFor(() =>
     expect(fake.sent("remoteAgents.setGrant")).toEqual([
-      { hostKey: "studio", grant: ["read", "turn"], permissionMode: "plan" },
+      {
+        hostKey: "studio",
+        grant: ["read", "turn"],
+        permissionMode: "plan",
+        expected: { grant: ["read"], permissionMode: "plan" },
+      },
     ])
   );
+});
+
+test("a Grant changed elsewhere between the read and the write is shown, not overwritten (V-341)", async () => {
+  const tightened: RemoteAgentsView = { ...ON, grant: ["read"], permissionMode: "plan" };
+  fake.answerOk("remoteAgents.status", ON);
+  // The host compared `expected` as it wrote, and answers with what another app had just set.
+  fake.answer("remoteAgents.setGrant", ({ grant, expected }) => ({
+    ok: true,
+    value: expected.grant.length === tightened.grant.length ? { ...tightened, grant } : tightened,
+  }));
+  render(
+    <>
+      <RemoteAgents hostKey="studio" online />
+      <Toaster />
+    </>
+  );
+  await signedIn();
+  const turns = () => screen.getByRole("switch", { name: "Send turns" });
+  await waitFor(() => expect(turns().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(turns());
+
+  await waitFor(() =>
+    expect(
+      screen.getByRole("switch", { name: "Start agent sessions" }).getAttribute("aria-checked")
+    ).toBe("false")
+  );
+  expect(await screen.findByText(/The grant changed on this host/)).toBeDefined();
 });

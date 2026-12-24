@@ -263,7 +263,7 @@ test("a request whose source is approved while it waits settles itself, once, le
   await sources.next(analytics({ access: "approved" }));
 
   await waitFor(() => expect(card.textContent).toContain("Approved. Agents can read it now."));
-  expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
+  expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false })]);
 });
 
 test("a Host that doesn't withdraw on revoke gets no answer from the list: the card asks (ENG-1754)", async () => {
@@ -304,7 +304,7 @@ describe("a list that says approved from before the request never answers it (V-
 
     await sources.next(analytics({ access: "approved" }));
     await pause();
-    expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
+    expect(answers(bridge)).toEqual([Decisions.Allow({ remember: false })]);
   });
 
   test("with the sources feed failed, no request or retry is answered from the kept list", async () => {

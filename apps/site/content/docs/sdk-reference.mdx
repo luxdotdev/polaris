@@ -142,7 +142,7 @@ type ApprovalResponse =
 - `deny` refuses. The agent reads `reason`.
 - `answer` answers a question with `text`.
 
-Before you send `remember: true`, call `alwaysAllowable(request)`. It returns `false` when the daemon refuses `remember` from an extension: for the `question`, `secret`, `app` and `headed-input` kinds.
+Before you send `remember: true`, call `alwaysAllowable(request)`. It returns `false` for the `question`, `secret`, `app`, `headed-input`, `computer-use` and `grant` kinds, and when the request has `dataSource`, `dataWrite`, `origin` or `profileAttach`.
 
 ### `startSession`
 
@@ -283,7 +283,7 @@ A `ParsedPairing` has five fields:
 
 | Export | What it is |
 | --- | --- |
-| `alwaysAllowable(request)` | Whether the daemon accepts `remember: true` from an extension for this request. |
+| `alwaysAllowable(request)` | Whether an extension may offer `remember: true` for this request. |
 | `HARNESS_CATALOGUE`, `harnessEntry(kind)` | The harnesses Polaris can drive, with their product names. `harnessEntry` returns `undefined` for an unknown kind. |
 | `permissionModeFor(mode, capabilities)` | The mode that a daemon with these capabilities runs. Without `session.plan-mode`, `plan` becomes `supervised`. |
 | `VOICE_SAMPLE_RATE` | `16000`, the sample rate that `transcribe` expects. |

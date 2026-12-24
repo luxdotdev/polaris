@@ -1,15 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
 import { noiseKey, phone, route } from "./fixture.testing.ts";
-import {
-  devicesOf,
-  type HostRelay,
-  lastSeenLine,
-  liveOn,
-  relayLine,
-  sharedLine,
-  timeLeft,
-} from "./model.ts";
+import { devicesOf, type HostRelay, lastSeenLine, liveOn, sharedLine, timeLeft } from "./model.ts";
 
 const ready = async (
   key: string,
@@ -62,29 +54,6 @@ describe("linked devices across hosts", () => {
     expect(devices.map((d) => [d.name, sharedLine(d), lastSeenLine(d, 0)])).toEqual([
       ["iPad", "Linked Oct 20 · on 1 host", "not seen yet"],
     ]);
-  });
-});
-
-describe("a host's relay line", () => {
-  test.each([
-    ["on and connected", "on", true, { text: "Relay connected", live: true, action: false }],
-    [
-      "on, not connected yet",
-      "on",
-      false,
-      { text: "Relay connecting", live: false, action: false },
-    ],
-    ["off", "off", false, { text: "Relay off", live: false, action: true }],
-  ] as const)("%s", async (_, state, connected, line) => {
-    const host: HostRelay = {
-      key: "k",
-      label: "Vega Studio",
-      kind: "ready",
-      route: await route(state, connected),
-      devices: [],
-    };
-
-    expect(relayLine(host)).toEqual(line);
   });
 });
 

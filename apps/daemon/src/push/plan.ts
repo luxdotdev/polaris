@@ -23,6 +23,7 @@ import {
   isWorkerSession,
   type SessionNotification,
   type Turn,
+  plainAlwaysAllowed,
 } from "@polaris/protocol";
 import type { PushMessage } from "@polaris/protocol/relay";
 import { Match, Predicate } from "effect";
@@ -124,7 +125,7 @@ const tracked = (session: AgentSession): Tracked => ({
 const categoryOf = (request: ApprovalRequest) =>
   request.kind === "question" || request.kind === "secret"
     ? "question"
-    : request.profileAttach === undefined
+    : plainAlwaysAllowed(request)
       ? "approval"
       : "approval-once";
 

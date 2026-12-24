@@ -81,10 +81,10 @@ const mount = (request: ApprovalRequest) => {
   return within(document.body).getByTestId("needs-you-card");
 };
 
-test("a Data Source Approval offers Approve and Deny, never Always here (F4)", () => {
+test("a Data Source Approval offers Allow once and Deny, never Always here (F4, V-382)", () => {
   const card = mount(fixtureDataApproval(FIXTURE_SESSIONS.backfill.id, TurnId.make("turn-5")));
 
-  expect(within(card).getByRole("button", { name: "Approve" })).not.toBeNull();
+  expect(within(card).getByRole("button", { name: "Allow once" })).not.toBeNull();
   expect(within(card).queryByRole("button", { name: "Always here" })).toBeNull();
 });
 
