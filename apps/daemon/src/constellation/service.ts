@@ -70,7 +70,7 @@ import {
 import { fenced, reviewStep } from "./inspection/fence.ts";
 import { conflictNote, conflictSendBack, mergeConflictOf } from "./conflictSendBack.ts";
 import { recordedChecks } from "./recordedChecks.ts";
-import { CleanupReports, cleanupText } from "./cleanup/reports.ts";
+import { captureCleanup, CleanupReports, cleanupText } from "./cleanup/reports.ts";
 import { claimCommits, type ReceiptMatch, receiptItem } from "./claimDraft.ts";
 import { ConstellationSessionEffects } from "./delivery/inputs.ts";
 import { ConstellationTimestamp } from "./delivery/time.ts";
@@ -202,17 +202,10 @@ const make = Effect.gen(function* () {
   // Absent in tests without Host resources; status then shows the configured cap only.
   const hostResources = yield* Effect.serviceOption(HostResources);
 
-  /** The worktree cleanup a commit triggered (`sequence`), or the last one; as result lines. */
-  const cleanupLines = Effect.fnUntraced(function* (
-    id: ConstellationId,
-    sequence?: Sequence | null
-  ) {
+  const lastCleanupLines = Effect.fnUntraced(function* (id: ConstellationId) {
     if (Option.isNone(cleanupReports)) return [];
 
-    const results =
-      sequence === undefined
-        ? yield* cleanupReports.value.last(id)
-        : yield* cleanupReports.value.forCommit(id, sequence);
+    const results = yield* cleanupReports.value.last(id);
 
     return results === null ? [] : [cleanupText(results)];
   });
@@ -304,7 +297,7 @@ const make = Effect.gen(function* () {
 
     const projected = projectStatus(result, full, view.workerText);
 
-    const cleaned = yield* cleanupLines(id);
+    const cleaned = yield* lastCleanupLines(id);
 
     if (since === undefined)
       return cleaned.length === 0
@@ -682,8 +675,13 @@ const make = Effect.gen(function* () {
     let cleanup: ReadonlyArray<string> = [];
 
     if (Predicate.isTagged(commit, "Committed")) {
-      yield* runtime.afterCommit(binding, resolved, commit.envelopes);
-      cleanup = yield* cleanupLines(input.constellationId, commit.sequence);
+      const results = yield* captureCleanup(
+        input.constellationId,
+        commit.sequence,
+        runtime.afterCommit(binding, resolved, commit.envelopes)
+      );
+
+      if (results.length > 0) cleanup = [cleanupText(results)];
 
       if (navigatorStart !== null)
         yield* runLeadBrief(sessionEffects, navigatorStart, commit.envelopes);

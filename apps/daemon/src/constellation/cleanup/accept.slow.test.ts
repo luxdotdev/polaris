@@ -15,13 +15,14 @@ import {
   type PreparedWorktree,
   ReviewAction,
   SessionId,
+  SetConstellationStateAction,
   TaskDefinition,
   TaskId,
   Workspace,
   Worktree,
   WorktreeRequest,
 } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Schema, Struct } from "effect";
+import { Deferred, Effect, Fiber, Layer, Schema, Struct } from "effect";
 import { AT, C, CID, draft, HOST, LEAD, report, WS } from "../../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -89,8 +90,17 @@ const allocation: ConstellationRuntimeService = {
   resumeWorking: () => Effect.void,
 };
 
-const layer = () => {
-  const base = Layer.mergeAll(ConstellationWorktrees.layer, CleanupReports.layer).pipe(
+const layer = (
+  wrap?: (worktrees: ConstellationWorktrees["Service"]) => ConstellationWorktrees["Service"]
+) => {
+  const worktrees =
+    wrap === undefined
+      ? ConstellationWorktrees.layer
+      : Layer.effect(ConstellationWorktrees, Effect.map(ConstellationWorktrees, wrap)).pipe(
+          Layer.provide(ConstellationWorktrees.layer)
+        );
+
+  const base = Layer.mergeAll(worktrees, CleanupReports.layer).pipe(
     Layer.provideMerge(TransferStorage.layer(join(dir, "transfers.sqlite"))),
     Layer.provideMerge(EventStore.layerSqlite(join(dir, "state.sqlite"))),
     Layer.provideMerge(Layer.succeed(ConstellationOwner)(HOST))
@@ -107,8 +117,9 @@ const run = <T, E>(
     T,
     E,
     Constellations | ConstellationWorktrees | EventStore | TransferStorage
-  >
-) => Effect.runPromise(effect.pipe(Effect.provide(layer())));
+  >,
+  wrap?: Parameters<typeof layer>[0]
+) => Effect.runPromise(effect.pipe(Effect.provide(layer(wrap))));
 
 const session = (id: SessionId, cwd: string) =>
   new AgentSession({
@@ -474,6 +485,60 @@ fifoTest("a git that hangs in one Accept's cleanup stalls no other Accept (V-5)"
     }).pipe(within(600_000))
   )
 );
+
+test("overlapping cleanup returns each command's result and status follows commit order", () => {
+  const checking = Deferred.makeUnsafe<void>();
+  const released = Deferred.makeUnsafe<void>();
+
+  return run(
+    Effect.gen(function* () {
+      const { graphs, placed } = yield* start([finalA]);
+      const head = work(placed);
+      const { id, claimed } = yield* claim(graphs, A, workerA(placed), head);
+      const accepting = yield* Effect.forkChild(accept(graphs, A, id, claimed, head, CID));
+      yield* Deferred.await(checking);
+
+      const archived = yield* graphs.command(
+        user,
+        CommandId.make("archive"),
+        C.SetState.make({
+          constellationId: CID,
+          action: SetConstellationStateAction.cases.Archive.make({}),
+        })
+      );
+
+      yield* Deferred.succeed(released, undefined);
+      const accepted = yield* Fiber.join(accepting);
+      const kept = `- kept A ${JSON.stringify(tree)}: "A Dispatch or another cleanup is using it"`;
+
+      expect(archived.summary).toContain(kept);
+      expect(accepted.summary).toContain(`- removed A ${JSON.stringify(tree)}`);
+      expect(existsSync(tree)).toBe(false);
+      expect((yield* graphs.status(user, CID, false)).summary).toContain(kept);
+    }),
+    (worktrees) => ({
+      ...worktrees,
+      cleanup: (graph, leadPath, candidates, occupancy, ...rest) =>
+        worktrees.cleanup(
+          graph,
+          leadPath,
+          candidates,
+          {
+            ...occupancy,
+            // The first occupancy read runs with the worktree lock held.
+            read:
+              graph.state === "completed"
+                ? Deferred.succeed(checking, undefined).pipe(
+                    Effect.andThen(Deferred.await(released)),
+                    Effect.andThen(occupancy.read)
+                  )
+                : occupancy.read,
+          },
+          ...rest
+        ),
+    })
+  );
+});
 
 fifoTest("a cleanup whose git never finishes ends at its limit and keeps the worktree (V-5)", () =>
   run(
