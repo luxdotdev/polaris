@@ -201,8 +201,9 @@ test("a command may name the root from the home folder, or as the shared session
     ).toBe(true);
 });
 
-test("a session's folder inside the root hides no other way the command names the root", () => {
-  const root = join(homedir(), "code/app");
+test("a session's folder inside the root hides no other way the command names the root", async () => {
+  // As git gives a root: the home folder's real path, which `~` names too.
+  const root = join(await realpath(homedir()), "code/app");
   const own = join(root, ".worktrees/w1");
   const away = awayFrom(root, rootNames(root, root), own);
 

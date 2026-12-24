@@ -111,13 +111,16 @@ export const checkoutRoot = (cwd: string): string => {
 
 /** How a command may write the checkout of a session at `cwd`: its root, or `cwd` as it was given. */
 export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
-  const home = homedir();
+  // A checkout's root is a real path, and the home folder may be a symlink to one.
+  const homes = [...new Set([homedir(), resolvedPath(homedir())])];
 
-  return [...new Set([root, cwd])].flatMap((path) =>
-    path !== home && isWithin(home, path)
-      ? [path, ...["~", "$HOME", "${HOME}"].map((name) => `${name}/${relative(home, path)}`)]
-      : [path]
-  );
+  return [...new Set([root, cwd])].flatMap((path) => {
+    const home = homes.find((folder) => path !== folder && isWithin(folder, path));
+
+    return home === undefined
+      ? [path]
+      : [path, ...["~", "$HOME", "${HOME}"].map((name) => `${name}/${relative(home, path)}`)];
+  });
 };
 
 /** Whether `record` is another session of the user's or an agent's with a Turn during `window`. */
