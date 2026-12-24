@@ -59,5 +59,7 @@ export const expectRedactedApproval = Effect.fnUntraced(function* (
       options: [],
     })
   );
-  expect(yield* recorded).toMatchObject({ request: { commandText: "echo [secret]" } });
+  expect(yield* recorded).toMatchObject({
+    request: { commandText: "echo [secret]", textExact: false },
+  });
 });

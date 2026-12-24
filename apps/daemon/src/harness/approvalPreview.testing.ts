@@ -4,9 +4,11 @@ import type { HarnessEvent } from "./HarnessDriver.ts";
 
 /** Exercise the approval presentation with the fields the real Harness emitted. */
 export const expectCommandPreview = (
-  asked: Extract<HarnessEvent, { _tag: "ApprovalRequested" }>,
+  emitted: Extract<HarnessEvent, { _tag: "ApprovalRequested" }>,
   command: string
 ): void => {
+  // As the Engine records it, with nothing redacted.
+  const asked = { ...emitted, textExact: true };
   expect(asked.commandText).toBe(command);
   const body = needsYouBody(asked);
   const preview = liveRequest(asked, []);

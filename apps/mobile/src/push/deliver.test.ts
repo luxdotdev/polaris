@@ -263,18 +263,30 @@ describe("allowing a request from its notification", () => {
     }
   );
 
-  test("an older Daemon's command requires both title and detail, unchanged (V-542)", async () => {
+  test.each<[string, Partial<ApprovalRequest>]>([
+    ["the Harness didn't give the command (V-542)", { commandText: undefined, detail: "Tests" }],
+    ["part of the command is hidden (V-547)", { textExact: false }],
+    ["an older Daemon doesn't say whether part is hidden", { textExact: undefined }],
+    ["it changes files (V-554)", { kind: "file-change" }],
+  ])("the phone answers in the app when %s, whatever was offered", async (_, fields) => {
     const request = Schema.decodeUnknownSync(ApprovalRequest)({
       ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", "bun test")),
-      detail: "Check the tests",
+      ...fields,
     });
 
     const { host, decisions } = daemon([request]);
 
-    expect(await sendAnswer([host], asked("approve", "Check the tests"))).toBe("settled");
-    expect(await sendAnswer([host], asked("always", "bun test"))).toBe("settled");
+    for (const reply of ["approve", "always", "deny"] as const)
+      expect(await sendAnswer([host], asked(reply, needsYouBody(request)))).toBe("in-app");
     expect(decisions).toEqual([]);
-    expect(await sendAnswer([host], asked("approve", "bun test\nCheck the tests"))).toBe("sent");
+  });
+
+  test("the phone refuses a tool's text with a text-direction mark (V-554)", async () => {
+    const title = "Read \u202Egnp.a";
+    const { host, decisions } = daemon([commandApproval("s1", "r1", title, AT, "tool")]);
+
+    expect(await sendAnswer([host], asked("approve", title))).toBe("settled");
+    expect(decisions).toEqual([]);
   });
 
   test.each([

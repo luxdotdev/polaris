@@ -65,11 +65,7 @@ const needOf = ({
     request.sessionId === display.session.id ? [display.session.cwd] : []
   );
 
-  const appOnly =
-    !whole ||
-    request.kind === "question" ||
-    request.kind === "secret" ||
-    request.profileAttach !== undefined;
+  const appOnly = !whole || request.profileAttach !== undefined;
 
   return {
     at: seconds(request.openedAt),

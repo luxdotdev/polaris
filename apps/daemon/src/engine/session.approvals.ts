@@ -449,3 +449,31 @@ export const resolvedApproval = (
     decision: event.decision,
     resolvedBy: event.resolvedBy,
   });
+
+/** A Harness's request as recorded, without live secrets, and whether that left its text as asked. */
+export const redactAsked = (
+  asked: Pick<ApprovalRequest, "title" | "detail" | "commandText" | "options"> & {
+    readonly questions?: ApprovalRequest["questions"] | undefined;
+  },
+  redact: (text: string) => string
+) => {
+  const { options, questions, exact } = redactQuestions(
+    { options: asked.options, questions: asked.questions ?? [] },
+    redact
+  );
+
+  const title = redact(asked.title);
+  const detail = asked.detail === null ? null : redact(asked.detail);
+  const commandText = asked.commandText === undefined ? undefined : redact(asked.commandText);
+
+  return {
+    title,
+    detail,
+    commandText,
+    textExact:
+      title === asked.title && detail === asked.detail && commandText === asked.commandText,
+    options,
+    questions,
+    exact,
+  };
+};

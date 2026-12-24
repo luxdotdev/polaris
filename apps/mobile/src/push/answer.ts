@@ -12,7 +12,7 @@ import {
   RequestId,
   SessionId,
 } from "@polaris/protocol";
-import { showsRequest } from "@polaris/protocol/relay";
+import { showsRequest, statesRequest } from "@polaris/protocol/relay";
 import { Option, Result, Schema } from "effect";
 import { decisionOf } from "../home/model/respond.ts";
 import type { Route } from "../navigation/route.ts";
@@ -167,21 +167,22 @@ export type Refusal = "settled" | "in-app";
 
 /**
  * The Host's own `request`, when it is the one the user was shown and `reply` can answer it
- * outside the app; `shows` requires the whole request text. `inAppOnly` names what
- * that surface leaves to the app besides a secret.
+ * outside the app; `shows` requires the whole request text. Whatever the notification offered, a
+ * request whose text can't say all it asks is answered in the app (V-542, V-547, V-554).
  */
 export const confirmRequest = (
   request: ApprovalRequest | null,
   reply: PushReply,
-  shows: (request: ApprovalRequest) => boolean,
-  inAppOnly: (request: ApprovalRequest) => boolean
+  shows: (request: ApprovalRequest) => boolean
 ): Result.Result<ApprovalRequest, Refusal> => {
-  if (request === null || !shows(request)) return Result.fail("settled");
+  if (request === null) return Result.fail("settled");
 
-  return request.kind === "secret" ||
-    inAppOnly(request) ||
-    // A Daemon from before ENG-1793 offers these "Always here".
-    (reply === "always" && !plainAlwaysAllowed(request))
+  if (!statesRequest(request)) return Result.fail("in-app");
+
+  if (!shows(request)) return Result.fail("settled");
+
+  // A Daemon from before ENG-1793 offers these "Always here".
+  return reply === "always" && !plainAlwaysAllowed(request)
     ? Result.fail("in-app")
     : Result.succeed(request);
 };
@@ -192,13 +193,7 @@ export const answerTo = (
   open: ApprovalRequest | null
 ): Result.Result<Answer, Refusal> =>
   Result.map(
-    confirmRequest(
-      open,
-      reply,
-      (request) => showsRequest(shown, request),
-      // A question needs its choices. An attach's push names the process, so it may be answered.
-      (request) => request.kind === "question"
-    ),
+    confirmRequest(open, reply, (request) => showsRequest(shown, request)),
     (request) => approvalAnswer(hostId, sessionId, requestId, decisionOf(request, { kind: reply }))
   );
 

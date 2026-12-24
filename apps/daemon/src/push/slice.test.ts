@@ -177,15 +177,17 @@ test.each(["snapshot", "live"])("colliding Approval IDs stay separate (%s)", (so
 });
 
 test("stripping an own cd makes the command app-only; an unchanged command keeps inline actions", () => {
-  const run = (title: string) =>
-    renderSlice(fold([snapshotWith([approval("r0", "command", title, SESSION_ID, null)])]), host)
-      .need;
+  const run = (title: string, commandText?: string) =>
+    renderSlice(
+      fold([snapshotWith([approval("r0", "command", title, SESSION_ID, null, commandText)])]),
+      host
+    ).need;
 
   expect(run("cd /repo/ && bun run backfill --dry-run=false")).toMatchObject({
     line: "bun run backfill --dry-run=false",
     kind: "question",
   });
-  expect(run("cd /elsewhere && bun test")).toMatchObject({
+  expect(run("Test it", "cd /elsewhere && bun test")).toMatchObject({
     line: "cd /elsewhere && bun test",
     kind: "approval",
   });
@@ -193,7 +195,7 @@ test("stripping an own cd makes the command app-only; an unchanged command keeps
 
 test("a middle-cut Subagent command offers only the in-app answer", () => {
   const title = `bun run backfill ${"--table=orders ".repeat(8)}--dry-run`;
-  const request = approval("r1", "command", title, CHILD_ID, null);
+  const request = approval("r1", "command", title, CHILD_ID, null, title);
   const { need } = renderSlice(fold([snapshotWith([request])]), host);
 
   expect(need).toMatchObject({ sessionId: CHILD_ID, session: session.title, kind: "question" });

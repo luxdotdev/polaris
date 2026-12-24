@@ -172,7 +172,10 @@ describe("a Host's slice", () => {
         snapshot({
           sessions: [
             summary(session({ id: "s1", state: "needs-you" }), [
-              commandApproval("s1", "r", "cd /code/polaris && bun run backfill --dry-run=false"),
+              Object.assign(
+                commandApproval("s1", "r", "cd /code/polaris && bun run backfill --dry-run=false"),
+                { commandText: undefined }
+              ),
             ]),
           ],
         }),

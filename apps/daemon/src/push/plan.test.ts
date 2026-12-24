@@ -6,6 +6,7 @@ import {
   Constellation,
   ConstellationId,
   ConstellationSettings,
+  DataSourceApproval,
   DomainEvent,
   type HostStreamItem,
   HostId,
@@ -14,7 +15,7 @@ import {
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
-import { type PushMessage, showsRequest } from "@polaris/protocol/relay";
+import { liveRequest, type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { hold, settleItem } from "./hold.ts";
 import { fitPush } from "./seal.ts";
 import {
@@ -455,7 +456,7 @@ describe("push plan", () => {
 
 test("P9-10: attach push uses a category without Always here", () => {
   const request = Schema.decodeUnknownSync(ApprovalRequest)({
-    ...Schema.encodeSync(ApprovalRequest)(approval("attach")),
+    ...Schema.encodeSync(ApprovalRequest)(approval("attach", "tool")),
     profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
   });
 
@@ -497,15 +498,15 @@ const shownFor = (fields: Partial<ApprovalRequest>) => {
 const LONG = "x".repeat(700);
 
 test.each<[string, Partial<ApprovalRequest>]>([
-  ...(["command", "file-change", "tool", "grant", "app", "headed-input"] as const).map(
+  ...(["tool", "grant", "app", "headed-input"] as const).map(
     (kind): [string, Partial<ApprovalRequest>] => [
       `a ${kind}`,
       { kind, title: "Asks this", detail: "With this and that" },
     ]
   ),
-  ["a request with no detail", { title: "Edit a.ts", detail: null }],
-  ["a command that is its own detail", { title: "git push", detail: "git push" }],
-  ["a command of several lines", { title: "cat <<X\na\nX", detail: null }],
+  ["a request with no detail", { kind: "tool", title: "Read a.ts", detail: null }],
+  ["a command", { title: "Push it", detail: "git push", commandText: "git push" }],
+  ["a command of several lines", { title: "Write it", commandText: "cat <<X\na\nX" }],
   [
     "an attach, naming its process",
     {
@@ -515,7 +516,6 @@ test.each<[string, Partial<ApprovalRequest>]>([
       profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
     },
   ],
-  ["a secret, its reason kept on the Host", { kind: "secret", title: "Key", detail: "db-1" }],
 ])("the phone finds the request a push shows: %s (V-531)", (_, fields) => {
   const { request, body } = shownFor(fields);
 
@@ -558,13 +558,52 @@ test.each([
   ["a control character", "echo\tok", false],
   ["a format character", "echo \u202Eok", false],
 ] as const)("a command push leaves %s without changing the body (V-542)", (_, command, allowed) => {
-  for (const fields of [{ title: "Run a command", commandText: command }, { title: command }]) {
-    const { request, body, category } = shownFor({ kind: "command", detail: null, ...fields });
+  const { request, body, category } = shownFor({ title: "Run a command", commandText: command });
 
-    expect(body).toBe(command);
-    expect(category).toBe(allowed ? "approval" : "question");
-    expect(showsRequest(body, request)).toBe(allowed);
-  }
+  expect(body).toBe(command);
+  expect(category).toBe(allowed ? "approval" : "question");
+  expect(showsRequest(body, request)).toBe(allowed);
+});
+
+const WRITE: NonNullable<ApprovalRequest["dataWrite"]> = {
+  target: new DataSourceApproval({
+    sourceId: "db",
+    sourceName: "db",
+    engine: "postgres",
+    host: "localhost",
+    port: 5432,
+    database: "app",
+    user: "u",
+  }),
+  fingerprint: "one",
+  queryId: "q",
+  sql: "DELETE FROM items",
+  reason: "Clean up",
+  affected: 1,
+  columns: [],
+  before: [],
+  after: [],
+  note: "",
+};
+
+test.each<[string, Partial<ApprovalRequest>]>([
+  ["a command its Harness didn't give (V-542)", { title: "Run a command", detail: "curl.dev" }],
+  ["a command with part of it hidden (V-547)", { commandText: "echo [secret]", textExact: false }],
+  ["a command from an older Daemon", { commandText: "git push", textExact: undefined }],
+  ["a tool with part of its input hidden", { kind: "tool", title: "Use x", textExact: false }],
+  ["a tool from an older Daemon", { kind: "tool", title: "Use x", textExact: undefined }],
+  ["a file change, without its content (V-554)", { kind: "file-change", title: "Edit a.ts" }],
+  ["a data write", { kind: "tool", title: "Run 1-row write", dataWrite: WRITE }],
+  ["a tool with a text-direction mark (V-554)", { kind: "tool", title: "Read \u202Egnp.a" }],
+  ["a grant with a control character (V-554)", { kind: "grant", title: "Allow\u0007?" }],
+  ["a question", { kind: "question", title: "Which branch?" }],
+  ["a secret", { kind: "secret", title: "Key", detail: "db-1" }],
+])("a push for %s opens the app and offers no Approve", (_, fields) => {
+  const { request, body, category } = shownFor(fields);
+
+  expect(category).toBe("question");
+  expect(showsRequest(body, request)).toBe(false);
+  expect(liveRequest(request, []).whole).toBe(false);
 });
 
 test("a cut that hides what the real push shows is no match (V-531)", () => {

@@ -261,10 +261,15 @@ test.each(["approve", "always"] as const)(
   }
 );
 
-test("the takeover cannot approve an older request with a separate detail (V-542)", () => {
+test.each<[string, Partial<ApprovalRequest>]>([
+  ["without the exact command (V-542)", { commandText: undefined }],
+  ["with part of it hidden (V-547)", { textExact: false }],
+  ["from an older Daemon", { textExact: undefined }],
+  ["to change files (V-554)", { kind: "file-change" }],
+])("the takeover cannot approve a request %s", (_, fields) => {
   const request = Schema.decodeUnknownSync(ApprovalRequest)({
     ...Schema.encodeSync(ApprovalRequest)(push),
-    detail: "Run the tests",
+    ...fields,
   });
 
   const feed = applyHostItem(

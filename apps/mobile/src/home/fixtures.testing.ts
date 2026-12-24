@@ -102,6 +102,8 @@ export const commandApproval = (
     kind,
     title: command,
     detail: command,
+    ...(kind === "command" ? { commandText: command } : undefined),
+    textExact: true,
     options: [],
     openedAt,
   });

@@ -43,9 +43,8 @@ export const confirmedBy = (feed: HostFeedState, answer: LiveAnswer): ApprovalRe
         confirmRequest(
           request,
           answer.decision,
-          (r) => showsLiveRequest(answer.line, r),
-          // Choices and an attach’s process are reviewed in the app.
-          (r) => r.kind === "question" || r.profileAttach !== undefined
+          // An attach’s process is reviewed in the app.
+          (r) => r.profileAttach === undefined && showsLiveRequest(answer.line, r)
         )
       )
     );

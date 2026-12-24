@@ -121,8 +121,9 @@ const tracked = (session: AgentSession): Tracked => ({
   ended: null,
 });
 
+/** `question` has no actions and opens the app, where the whole request is. */
 const categoryOf = (request: ApprovalRequest, body: string) =>
-  !showsRequest(body, request) || request.kind === "question" || request.kind === "secret"
+  !showsRequest(body, request)
     ? "question"
     : plainAlwaysAllowed(request)
       ? "approval"
@@ -142,7 +143,6 @@ const needsYou = (
     hostName: context.hostName,
     sessionId: request.sessionId,
     requestId: request.id,
-    // A secret is typed in the app: `question` has no actions and opens it.
     category: categoryOf(request, body),
     title: cut(
       request.kind === "secret"

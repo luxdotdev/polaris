@@ -68,10 +68,19 @@ export type PushMessage = typeof PushMessage.Type;
 export const cutPushText = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText">;
+/** The parts of a request that decide what a notification says and whether it can answer. */
+export type Asked = Pick<
+  ApprovalRequest,
+  "kind" | "title" | "detail" | "commandText" | "textExact" | "dataSource" | "dataWrite" | "origin"
+>;
 
 /** Without an exact command, the request includes both pieces of its legacy display text. */
-export const approvalText = ({ kind, title, detail, commandText }: Asked): string => {
+export const approvalText = ({
+  kind,
+  title,
+  detail,
+  commandText,
+}: Pick<Asked, "kind" | "title" | "detail" | "commandText">): string => {
   if (kind === "command" && commandText !== undefined) return commandText;
 
   if (kind === "secret" || detail === null || detail === title) return title;
@@ -83,17 +92,49 @@ export const approvalText = ({ kind, title, detail, commandText }: Asked): strin
 export const needsYouBody = (request: Asked) =>
   cutPushText(approvalText(request), MAX_PUSH_BODY_CHARS);
 
+/** Requests Polaris words itself, so nothing was redacted from them. */
+const POLARIS_KINDS: ReadonlySet<ApprovalRequest["kind"]> = new Set([
+  "app",
+  "headed-input",
+  "grant",
+  "computer-use",
+]);
+
+const byPolaris = ({ kind, dataSource, origin }: Asked) =>
+  POLARIS_KINDS.has(kind) || dataSource !== undefined || origin !== undefined;
+
+/**
+ * Whether the request's text is all of what the answer decides (V-542, V-547, V-554). False opens
+ * the app: a question or a secret, a file change or a data write, whose content only the app
+ * shows, a command whose exact text isn't known, and text that redaction changed or may have.
+ */
+export const statesRequest = (request: Asked): boolean => {
+  if (request.dataWrite !== undefined) return false;
+
+  if (byPolaris(request)) return request.textExact !== false;
+
+  return (
+    (request.kind === "tool" ||
+      (request.kind === "command" && request.commandText !== undefined)) &&
+    request.textExact === true
+  );
+};
+
+/** Control, format and separator characters, which can hide or reorder what the text says. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+export const hasUnseen = (text: string) => UNSEEN.test(text);
+
 /** An expanded notification has more room than the takeover, but not for an arbitrary script. */
-const fitsCommandBody = (body: string) =>
-  body.length <= 300 &&
-  body.split("\n").length <= 6 &&
-  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(body.replaceAll("\n", ""));
+const fitsCommandBody = (body: string) => body.length <= 300 && body.split("\n").length <= 6;
 
 /** A cut body is only a preview, not a request the phone can answer (V-531, V-542). */
 export const showsRequest = (shown: string, request: Asked): boolean =>
   shown !== "" &&
   shown.length <= MAX_PUSH_BODY_CHARS &&
   shown === approvalText(request) &&
+  statesRequest(request) &&
+  !hasUnseen(shown.replaceAll("\n", "")) &&
   (request.kind !== "command" || fitsCommandBody(shown));
 
 export const encodePushMessage = Schema.encodeSync(Schema.fromJsonString(PushMessage));

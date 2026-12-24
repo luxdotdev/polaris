@@ -149,6 +149,7 @@ export const approval = (
     title,
     detail,
     commandText,
+    textExact: true,
     options: [],
     questions: [],
     openedAt: at,
@@ -188,7 +189,7 @@ export const approvalRequested = (id: string, kind: ApprovalRequest["kind"] = "c
 export const CHILD_ID = SessionId.make("s-child");
 
 export const childApproval = (id: string) =>
-  approval(id, "command", "cd /repo && bun test", CHILD_ID, null);
+  approval(id, "command", "cd /repo && bun test", CHILD_ID, null, "cd /repo && bun test");
 
 export const childApprovalRequested = (id: string) =>
   event(DomainEvent.cases.ApprovalRequested.make({ request: childApproval(id) }), SESSION_ID);

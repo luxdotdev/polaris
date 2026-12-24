@@ -1,5 +1,4 @@
-import type { ApprovalRequest } from "../domain.ts";
-import { approvalText } from "./push.ts";
+import { approvalText, type Asked, hasUnseen, statesRequest } from "./push.ts";
 
 /**
  * A command as a short line (ENG-590): a leading `cd <the session's own directory> &&` goes, since
@@ -44,14 +43,13 @@ export const commandLine = (
   points = LIVE_COMMAND_POINTS
 ): string => middleCut(withoutOwnCd(command.trim(), dirs), points);
 
-type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText">;
-
 /** The takeover can only answer for an unchanged line; the widget also measures the fit. */
 export const showsLiveRequest = (line: string, request: Asked): boolean =>
   line === approvalText(request) &&
+  statesRequest(request) &&
   line.length > 0 &&
   line.length <= LIVE_COMMAND_POINTS &&
-  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line) &&
+  !hasUnseen(line) &&
   !line.endsWith("…");
 
 const liveLine = (request: Asked, dirs: ReadonlyArray<string>): string => {

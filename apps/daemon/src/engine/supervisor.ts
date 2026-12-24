@@ -18,7 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
-import { redactQuestions } from "./session.approvals.ts";
+import { redactAsked } from "./session.approvals.ts";
 import { checkDelivery, turnForDelivery } from "./session.model.ts";
 import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { AcpOpenOptions } from "../harness/acp/AcpDriver.ts";
@@ -129,8 +129,7 @@ const make = (
     e: HarnessEventOf<"ApprovalRequested">,
     openedAt: string
   ) => {
-    const asked = { options: e.options, questions: e.questions ?? [] };
-    const { options, questions, exact } = redactQuestions(asked, redactText);
+    const { exact, ...shown } = redactAsked(e, redactText);
 
     if (exact !== null) live.get(sessionId)?.exactAnswers.set(e.requestId, exact);
 
@@ -142,11 +141,7 @@ const make = (
         turnId: e.turnId,
         kind: e.kind,
         subagentId: e.subagentId ?? null,
-        title: redactText(e.title),
-        detail: redactNullable(e.detail),
-        commandText: e.commandText === undefined ? undefined : redactText(e.commandText),
-        options,
-        questions,
+        ...shown,
         openedAt,
       }),
     });

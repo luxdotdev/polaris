@@ -112,8 +112,11 @@ socket; only Schedule trouble waits for it while it is down.
 - Every linked Host holds the device's push key, so one can seal a push naming another's request.
   The app therefore reads the request from the Host the push names and answers only when the body
   it showed contains the whole request (`needsYouBody` and `showsRequest` in `@polaris/protocol/relay`,
-  V-531, V-542). A command's body uses the redacted command provided by its Harness, or the
-  whole title and detail for older or unknown commands. An expanded notification offers approval
-  only with the whole command body in at most 300 characters and six lines, with no control or
-  format characters except newlines. A shortened body opens the app without approval buttons.
+  V-531, V-542). `statesRequest` says whether a request's text is all of what the answer decides:
+  a command needs its Harness's exact `commandText`, a command or a tool needs `textExact` (the
+  Engine's word that redaction changed nothing), and a file change or a data write never does, as
+  only the app shows its content (V-547, V-554). A Daemon that sends no `textExact` opens the app.
+  An expanded notification offers approval only with the whole body, a command's in at most 300
+  characters and six lines, and no control or format characters except newlines in any body.
+  Everything else opens the app without approval buttons.
   A secret and a question carry no buttons: only the app answers them.
