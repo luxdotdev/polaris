@@ -39,8 +39,14 @@ import {
   type OutsideInput,
 } from "./approvalRequired.ts";
 
-/** `credentialsHidden`: the read already masked the columns that may show a credential. */
-export type AgentQueryResult = QueryResult & { readonly credentialsHidden?: boolean };
+/**
+ * `credentialsHidden`: the read already masked the columns that may show a credential. `hiddenNote`
+ * says why it masked some the database user could have shown to be safe.
+ */
+export type AgentQueryResult = QueryResult & {
+  readonly credentialsHidden?: boolean;
+  readonly hiddenNote?: string;
+};
 
 type Failure = DataError | NotFound | Unsupported;
 

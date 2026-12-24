@@ -13,6 +13,7 @@ import {
   takesAll,
   wholeRow,
 } from "./readShape.ts";
+import type { Closed } from "./closedViews.ts";
 import { fromSyntax, readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 import { credentialColumn, credentialTable } from "./writeRedaction.ts";
 
@@ -25,14 +26,22 @@ export interface ReadRelation {
   readonly columns: ReadonlyArray<{ readonly name: string; readonly number?: number }>;
   /** A view's statement, when this user may read it. */
   readonly definition?: string;
+  /** A view that can't be traced to what it reads: any of its columns may hold a credential. */
+  readonly closed?: boolean;
 }
 
 export interface ReadCatalog {
   readonly relations: ReadonlyArray<ReadRelation>;
   /** Something the statement calls may read a table with credentials that it doesn't name. */
   readonly hiddenReads?: boolean;
-  /** The tables couldn't be listed: only a plain column under its own name is shown. */
+  /** A function the statement calls reads a view that can't be traced. */
+  readonly closedReads?: boolean;
+  /** Why the closed views can't be traced. */
+  readonly closed?: ReadonlyArray<Closed>;
+  /** The tables couldn't be listed: only a plain column of one of `tables`, under its own name, is shown. */
   readonly unlisted?: boolean;
+  /** With `unlisted`, the OIDs of result columns' origins that are tables and not views. */
+  readonly tables?: ReadonlyArray<number>;
   /** PostgreSQL functions that take a whole row, callable as `alias.name`. */
   readonly rowFunctions?: ReadonlyArray<string>;
 }
@@ -111,6 +120,13 @@ export class Credentials {
 
     if (known) return known;
     const names = relation.columns.map((column) => column.name.toLowerCase());
+
+    if (relation.closed === true) {
+      this.#hidden.set(relation, new Set(names));
+
+      return this.#hidden.get(relation)!;
+    }
+
     const named = names.filter((name) => heads(name) || storedCredential(relation, name));
 
     // Set before a view is read, so one that names itself ends.
@@ -143,7 +159,9 @@ export class Credentials {
 
   /** A credential may reach a column that the statement gives another name or no name. */
   spreads(tokens: Tokens) {
-    if (this.#catalog?.unlisted === true || this.#catalog?.hiddenReads === true) return true;
+    const { unlisted, hiddenReads, closedReads } = this.#catalog ?? {};
+
+    if (unlisted === true || hiddenReads === true || closedReads === true) return true;
 
     if (namesCredential(tokens)) return true;
     const relations = this.named(tokens);
@@ -235,14 +253,21 @@ export const hiddenColumns = (
 
   if (tokens === undefined) return columns.map(() => true);
 
-  if (mode.engine !== "postgres" || catalog === undefined || catalog.unlisted === true)
-    return hiddenByTokens(
+  if (mode.engine !== "postgres" || catalog === undefined || catalog.unlisted === true) {
+    const hidden = hiddenByTokens(
       tokens,
       columns.map((column) => column.name),
       mode,
       catalog,
       credentials
     );
+
+    // Without a list, a plain column may be a view's, which shows a credential under its own name.
+    return catalog?.unlisted === true
+      ? columns.map(({ table }, i) => hidden[i]! || !catalog.tables?.some((id) => id === table))
+      : hidden;
+  }
+
   const spreads = credentials.spreads(tokens);
 
   return columns.map((column) => {
@@ -250,4 +275,22 @@ export const hiddenColumns = (
 
     return relation === undefined ? spreads : hiddenByOrigin(relation, column, credentials);
   });
+};
+
+/** Whether a column is hidden only because a view it may come from can't be traced. */
+export const hiddenByClosedViews = (
+  sql: string,
+  columns: ReadonlyArray<ReadColumn>,
+  mode: ReadMode,
+  catalog: ReadCatalog
+): boolean => {
+  if ((catalog.closed ?? []).length === 0) return false;
+
+  const traced = hiddenColumns(sql, columns, mode, {
+    ...catalog,
+    closedReads: false,
+    relations: catalog.relations.map((relation) => ({ ...relation, closed: false })),
+  });
+
+  return hiddenColumns(sql, columns, mode, catalog).some((hidden, i) => hidden && !traced[i]);
 };

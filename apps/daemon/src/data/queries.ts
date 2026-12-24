@@ -15,6 +15,7 @@ import { turnRecordsHeld } from "../constellation/sweeps/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { DataSources, type DataQueries } from "./index.ts";
+import type { AgentQueryResult } from "./services.ts";
 import { DataApprovals } from "./approvals.ts";
 import { QueryLog } from "./queryLog.ts";
 import { DataPools } from "./pools.ts";
@@ -34,6 +35,21 @@ const noSession = () =>
     message: "This agent session no longer exists.",
     fix: "Select an agent session and list its data sources again.",
   });
+
+/** The wire result, with what an agent's tools show beside it. */
+const agentResult = ({
+  hidden,
+  hiddenNote,
+  ...result
+}: typeof QueryResult.Encoded & {
+  readonly hidden?: ReadonlyArray<boolean>;
+  readonly hiddenNote?: string;
+}): AgentQueryResult =>
+  Object.assign(
+    new QueryResult(result),
+    hidden === undefined ? undefined : { credentialsHidden: true },
+    hiddenNote === undefined ? undefined : { hiddenNote }
+  );
 
 export const queries = Effect.gen(function* () {
   const sources = yield* DataSources;
@@ -152,7 +168,7 @@ export const queries = Effect.gen(function* () {
         redact: input.tool !== undefined,
       });
 
-      const { hidden } = result;
+      const { hidden, hiddenNote } = result;
 
       const shown =
         hidden === undefined
@@ -195,6 +211,7 @@ export const queries = Effect.gen(function* () {
         truncated: result.truncated || rows.length < result.rows.length,
         elapsedMs,
         ...(hidden === undefined ? undefined : { hidden }),
+        ...(hiddenNote === undefined ? undefined : { hiddenNote }),
       };
     });
 
@@ -265,7 +282,7 @@ export const queries = Effect.gen(function* () {
 
     if ((input.sample ?? 0) === 0) return result.detail;
 
-    const { hidden: _hidden, ...sample } = yield* query(
+    const sample = yield* query(
       { ...input, sql: result.sampleSql, limit: input.sample ?? 0 },
       input.sample ?? 0,
       true,
@@ -274,7 +291,7 @@ export const queries = Effect.gen(function* () {
 
     return new TableDetail({
       ...Schema.decodeUnknownSync(Schema.Struct(TableDetail.fields))(result.detail),
-      sample: new QueryResult(sample),
+      sample: agentResult(sample),
     });
   });
 
@@ -294,16 +311,7 @@ export const queries = Effect.gen(function* () {
 
   return {
     ...writes,
-    query: (input) =>
-      query(input).pipe(
-        Effect.tap(annotateRead),
-        Effect.map(({ hidden, ...result }) =>
-          Object.assign(
-            new QueryResult(result),
-            hidden === undefined ? undefined : { credentialsHidden: true }
-          )
-        )
-      ),
+    query: (input) => query(input).pipe(Effect.tap(annotateRead), Effect.map(agentResult)),
     describe,
     queryStream,
     awaitApproval: (id, timeout, sessionId) =>

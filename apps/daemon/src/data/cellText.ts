@@ -17,9 +17,12 @@ const SCRUBBED_ARROW = new RegExp(String.raw`(\s=\[redacted\])\s+(?:${QUOTED_OR_
 /** A PHP-serialized pair: `s:8:"password";s:14:"…";`. */
 const SERIALIZED = /(s:\d{1,6}:"([^"\n]{1,128})";s:)\d{1,9}:"[^"\n]*";/g;
 
-/** A netrc `password` token, after `machine` or at the start of a line. */
+/**
+ * A netrc `password` token, after `machine` or at the start of a line. The start of a line takes
+ * blanks but no line break: two runs over the same blanks took quadratic time (V-524).
+ */
 const NETRC =
-  /((?:\bmachine\s+\S+(?:\s+(?:login|account)\s+\S+)*|^[ \t]*)\s*(?:password|passwd)[ \t]+)\S+/gm;
+  /((?:\bmachine\s+\S+(?:\s+(?:login|account)\s+\S+)*\s*|^[^\S\n\r\u2028\u2029]*)(?:password|passwd)[ \t]+)\S+/gm;
 
 /** A Dockerfile `ENV NAME value` line. */
 const DOCKER_ENV = /^([ \t]*ENV[ \t]+([A-Za-z_]\w{0,127})[ \t]+)(?!=)\S.*$/gm;

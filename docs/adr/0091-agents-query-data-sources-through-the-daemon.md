@@ -158,4 +158,8 @@ credential to it. Statements over tables without credential columns are unaffect
 - PostgreSQL uses the origins in RowDescription, and `pg_locks` for the tables behind views and functions.
 - Bun's MySQL driver gives a table alias but no original column name, and SQLite's gives neither, so
   both use the server's own token rules with the catalog's column lists.
+- MySQL keeps a view's definition from a user without SHOW VIEW, who can still select from the view. Such a view
+  is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
+  that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).
+  The result names the grant that lets Polaris check the view.
 - Only agents' reads are redacted this way; the user's own Data reads show what the database returns.

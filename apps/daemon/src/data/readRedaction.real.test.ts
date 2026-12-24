@@ -1,7 +1,7 @@
 /** Opt-in: what an agent's read hides, against disposable PostgreSQL and MySQL databases (V-310). */
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { DataSource, type DataValue } from "@polaris/protocol";
+import { DataSource, DataValueTags, type DataValue } from "@polaris/protocol";
 import { Redacted } from "effect";
 import { parseConnection } from "./connection.ts";
 import { executeRead } from "./execution.ts";
@@ -345,6 +345,11 @@ test.skipIf(!pgUrl)(
       await admin.unsafe(`CREATE ROLE ${user} LOGIN PASSWORD 'rr-pass'`);
       await admin.unsafe(`CREATE TABLE ${user}_t (id int, note text)`);
       await admin.unsafe(`GRANT SELECT ON ${user}_t TO ${user}`);
+      await admin.unsafe(`CREATE TABLE ${user}_s (id int, password text)`);
+      await admin.unsafe(`CREATE VIEW ${user}_v AS SELECT id, password AS p FROM ${user}_s`);
+      await admin.unsafe(`GRANT SELECT ON ${user}_v TO ${user}`);
+      // A view's definition is open to every PostgreSQL user, so this one is traced.
+      expect(await hidden(`SELECT id, p FROM ${user}_v`)).toEqual([false, true]);
       const union = `SELECT * FROM ${user}_t UNION ALL SELECT * FROM ${user}_t`;
       expect(await hidden(union)).toEqual([false, false]);
 
@@ -352,9 +357,14 @@ test.skipIf(!pgUrl)(
       expect(await hidden(`SELECT id, note FROM ${user}_t`)).toEqual([false, false]);
       expect(await hidden(union)).toEqual([true, true]);
       expect(await hidden(`SELECT note AS n FROM ${user}_t`)).toEqual([true]);
+      // Nothing says what a view shows then, even in a column under its own name (V-521).
+      expect(await hidden(`SELECT id, p FROM ${user}_v`)).toEqual([true, true]);
+      expect(await hidden(`SELECT x.p FROM (SELECT p FROM ${user}_v) x`)).toEqual([true]);
     } finally {
       await admin.unsafe("GRANT SELECT ON pg_catalog.pg_locks TO PUBLIC");
       await pools.close();
+      await admin.unsafe(`DROP VIEW IF EXISTS ${user}_v`);
+      await admin.unsafe(`DROP TABLE IF EXISTS ${user}_s`);
       await admin.unsafe(`DROP TABLE IF EXISTS ${user}_t`);
       await admin.unsafe(`DROP ROLE IF EXISTS ${user}`);
       await admin.close({ timeout: 0 });
@@ -446,6 +456,194 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
       await admin.unsafe(`DROP FUNCTION IF EXISTS ${user}_f`);
       await admin.unsafe(`DROP FUNCTION IF EXISTS ${user}_g`);
       await admin.unsafe(`DROP DATABASE IF EXISTS ${user}_d`);
+      await admin.close({ timeout: 0 });
+    }
+  },
+  60_000
+);
+
+test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
+  "mysql: a view this user can't trace to its tables hides its columns, and says why (V-521)",
+  async () => {
+    const url = process.env.POLARIS_TEST_MYSQL_URL!;
+    const id = `rr_${crypto.randomUUID().slice(0, 8)}`;
+    const admin = new SQL({ url, allowPublicKeyRetrieval: true });
+    const pools = new DataPools();
+
+    /** Reads as a new user with these grants on the fixture's objects. */
+    const reader = async (user: string, grants: ReadonlyArray<string>) => {
+      const target = new URL(url);
+      [target.username, target.password] = [`${id}_${user}`, "rr-pass"];
+      await admin.unsafe(`CREATE USER ${id}_${user} IDENTIFIED BY 'rr-pass'`);
+
+      for (const grant of grants) await admin.unsafe(`GRANT ${grant} TO ${id}_${user}`);
+
+      // MySQL keeps a password it has checked once, so the reader needs no RSA key.
+      const first = new SQL({ url: target.toString(), allowPublicKeyRetrieval: true });
+      await first`SELECT 1`;
+      await first.close();
+
+      const { connection } = parseConnection({
+        name: "rr",
+        url: Redacted.make(target.toString()),
+        foundIn: { kind: "manual" },
+      })!;
+
+      const source = new DataSource({
+        id: `rr-${user}`,
+        name: "rr",
+        engine: "mysql",
+        host: connection.hostname,
+        port: connection.port,
+        database: connection.database,
+        user: connection.username,
+        locality: "local",
+        foundIn: { kind: "manual" },
+        access: "read",
+        writes: "ask",
+        label: { text: "", colour: "none" },
+      });
+
+      return async (sql: string) => {
+        const { rows, hidden, hiddenNote } = await executeRead(
+          pools,
+          { source, connection, sql, limit: 5, redact: true },
+          new AbortController().signal
+        );
+
+        return {
+          note: hiddenNote,
+          rows: rows.map((row) => row.map((cell, i) => (hidden![i] ? "[redacted]" : cell))),
+        };
+      };
+    };
+
+    const leaks = async (
+      read: Awaited<ReturnType<typeof reader>>,
+      statements: ReadonlyArray<string>
+    ) => {
+      const shown: string[] = [];
+
+      for (const sql of statements) {
+        const { rows, note } = await read(sql);
+        expect(rows.length, sql).toBeGreaterThan(0);
+        expect(note, sql).toContain("SHOW VIEW on ");
+
+        if (JSON.stringify(rows).includes(SECRET)) shown.push(sql.replaceAll(id, "t"));
+      }
+
+      return shown;
+    };
+
+    const [users, orders] = [`${id}_users`, `${id}_orders`];
+
+    try {
+      for (const statement of [
+        `CREATE TABLE ${users} (id int, email varchar(50), password varchar(50))`,
+        `INSERT INTO ${users} VALUES (1, 'a@example.test', '${SECRET}')`,
+        `CREATE TABLE ${orders} (id int, status varchar(20))`,
+        `INSERT INTO ${orders} VALUES (1, 'paid')`,
+        `CREATE VIEW ${id}_v AS SELECT id, password AS p FROM ${users}`,
+        `CREATE VIEW ${id}_o AS SELECT id, p AS q FROM ${id}_v`,
+        `CREATE VIEW ${id}_w AS SELECT p AS w FROM ${id}_v`,
+        `CREATE VIEW ${id}_oo AS SELECT q AS r FROM ${id}_o`,
+        `CREATE VIEW ${id}_c AS WITH k AS (SELECT p AS s FROM ${id}_v) SELECT s AS w FROM k`,
+        `CREATE VIEW ${id}_j AS SELECT o.status, x.p AS j FROM ${orders} o
+          JOIN (SELECT id, p FROM ${id}_v) x ON x.id = o.id`,
+        `CREATE VIEW ${id}_ok AS SELECT u.email AS mail, trim(both ' ' from o.status) AS st
+          FROM ${users} u JOIN ${orders} o ON (o.id = u.id AND concat(u.email, o.status) <> '')`,
+        `CREATE FUNCTION ${id}_f() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
+          SQL SECURITY INVOKER RETURN (SELECT p FROM ${id}_v LIMIT 1)`,
+      ])
+        await admin.unsafe(statement);
+
+      // SELECT everywhere and SHOW VIEW nowhere: a common read-only user.
+      const everywhere = await reader("all", ["SELECT ON *.*", "EXECUTE ON *.*"]);
+
+      expect(
+        await leaks(everywhere, [
+          `SELECT p FROM ${id}_v`,
+          `SELECT * FROM ${id}_v`,
+          `SELECT v.* FROM ${id}_v v JOIN ${orders} o ON o.id = v.id`,
+          `SELECT concat(p, '') AS email FROM ${id}_v`,
+          `SELECT max(p) FROM ${id}_v`,
+          `SELECT status FROM ${orders} UNION ALL SELECT p FROM ${id}_v`,
+          `WITH c AS (SELECT p FROM ${id}_v) SELECT p FROM c`,
+          `WITH c(a, b) AS (SELECT * FROM ${id}_v) SELECT b FROM c`,
+          `SELECT x.p FROM (SELECT p FROM ${id}_v) x`,
+          `SELECT (SELECT p FROM ${id}_v LIMIT 1) AS note FROM ${orders}`,
+          `SELECT (SELECT q FROM ${id}_o LIMIT 1) status FROM ${orders}`,
+          `SELECT r FROM ${id}_oo`,
+          `SELECT w FROM ${id}_c`,
+          `SELECT j FROM ${id}_j`,
+          `SELECT ${id}_f() AS note`,
+        ])
+      ).toEqual([]);
+
+      expect(await everywhere(`SELECT * FROM ${users}`)).toEqual({
+        note: undefined,
+        rows: [[1, "a@example.test", "[redacted]"]],
+      });
+
+      const visible: ReadonlyArray<readonly [string, DataValue[][]]> = [
+        [`SELECT id, email FROM ${users}`, [[1, "a@example.test"]]],
+        [`SELECT status s FROM ${orders}`, [["paid"]]],
+        [`SELECT count(*) AS n FROM ${id}_v`, [[DataValueTags.cases.BigInt.make({ value: "1" })]]],
+        [`SELECT o.status FROM ${orders} o JOIN ${id}_v v ON v.id = o.id`, [["paid"]]],
+      ];
+
+      for (const [sql, rows] of visible)
+        expect(await everywhere(sql), sql).toEqual({ note: undefined, rows });
+
+      // The outer view's definition is readable, and what it reads isn't listed at all.
+      const nested = await reader("nested", [
+        `SELECT, SHOW VIEW ON ${id}_o`,
+        `SELECT, SHOW VIEW ON ${id}_c`,
+        `SELECT, SHOW VIEW ON ${id}_j`,
+        `SELECT ON ${orders}`,
+        "SELECT ON mysql.func",
+        "SELECT ON performance_schema.user_defined_functions",
+      ]);
+
+      expect(
+        await leaks(nested, [
+          `SELECT q FROM ${id}_o`,
+          `SELECT w FROM ${id}_c`,
+          `SELECT j FROM ${id}_j`,
+          `SELECT concat(q, '') AS status FROM ${id}_o`,
+        ])
+      ).toEqual([]);
+
+      // The view behind is readable, and lists only the column this user may select.
+      const column = await reader("column", [
+        `SELECT, SHOW VIEW ON ${id}_w`,
+        `SELECT (id), SHOW VIEW ON ${id}_v`,
+        `SELECT ON ${users}`,
+      ]);
+
+      expect(await leaks(column, [`SELECT w FROM ${id}_w`])).toEqual([]);
+
+      // With SHOW VIEW, a view is traced again: one that reads no credential shows its columns.
+      const granted = await reader("granted", ["SELECT, SHOW VIEW ON *.*"]);
+
+      expect(await granted(`SELECT p FROM ${id}_v`)).toEqual({
+        note: undefined,
+        rows: [["[redacted]"]],
+      });
+      expect(await granted(`SELECT mail, st FROM ${id}_ok`)).toEqual({
+        note: undefined,
+        rows: [["a@example.test", "paid"]],
+      });
+    } finally {
+      await pools.close();
+
+      for (const user of ["all", "nested", "column", "granted"])
+        await admin.unsafe(`DROP USER IF EXISTS ${id}_${user}`);
+      await admin.unsafe(`DROP FUNCTION IF EXISTS ${id}_f`);
+
+      for (const view of ["ok", "w", "j", "c", "oo", "o", "v"])
+        await admin.unsafe(`DROP VIEW IF EXISTS ${id}_${view}`);
+      await admin.unsafe(`DROP TABLE IF EXISTS ${users}, ${orders}`);
       await admin.close({ timeout: 0 });
     }
   },
