@@ -39,6 +39,8 @@ interface App {
   left: boolean;
   /** Actions may be waiting in the router's queue. */
   queued: boolean;
+  /** One of them opens a screen or a sheet over the one in front. */
+  opening: boolean;
 }
 
 interface Snap {
@@ -50,6 +52,7 @@ interface Snap {
   readonly answered: boolean;
   readonly left: boolean;
   readonly queued: boolean;
+  readonly opening: boolean;
 }
 
 const isSheet = (name: string | undefined) => name?.startsWith("sheet/") === true;
@@ -102,21 +105,32 @@ const phone = host<App, Op, null, Snap>({
 
     moves.openNewSession();
     const key = router.topKey();
-    const screen = screenMoves(router.screen(key), moves.back);
+    const screen = screenMoves(router.screen(key), router);
 
     screen.follow();
     router.hold();
 
-    return { router, moves, screen, key, swipe: null, answered: false, left: false, queued: false };
+    return {
+      router,
+      moves,
+      screen,
+      key,
+      swipe: null,
+      answered: false,
+      left: false,
+      queued: false,
+      opening: false,
+    };
   },
   act: (app, op) => {
     RUN[op](app);
     // A swipe starts only on a settled router, and queues nothing itself.
     app.queued = op !== "drain" && op !== "swipe";
+    app.opening = app.queued && (app.opening || op === "push" || op === "sheet");
 
     return null;
   },
-  observe: ({ router, key, swipe, answered, left, queued }) => ({
+  observe: ({ router, key, swipe, answered, left, queued, opening }) => ({
     names: router.names(),
     started: startedIn(router),
     inFront: router.topKey() === key,
@@ -124,6 +138,7 @@ const phone = host<App, Op, null, Snap>({
     answered,
     left,
     queued,
+    opening,
   }),
   close: () => undefined,
 });
@@ -135,8 +150,8 @@ const possible = (s: Snap): Readonly<Record<Op, boolean>> => {
 
   return {
     answer: !s.answered,
-    // A tap finds a settled router: the queue drains in the effect right after each action.
-    back: free && !s.queued && s.inFront,
+    // A push may still be in the queue: until it drains, the tap lands on this screen (ENG-1800).
+    back: free && !s.left && s.inFront && !(s.answered && s.opening),
     swipe: free && !s.queued && over && !isSheet(s.names.at(-1)),
     "let-go": s.swiping,
     finish: s.swiping,
