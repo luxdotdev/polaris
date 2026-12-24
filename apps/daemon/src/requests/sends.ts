@@ -4,10 +4,10 @@ import { Effect, Layer, Match, PubSub, Stream } from "effect";
 import { liveRedaction } from "../secrets/liveRedaction.ts";
 import { TraceSessions } from "../traces/sessionsService.ts";
 import { TraceStore } from "../traces/storeService.ts";
+import { hostHoldsCredential } from "./hostCredentials.ts";
 import { prepare, type PreparedRequest } from "./prepare.ts";
 import { masker, sendRecord, type Masker } from "./record.ts";
 import { rootSpanRequest, sendTraceContext, type SendTraceContext } from "./rootSpan.ts";
-import { MIN_SUBSTRING_LENGTH } from "./secretForms.ts";
 import { notFound, SendLogFile, storageError, type PageOptions } from "./sendLog.ts";
 import {
   RequestSends,
@@ -55,21 +55,16 @@ const pending = (
 };
 
 /** An agent's Send can't name its host with a credential: the Origin Approval shows and keeps the host. */
-const refuseCredentialHost = ({ request, credentials }: PreparedRequest) => {
-  const origin = parts(request.url).origin.toLowerCase();
-
-  return credentials.some(
-    (value) => value.length >= MIN_SUBSTRING_LENGTH && origin.includes(value.toLowerCase())
-  )
+const refuseCredentialHost = ({ request, credentials }: PreparedRequest) =>
+  hostHoldsCredential(request.url, parts(request.url).origin, credentials)
     ? Effect.fail(
         new RequestsError({
           code: "E-INPUT",
-          message: "The URL's host holds the value of a variable named like a credential.",
+          message: "The URL's host holds a credential.",
           fix: "Send the credential in a header or the body, never in the host name.",
         })
       )
     : Effect.void;
-};
 
 const runHooks = (hooks: ReadonlySet<PreSendHook>, send: PendingSend) =>
   Effect.gen(function* () {

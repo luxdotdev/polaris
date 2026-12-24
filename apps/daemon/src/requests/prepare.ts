@@ -22,6 +22,7 @@ import {
   variableSources,
   type VariableSources,
 } from "./format/index.ts";
+import { credentialsIn } from "./hostCredentials.ts";
 
 export interface PreparedRequest {
   readonly ref: RequestRef | null;
@@ -31,7 +32,7 @@ export interface PreparedRequest {
   readonly headers: ReadonlyArray<HttpHeader>;
   readonly variables: ReadonlyArray<ResolvedVariable>;
   readonly secrets: ReadonlyArray<string>;
-  /** The secrets that are credentials by their variable's name; never part of a host. */
+  /** The credentials this Request could use, referred to or typed out; never part of a host. */
   readonly credentials: ReadonlyArray<string>;
   /** The checkout-relative file a `< ./file` body was read from. */
   readonly bodyFile?: string;
@@ -217,7 +218,11 @@ export const prepare = async (
     request: { ...resolved, ...(body === undefined ? undefined : { body }) },
     headers: wireHeaders(resolved),
     variables: resolution.success.variables,
-    credentials: resolution.success.credentials,
+    credentials: [
+      ...resolution.success.credentials,
+      ...credentialsIn(sources.success.private),
+      ...credentialsIn(sources.success.dotenv),
+    ],
     secrets: [
       ...allSecrets(resolution.success.secrets, sources.success),
       ...basicCredential(resolved.auth, resolution.success.secrets),

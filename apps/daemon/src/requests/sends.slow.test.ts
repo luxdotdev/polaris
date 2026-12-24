@@ -389,7 +389,10 @@ test(
   () =>
     withTraceFixture(async (f) => {
       const seen: string[] = [];
-      await writeFile(join(f.root, ".env"), "API_TOKEN=tok-Plain-123\nAPI_HOST=tenant-one\n");
+      await writeFile(
+        join(f.root, ".env"),
+        "API_TOKEN=tok-Plain-123\nAPI_HOST=tenant-one\nDB_PASSWORD=tenant\n"
+      );
 
       await withServer(
         () => new Response("ok"),
@@ -397,10 +400,10 @@ test(
           withSends(f, async (sends) => {
             const port = new URL(base).port;
 
-            const to = (variable: string) =>
+            const to = (host: string) =>
               sends.send({
                 checkout: f.root,
-                target: inline(`http://{{$dotenv ${variable}}}.localhost:${port}/v1`),
+                target: inline(`http://${host}.localhost:${port}/v1`),
                 by: agent,
               });
 
@@ -415,14 +418,18 @@ test(
                     })
                   );
 
-                  yield* to("API_HOST");
+                  yield* to("{{$dotenv API_HOST}}");
 
-                  return yield* Effect.flip(to("API_TOKEN"));
+                  return [
+                    yield* Effect.flip(to("{{$dotenv API_TOKEN}}")),
+                    // Typed out rather than referred to.
+                    yield* Effect.flip(to("tok-plain-123")),
+                  ];
                 })
               )
             );
 
-            expect(refused).toMatchObject({ code: "E-INPUT" });
+            expect(refused).toMatchObject([{ code: "E-INPUT" }, { code: "E-INPUT" }]);
             expect(JSON.stringify(refused).toLowerCase()).not.toContain("plain");
             // A host from .env is an ordinary Send; only the credential never reached a hook.
             expect(seen).toEqual([`http://tenant-one.localhost:${port}`]);
