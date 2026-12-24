@@ -361,7 +361,7 @@ describe("Review Checkouts on the Host", () => {
 
         const id = yield* terminals.open({
           cwd: path,
-          argv: ["/bin/cat"],
+          argv: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
           cols: 80,
           rows: 24,
         });

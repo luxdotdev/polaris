@@ -710,7 +710,7 @@ echo x >> "${shPath(checked)}"; echo '{"status":"SUCCESS"}'`
       copilot: "not-installed",
       cursor: "not-installed",
       fx: "not-installed",
-      muse: "not-installed",
+      muse: process.platform === "win32" ? "unsupported" : "not-installed",
     });
     expect(report.harnesses.find((h) => h.harness === "antigravity")?.version).toBe("1.5.21");
     expect(report.harnesses.find((h) => h.harness === "codex")?.version).toBe("bench");
