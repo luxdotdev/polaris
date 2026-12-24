@@ -47,6 +47,7 @@ import {
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
+import { pairStartRefusal } from "./pairStart.ts";
 import {
   anotherPairsAlone,
   runningReviews,
@@ -112,13 +113,6 @@ export const runningSweep = (book: VulnerabilityBook, sessionId: Agent["sessionI
     (sweep) => sweep.sessionId === sessionId && sweep.endedAt === null
   );
 
-const abandonedPair = (d: Deciding) =>
-  refuse(
-    "E-SWEEP-ABANDONED",
-    `This session no longer works ${d.paired.pairing?.worker ?? "the pair"}`,
-    "Use the session currently assigned to the pair."
-  );
-
 /** The book the caller may see: its projection when a running Round hides anything, else `d.book`. */
 const visibleBook = (d: Deciding) => d.projection?.book ?? d.book;
 
@@ -133,7 +127,9 @@ const sweepOf = (d: Deciding, agent: Agent) => {
       "Call sweep_start with the part of the workspace you are checking, then record."
     );
 
-  if (d.paired.superseded) return abandonedPair(d);
+  const barred = pairStartRefusal(d.paired);
+
+  if (barred !== null) return Effect.fail(barred);
 
   return samePair(sweep.pairing, d.paired.pairing)
     ? Effect.succeed(sweep)
@@ -204,7 +200,9 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
   Effect.gen(function* () {
     const agent = yield* agentOnly(d.caller, "run a Sweep");
 
-    if (d.paired.superseded) return yield* abandonedPair(d);
+    const barred = pairStartRefusal(d.paired);
+
+    if (barred !== null) return yield* barred;
     const running = runningSweep(visibleBook(d), agent.sessionId);
 
     if (running !== undefined && samePair(running.pairing, d.paired.pairing))

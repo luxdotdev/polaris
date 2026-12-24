@@ -540,6 +540,8 @@ export interface PairedSweeps {
   readonly pairing: SweepPairing | null;
   /** A superseded session's updates are still held but it cannot run a Sweep for the pair. */
   readonly superseded: boolean;
+  /** The caller works under the pair and is not its session, so it runs no Sweep for it (V-401). */
+  readonly under: boolean;
   readonly visibility: PairingVisibility;
   /** A Sweep that is one side of a review Task still running. */
   readonly running: (sweep: Sweep) => boolean;
@@ -549,6 +551,7 @@ export interface PairedSweeps {
 export const NO_PAIRED_SWEEPS: PairedSweeps = {
   pairing: null,
   superseded: false,
+  under: false,
   visibility: SEES_EVERYTHING,
   running: () => false,
 };
@@ -583,6 +586,7 @@ export const pairedSweeps = (source: VisibilitySource, caller: SessionId | null)
 
   return {
     ...writingPair(records, visibility.sides, caller),
+    under: false,
     visibility,
     running: (sweep) =>
       sweep.pairing != null &&
