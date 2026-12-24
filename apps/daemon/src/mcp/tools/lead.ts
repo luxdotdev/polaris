@@ -30,11 +30,11 @@ import {
   looped,
   messaged,
   planned,
-  restated,
   reviewed,
   stated,
   withLeadDismissals,
 } from "./outcomes.ts";
+import { restated } from "../../constellation/statusView.ts";
 
 const C = ConstellationCommand.cases;
 

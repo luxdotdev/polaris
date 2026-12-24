@@ -128,6 +128,7 @@ export const scopedResult = (
     next: result.next,
     revision: result.revision,
     sequence: result.sequence,
+    leaderless: result.leaderless,
     constellation: new Constellation({
       ...graphData(graph),
       tasks: graph.tasks.filter((t) => scope.shown(t.id)),
@@ -138,3 +139,16 @@ export const scopedResult = (
     proposals: result.proposals.filter((p) => inScope(p.by)),
   });
 };
+
+/** The result with its summary (and, given one, its next step) restated as the call's outcome. */
+export const restated = (result: ConstellationResult, summary: string, next = result.next) =>
+  new ConstellationResult({
+    summary,
+    next,
+    revision: result.revision,
+    sequence: result.sequence,
+    leaderless: result.leaderless,
+    constellation: result.constellation,
+    projections: result.projections,
+    proposals: result.proposals,
+  });

@@ -74,6 +74,7 @@ createRoot(document.getElementById("root")!).render(
         progress
         onStatsOpen={() => undefined}
         ledBy="led by this session"
+        onUnarchiveLead={null}
         picker={{ led: [], harness: null, onPick: () => undefined }}
       />
     </div>

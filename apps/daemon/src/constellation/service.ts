@@ -35,12 +35,12 @@ import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
 import { emptyResources } from "../resources/model.ts";
 import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
-import { statusOutline, statusSince } from "./status.ts";
+import { leaderlessIn, statusOutline, statusSince } from "./status.ts";
 import { statusRetries } from "./statusRetries.ts";
 import { projectRejection, projectStatus, withWorkerText } from "./statusPrivacy.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
 import { selfDispatchNotes } from "./selfDispatch.ts";
-import { scopedResult, statusScope, type StatusView } from "./statusView.ts";
+import { restated, scopedResult, statusScope, type StatusView } from "./statusView.ts";
 import { type LogbookScope, readBoundLogbook, subscribeLogbook } from "./logbook/index.ts";
 import { subscribeConstellation } from "./streams.ts";
 import { dispatchCommandId } from "./dispatchIdentity.ts";
@@ -114,12 +114,15 @@ const graphFullResult = (
   sessions: ReadModel["sessions"] | undefined,
   host: HostSlots | undefined,
   view: StatusView
-) =>
-  new ConstellationResult({
+) => {
+  const leaderless = leaderlessIn(record.graph, sessions);
+
+  return new ConstellationResult({
     summary: statusOutline(record, sessions, host, view),
-    next: nextAction(record, view.reader),
+    next: nextAction(record, view.reader, leaderless),
     revision: record.graph.revision,
     sequence,
+    leaderless,
     constellation: json ? record.graph : null,
     projections: json ? [...projections] : [],
     proposals: json
@@ -134,6 +137,7 @@ const graphFullResult = (
         )
       : [],
   });
+};
 
 const references = (command: ConstellationCommand): ReadonlyArray<CheckReceipt> => {
   if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "Accept"))
@@ -301,15 +305,7 @@ const make = Effect.gen(function* () {
     if (since === undefined)
       return cleaned.length === 0
         ? projected
-        : new ConstellationResult({
-            summary: [projected.summary, ...cleaned].join("\n"),
-            next: projected.next,
-            revision: projected.revision,
-            sequence: projected.sequence,
-            constellation: projected.constellation,
-            projections: projected.projections,
-            proposals: projected.proposals,
-          });
+        : restated(projected, [projected.summary, ...cleaned].join("\n"));
 
     // A read of this graph's own stream; the Lead asks for it, no timer does.
     const events = yield* store
@@ -330,18 +326,10 @@ const make = Effect.gen(function* () {
       );
     });
 
-    return new ConstellationResult({
-      summary: [
-        statusSince(record, shown, since, model.sessions, host, view, full),
-        ...cleaned,
-      ].join("\n"),
-      next: projected.next,
-      revision: projected.revision,
-      sequence: projected.sequence,
-      constellation: projected.constellation,
-      projections: projected.projections,
-      proposals: projected.proposals,
-    });
+    return restated(
+      projected,
+      [statusSince(record, shown, since, model.sessions, host, view, full), ...cleaned].join("\n")
+    );
   });
 
   const heldRejection = (
@@ -758,15 +746,11 @@ const make = Effect.gen(function* () {
 
     return notes.length === 0 && cleanup.length === 0
       ? result
-      : new ConstellationResult({
-          summary: [result.summary, ...cleanup].join("\n"),
-          next: [...notes, result.next].join(" "),
-          revision: result.revision,
-          sequence: result.sequence,
-          constellation: result.constellation,
-          projections: result.projections,
-          proposals: result.proposals,
-        });
+      : restated(
+          result,
+          [result.summary, ...cleanup].join("\n"),
+          [...notes, result.next].join(" ")
+        );
   });
 
   const command = (

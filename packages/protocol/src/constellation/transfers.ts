@@ -4,7 +4,7 @@ import { optionalNullable } from "../models.ts";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { WorkerPlacement } from "./commands.ts";
 import { BlobId, SessionId, HostId } from "../ids.ts";
-import { PermissionMode, TurnItem } from "../domain.ts";
+import { PermissionMode, Timestamp, TurnItem } from "../domain.ts";
 import {
   Attempt,
   AttemptId,
@@ -72,6 +72,8 @@ export const RecordedRemoteCheck = Schema.Struct({ reference: ToolCallReference,
 export const RemoteAttemptEnd = Schema.Struct({
   outcome: Schema.Literals(["failed", "lost"]),
   reason: Schema.NonEmptyString,
+  /** When its Harness's usage limit resets, as the worker Host knows it; absent from an older one. */
+  resetsAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
 });
 
 export type RemoteAttemptEnd = typeof RemoteAttemptEnd.Type;

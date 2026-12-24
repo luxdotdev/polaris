@@ -222,7 +222,7 @@ test(
         const dirty = (yield* again("dirty")).findings[0];
 
         expect(dirty?.code).toBe("E-WORKTREE-BASE");
-        expect(dirty?.message).toContain("it has uncommitted changes (notes.txt)");
+        expect(dirty?.message).toContain('it has uncommitted changes ("notes.txt")');
         expect(readFileSync(join(first.worktree, "notes.txt"), "utf8")).toBe("keep me\n");
 
         const own = yield* Effect.promise(() => commitAll(first.worktree, "Unmerged"));

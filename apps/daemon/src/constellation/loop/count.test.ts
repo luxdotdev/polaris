@@ -196,9 +196,15 @@ test("a count Loop reads its checkout’s open Vulnerabilities at or above the S
   expect(after).toMatchObject({ status: "running", round: 2 });
 });
 
-test.each(["working", "accepted"])(
-  "an unpaired Sweep started while %s still counts after its Worktree is removed",
-  (state) =>
+test.each([
+  ["working", "before"],
+  ["accepted", "before"],
+  // V-106: the worker was resumed, or removed under it.
+  ["working", "after"],
+  ["accepted", "after"],
+] as const)(
+  "an unpaired Sweep started while %s, %s its Worktree is removed, counts in its Loop",
+  (state, when) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -227,12 +233,20 @@ test.each(["working", "accepted"])(
           expect((yield* store.model).constellations.get(CID)?.graph.attempts[0]?.state).toBe(
             state
           );
+
+          const remove = TestClock.adjust("1 second").pipe(
+            Effect.andThen(
+              commit([DomainEvent.cases.WorktreeRemoved.make({ workspaceId: WS, worktreeId })])
+            )
+          );
+
+          if (when === "after") yield* remove;
           yield* start(attempt.sessionId);
           yield* record(attempt.sessionId, "Worktree finding", "high");
 
           if (state === "working") yield* commit(events.slice(beforeSweep));
-          yield* TestClock.adjust("1 second");
-          yield* commit([DomainEvent.cases.WorktreeRemoved.make({ workspaceId: WS, worktreeId })]);
+
+          if (when === "before") yield* remove;
 
           const after = yield* checked;
 

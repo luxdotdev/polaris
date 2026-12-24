@@ -1,5 +1,5 @@
 import {
-  ConstellationResult,
+  type ConstellationResult,
   type AnswerAction,
   type Attempt,
   type AttemptId,
@@ -15,20 +15,9 @@ import { frameLine } from "../../constellation/delivery/framing.ts";
 import { conditionText } from "../../constellation/loop/format.ts";
 import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
+import { restated } from "../../constellation/statusView.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
 import { planFileWarnings } from "../../constellation/sharedFiles.ts";
-
-/** The result with its summary (and, given one, its next step) restated as the call's outcome. */
-export const restated = (result: ConstellationResult, summary: string, next = result.next) =>
-  new ConstellationResult({
-    summary,
-    next,
-    revision: result.revision,
-    sequence: result.sequence,
-    constellation: result.constellation,
-    projections: result.projections,
-    proposals: result.proposals,
-  });
 
 const short = (head: string) => head.slice(0, 9);
 

@@ -3,13 +3,32 @@ import {
   ConstellationCommand,
   ConstellationOutboxEntry,
   ConstellationOutboxPacket,
+  type PlanLimit,
   type RemoteAttemptEnd,
+  type SessionId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
+import { EventStore } from "../../store/EventStore.ts";
 import { unfinishedAttempt } from "../delivery/failures.ts";
+import { capacityResetsAt, classifyFailure } from "../failureKind.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { assignmentAttempt } from "./outbox.ts";
 import { TransferStorage } from "./storage.ts";
+
+/** A capacity failure's end with its reset time, which only the worker's own Host can read. */
+export const withResetTime = Effect.fnUntraced(function* (
+  end: RemoteAttemptEnd,
+  sessionId: SessionId,
+  limits: Effect.Effect<ReadonlyArray<PlanLimit>>
+) {
+  if (end.outcome !== "failed" || classifyFailure(end.reason) !== "capacity") return end;
+  const session = (yield* (yield* EventStore).model).sessions.get(sessionId)?.session;
+
+  if (session === undefined) return end;
+  const resetsAt = capacityResetsAt(session.harness, yield* limits, new Date().toISOString());
+
+  return { ...end, resetsAt } satisfies RemoteAttemptEnd;
+});
 
 /**
  * Tell the Lead's Host that this Host's worker can't go on, once per Attempt; the owner settles it.

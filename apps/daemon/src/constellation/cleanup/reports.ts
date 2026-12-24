@@ -1,6 +1,16 @@
 import type { ConstellationId } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
 import { frameInline } from "../delivery/framing.ts";
+import type { IgnoredFiles } from "./ignored.ts";
+
+/** The ignored files a removal deleted, by name: they were in no commit (V-4). */
+const ignoredText = (ignored: IgnoredFiles | undefined) => {
+  if (ignored === undefined) return "";
+
+  const more = ignored.total - ignored.paths.length;
+
+  return `; git-ignored files deleted with it: ${ignored.paths.map(frameInline).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+};
 
 /** One worktree a cleanup looked at: removed (with a `reason` when files are left), or kept with one. */
 export interface CleanupResult {
@@ -8,6 +18,8 @@ export interface CleanupResult {
   readonly worktree: string;
   readonly removed: boolean;
   readonly reason: string | null;
+  /** Git-ignored files that went with a removed worktree. */
+  readonly ignored?: IgnoredFiles;
 }
 
 interface Report {
@@ -25,8 +37,8 @@ export const cleanupText = (results: ReadonlyArray<CleanupResult>): string => {
     `Worktree cleanup: removed ${removed.length}, kept ${kept.length} (branches kept).`,
     ...removed.map((r) =>
       r.reason === null
-        ? `- removed ${r.taskId} ${frameInline(r.worktree)}`
-        : `- partly removed ${r.taskId} ${frameInline(r.worktree)}: ${frameInline(r.reason)}`
+        ? `- removed ${r.taskId} ${frameInline(r.worktree)}${ignoredText(r.ignored)}`
+        : `- partly removed ${r.taskId} ${frameInline(r.worktree)}: ${frameInline(r.reason)}${ignoredText(r.ignored)}`
     ),
     ...kept.map(
       (r) =>
