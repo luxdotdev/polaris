@@ -1,4 +1,5 @@
 /** A new session's drafts as data: one store key per Host and Workspace, written after a pause. */
+import { storeKey } from "../runtime/storeKey.ts";
 import type { Target } from "./model.ts";
 
 const PREFIX = "polaris.newSession.draft";
@@ -12,21 +13,9 @@ export interface DraftStore {
   readonly save: (key: string, text: string) => Promise<void>;
 }
 
-/** FNV-1a: SecureStore keys allow only letters, digits, `.`, `-` and `_`; Host ids don't. */
-const fnv = (text: string): string => {
-  let hash = 0x811c9dc5;
-
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-
-  return hash.toString(16).padStart(8, "0");
-};
-
 /** The store key of a Host and Workspace's draft. */
 export const draftKey = (target: Target): string =>
-  `${PREFIX}.${fnv(target.hostId)}.${fnv(target.workspaceId)}`;
+  storeKey(PREFIX, target.hostId, target.workspaceId);
 
 export interface DraftWriter {
   /** Writes `text` under `key` once typing pauses; a pending write to another key goes first. */
