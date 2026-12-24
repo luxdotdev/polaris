@@ -111,15 +111,33 @@ const redactNode = (value: Json, text: (s: string) => string, numbers: boolean):
     : Object.fromEntries(Object.entries(value).map(([key, child]) => [text(key), redacted(child)]));
 };
 
+const hideNumbers = (value: Json): Json => {
+  if (Predicate.isNumber(value)) return REDACTED;
+
+  if (isArray(value)) return value.map(hideNumbers);
+
+  return isObject(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, hideNumbers(child)]))
+    : value;
+};
+
 /**
  * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
  * secret becomes the redacted text, and so do numbers that are its bytes together; all are first
  * checked at once, so long lists cost one pass.
  */
 export const redactDeep = (value: Json, text: (s: string) => string): Json => {
-  const numbers = numbersIn(value).join("\n");
+  const holdSecret = (node: Json) => {
+    const numbers = numbersIn(node).join("\n");
 
-  return redactNode(value, text, numbers !== "" && text(numbers) !== numbers);
+    return numbers !== "" && text(numbers) !== numbers;
+  };
+
+  if (!holdSecret(value)) return redactNode(value, text, false);
+  const redacted = redactNode(value, text, true);
+
+  // Bytes spread over several lists (`[[115, 107], [95]]`): no one list accounts for them.
+  return holdSecret(redacted) ? hideNumbers(redacted) : redacted;
 };
 
 /** `root` with the node at `path` replaced by `change(node)`. */

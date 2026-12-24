@@ -105,6 +105,10 @@ test("a secret given as a JSON list or map of its bytes is redacted (V-311)", ()
 
   expect(JSON.stringify(redacted)).not.toMatch(/\b(?:115|107|49)\b/);
   expect(redacted).toMatchObject({ exit: 0 });
+
+  for (const spread of [[bytes.slice(0, 9), bytes.slice(9)], bytes.map((b) => ({ b }))])
+    expect(JSON.stringify(redactDeep(spread, redaction.text))).not.toMatch(/\d/);
+
   const plain = { data: [115, 107, 95, 108, 105, 118, 101], sizes: { a: 1, b: 2 } };
   expect(redactDeep(plain, redaction.text)).toEqual(plain);
 });

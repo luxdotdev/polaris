@@ -34,7 +34,6 @@ import {
   type TextRedaction,
 } from "./redaction.ts";
 import { registerLiveRedaction } from "./liveRedaction.ts";
-import { sessionRedaction } from "./sessionRedaction.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
   "SessionSecretError",
@@ -298,8 +297,11 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     const key = JSON.stringify(secrets);
 
     if (key !== cachedKey) {
+      // SAFETY: this literal resolves to the bundled module typed below.
+      // oxlint-disable-next-line typescript/no-require-imports -- Redaction is synchronous; a Daemon that never has a secret doesn't load it.
+      const module = require("./sessionRedaction.ts") as typeof import("./sessionRedaction.ts");
       cachedKey = key;
-      cached = sessionRedaction(secrets);
+      cached = module.sessionRedaction(secrets);
     }
 
     return cached;
