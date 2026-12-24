@@ -97,14 +97,14 @@
     ]
   },
   "respondtoapproval": {
-    "hash": "15027719c05da0ba",
+    "hash": "38c432d843920f5d",
     "questions": [
-      "approve a command from my extension",
-      "deny a request and tell the agent why",
-      "answer the agent's question programmatically",
-      "always allow this kind of action from sdk",
-      "remember true rejected why",
-      "approval response format"
+      "what do i send back to allow or deny",
+      "ApprovalResponse type",
+      "how to reply with text when the agent asks something, sdk",
+      "remember true not allowed for some requests",
+      "deny with a message so the agent knows why",
+      "method to answer a permission request"
     ]
   },
   "startsession": {
@@ -175,14 +175,14 @@
     ]
   },
   "other-exports": {
-    "hash": "ca1fa33987d839ce",
+    "hash": "925eba992976ccc7",
     "questions": [
-      "check if always allow is allowed for a request",
-      "list supported coding agents in sdk",
-      "what sample rate does voice need",
-      "get the sdk version constant",
-      "which protocol versions does the sdk support",
-      "helper for plan mode fallback"
+      "list of supported harnesses and their names from the sdk",
+      "which protocol versions does the sdk work with",
+      "what sample rate should my audio be for transcribe",
+      "how do i get the sdk version number",
+      "check if i can show an always allow button",
+      "plan mode becomes supervised on older daemon"
     ]
   },
   "types": {

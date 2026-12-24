@@ -104,14 +104,14 @@
     ]
   },
   "8-answer-approvals": {
-    "hash": "12dfac31e180af21",
+    "hash": "bf81cb264cc64a60",
     "questions": [
-      "auto approve agent requests from a script",
-      "respondToApproval example",
-      "deny a command with a reason",
-      "remember true rejected by daemon",
-      "answer an agent's question in code",
-      "alwaysAllowable what does it do"
+      "reply to a permission prompt from my script",
+      "how do i approve or deny what the agent wants to do with code",
+      "extension auto answer agent questions",
+      "list what's waiting for my ok through the sdk",
+      "can my bot say no and tell the agent why",
+      "stop it asking every time from my own program"
     ]
   },
   "9-start-an-agent-session": {
