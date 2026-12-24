@@ -20,8 +20,11 @@ const REWRITES = /^(?:-[A-Za-z0-9]*[CS]|--(?:[cds](?:=|$)|ch|cw|dir|sp))/;
 /** A path joined to a short option, as in `make -fdir/Makefile`: where the option ends is a guess. */
 const ATTACHED_PATH = /^-[^-].*[\\/]/;
 
-/** The value a short option may carry without a gap, such as the file in `-ffile`. */
-const attachedValue = (word: string) => (/^-[^-]./.test(word) ? [word.slice(2)] : []);
+/** Every value a cluster of short options may end with, such as the file in `-kffile`. */
+const attachedValues = (word: string) =>
+  /^-[^-]./.test(word)
+    ? Array.from({ length: Math.min(word.length - 2, MAX_WORDS + 1) }, (_, n) => word.slice(n + 2))
+    : [];
 
 const isShell = (word: string) => SHELL.test(win32.basename(word));
 
@@ -43,7 +46,7 @@ export const namedPaths = (
 ): ReadonlyArray<string> | null => {
   if (Predicate.isString(script)) return null;
   const split = script.flatMap((arg) => [arg, ...looseWords(arg)]);
-  const words = new Set(split.flatMap((word) => [word, ...attachedValue(word)]));
+  const words = new Set(split.flatMap((word) => [word, ...attachedValues(word)]));
   words.delete("");
 
   const unreadable = (word: string) =>

@@ -9,10 +9,18 @@ const paths = (script: string | ReadonlyArray<string>) =>
 
 posixTest("POSIX paths")("an argv's arguments and the words in them are named as paths", () => {
   const named = new Set(
-    paths(["./my dir/tool", "-fMakefile", "--in=data/x", "~/bin/y", "it's", "run('a/b')"])
+    paths([
+      "./my dir/tool",
+      "-kfMakefile",
+      "-wIlib",
+      "--in=data/x",
+      "~/bin/y",
+      "it's",
+      "run('a/b')",
+    ])
   );
 
-  const expected = ["./my dir/tool", "Makefile", "data/x", "it's", "a/b"].map(
+  const expected = ["./my dir/tool", "Makefile", "lib", "data/x", "it's", "a/b"].map(
     (path) => `/work/${path}`
   );
 
