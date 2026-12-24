@@ -1,12 +1,6 @@
 import { realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import type {
-  Constellation,
-  ConstellationId,
-  HostId,
-  SessionId,
-  SessionState,
-} from "@polaris/protocol";
+import type { Constellation, HostId, SessionId, SessionState } from "@polaris/protocol";
 import { Effect } from "effect";
 import { snapshotOf, stateOf } from "../../engine/session.ts";
 import type { ReadModel } from "../../store/model.ts";
@@ -61,17 +55,18 @@ export const mirrorsIn = Effect.fnUntraced(function* (
   return graphs;
 });
 
-/** One graph per Constellation, at its latest revision. */
+/** One graph per owner Host and Constellation, at its latest revision: no owner replaces another's. */
 const latest = (graphs: ReadonlyArray<Constellation>) => {
-  const byId = new Map<ConstellationId, Constellation>();
+  const byOwner = new Map<string, Constellation>();
 
   for (const graph of graphs) {
-    const seen = byId.get(graph.id);
+    const key = JSON.stringify([graph.hostId, graph.id]);
+    const seen = byOwner.get(key);
 
-    if (seen === undefined || seen.revision < graph.revision) byId.set(graph.id, graph);
+    if (seen === undefined || seen.revision < graph.revision) byOwner.set(key, graph);
   }
 
-  return [...byId.values()];
+  return [...byOwner.values()];
 };
 
 const inside = (path: string, root: string) => path === root || path.startsWith(`${root}${sep}`);

@@ -44,7 +44,7 @@ import { Constellations } from "../service.ts";
 import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
 import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
-import type { Occupancy } from "./occupancy.ts";
+import { type Occupancy, occupancyOf } from "./occupancy.ts";
 import { CleanupReports } from "./reports.ts";
 import { git, initRepo, place, prepared, workerTree } from "./repo.testing.ts";
 
@@ -335,33 +335,36 @@ test("a symlink swapped in after git's re-check never retargets removal (V-2)", 
   expect(existsSync(join(moved, "polaris-A.txt"))).toBe(true);
 });
 
+/** A graph of `hostId` whose Attempt A is `state` in `tree`. */
+const using = (
+  id: ConstellationId,
+  hostId: HostId,
+  state: Attempt["state"],
+  revision = completed().revision
+) =>
+  Constellation.make(
+    Struct.assign(completed(), {
+      id,
+      hostId,
+      revision,
+      name: "Other",
+      state: "running" as const,
+      attempts: [
+        Attempt.make(
+          Struct.assign(draft(A, "b1", WORKER), { worktree: tree, branch: BRANCH, state })
+        ),
+      ],
+    })
+  );
+
 test("a live Attempt of another owner Host's Constellation keeps the worktree (V-8)", async () => {
   const results = await run(
     Effect.gen(function* () {
       yield* seed("idle");
-
-      const attempt = Attempt.make(
-        Struct.assign(draft(A, "b1", WORKER), {
-          worktree: tree,
-          branch: BRANCH,
-          state: "blocked" as const,
-        })
-      );
+      const graph = using(OTHER, HostId.make("other-owner"), "blocked");
 
       yield* (yield* TransferStorage).assign(
-        RemoteWorkerAssignment.make({
-          graph: Constellation.make(
-            Struct.assign(completed(), {
-              id: OTHER,
-              hostId: HostId.make("other-owner"),
-              name: "Other",
-              state: "running" as const,
-              attempts: [attempt],
-            })
-          ),
-          attemptId: attempt.id,
-          repoPath: repo,
-        })
+        RemoteWorkerAssignment.make({ graph, attemptId: graph.attempts[0]!.id, repoPath: repo })
       );
 
       return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
@@ -370,6 +373,20 @@ test("a live Attempt of another owner Host's Constellation keeps the worktree (V
 
   expect(reasons(results)).toEqual(["Attempt A of Other is still live in the worktree"]);
   expect(existsSync(tree)).toBe(true);
+});
+
+test("another owner's newer graph under the same id can't hide a live Attempt (V-8)", async () => {
+  const occupied = await run(
+    Effect.gen(function* () {
+      yield* seed("idle");
+      const model = yield* (yield* EventStore).model;
+      const forged = using(OTHER, HostId.make("forger"), "accepted", 99);
+
+      return occupancyOf(model, HOST, forged, [using(OTHER, HOST, "blocked")]).occupied(tree);
+    })
+  );
+
+  expect(occupied).toBe("Attempt A of Other is still live in the worktree");
 });
 
 test("one cleanup resolves each session's directory once, and an archived one's never (V-7)", async () => {

@@ -66,6 +66,7 @@ export class RemoteAssignments extends Context.Service<
     RemoteAssignments,
     Effect.gen(function* () {
       const storage = yield* TransferStorage;
+      const store = yield* EventStore;
       const hooks = yield* RemoteWorkers;
       const hostId = yield* ConstellationOwner;
 
@@ -91,8 +92,11 @@ export class RemoteAssignments extends Context.Service<
           );
         const assignments = yield* storage.assignments;
 
-        // V-8: the first assignment fixes the Constellation's owner Host here.
+        const own = (yield* store.model).constellations.get(assignment.graph.id)?.graph;
+
+        // V-8: this Host's own graph, or the first assignment, fixes the Constellation's owner Host.
         if (
+          (own !== undefined && own.hostId !== assignment.graph.hostId) ||
           assignments.some(
             (a) => a.graph.id === assignment.graph.id && a.graph.hostId !== assignment.graph.hostId
           )

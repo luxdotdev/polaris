@@ -3,11 +3,12 @@ import {
   Attempt,
   Constellation,
   ConstellationId,
+  DomainEvent,
   HostId,
   RemoteWorkerAssignment,
 } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Struct } from "effect";
-import { CID, dispatched, draft, HOST } from "../../engine/constellation.testing.ts";
+import { CID, dispatched, draft, HOST, planned } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -45,7 +46,7 @@ const assignment = (options: {
 const run = <A, E>(
   cleanup: Effect.Effect<void>,
   assigned: Array<string>,
-  effect: Effect.Effect<A, E, RemoteAssignments | TransferStorage>
+  effect: Effect.Effect<A, E, RemoteAssignments | TransferStorage | EventStore>
 ) =>
   Effect.runPromise(
     effect.pipe(
@@ -103,6 +104,37 @@ test.each([
     expect(cleaned).toBe(0);
   }
 );
+
+test("an assignment under the id of a Constellation this Host owns is refused (V-8)", async () => {
+  const assigned: Array<string> = [];
+
+  await run(
+    Effect.void,
+    assigned,
+    Effect.gen(function* () {
+      yield* (yield* EventStore).commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.ConstellationStarted.make({
+              constellationId: CID,
+              revision: 0,
+              constellation: planned().graph,
+            }),
+          ]),
+      });
+
+      const refused = yield* Effect.flip(
+        (yield* RemoteAssignments).set(assignment({ attempt: "a1", owner: FORGER, revision: 99 }))
+      );
+
+      expect(refused.code).toBe("E-ASSIGNMENT");
+      expect(yield* (yield* TransferStorage).assignments).toEqual([]);
+    })
+  );
+
+  expect(assigned).toEqual([]);
+});
 
 test("a cleanup that hangs holds up no other assignment (V-5)", async () => {
   const assigned: Array<string> = [];
