@@ -107,7 +107,9 @@ export const occupancyOf = (
   const attempts = graphs.flatMap((g) =>
     g.attempts
       .filter(
-        (a) => LIVE_ATTEMPT.has(a.state) || !["archived", "new"].includes(sessionState(a.sessionId))
+        (a) =>
+          a.hostId === hostId &&
+          (LIVE_ATTEMPT.has(a.state) || !["archived", "new"].includes(sessionState(a.sessionId)))
       )
       .map((attempt) => ({ graph: g, attempt, path: real(attempt.worktree) }))
   );

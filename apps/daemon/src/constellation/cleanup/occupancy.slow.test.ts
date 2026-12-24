@@ -419,7 +419,8 @@ const using = (
   id: ConstellationId,
   hostId: HostId,
   state: Attempt["state"],
-  revision = completed().revision
+  revision = completed().revision,
+  workerHostId = HOST
 ) =>
   Constellation.make(
     Struct.assign(completed(), {
@@ -430,31 +431,50 @@ const using = (
       state: "running" as const,
       attempts: [
         Attempt.make(
-          Struct.assign(draft(A, "b1", WORKER), { worktree: tree, branch: BRANCH, state })
+          Struct.assign(draft(A, "b1", WORKER), {
+            hostId: workerHostId,
+            worktree: tree,
+            branch: BRANCH,
+            state,
+          })
         ),
       ],
     })
   );
 
-test("a live Attempt of another owner Host's Constellation keeps the worktree (V-8)", async () => {
-  const results = await run(
-    Effect.gen(function* () {
-      yield* seed("idle");
-      const graph = using(OTHER, HostId.make("other-owner"), "blocked");
+test.each([
+  {
+    location: "this Host",
+    workerHostId: HOST,
+    reason: `Attempt A of Constellation ${OTHER} is still live in the worktree`,
+    removed: false,
+  },
+  {
+    location: "another Host",
+    workerHostId: HostId.make("other-worker"),
+    reason: "removed",
+    removed: true,
+  },
+])(
+  "cleanup sees only the local paths of a mirror's live Attempt on $location (V-8)",
+  async ({ workerHostId, reason, removed }) => {
+    const results = await run(
+      Effect.gen(function* () {
+        yield* seed("idle");
+        const graph = using(OTHER, HostId.make("other-owner"), "blocked", undefined, workerHostId);
 
-      yield* (yield* TransferStorage).assign(
-        RemoteWorkerAssignment.make({ graph, attemptId: graph.attempts[0]!.id, repoPath: repo })
-      );
+        yield* (yield* TransferStorage).assign(
+          RemoteWorkerAssignment.make({ graph, attemptId: graph.attempts[0]!.id, repoPath: repo })
+        );
 
-      return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
-    })
-  );
+        return yield* cleanupConstellationWorktrees(completed(), lead, HOST);
+      })
+    );
 
-  expect(reasons(results)).toEqual([
-    `Attempt A of Constellation ${OTHER} is still live in the worktree`,
-  ]);
-  expect(existsSync(tree)).toBe(true);
-});
+    expect(reasons(results)).toEqual([reason]);
+    expect(existsSync(tree)).toBe(!removed);
+  }
+);
 
 test("another owner's newer graph under the same id can't hide a live Attempt (V-8)", async () => {
   const occupied = await run(
