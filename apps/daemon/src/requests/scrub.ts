@@ -30,11 +30,25 @@ const namesSecret = (value: { readonly [key: string]: Json }): boolean =>
 const isEmpty = (value: Json): boolean =>
   value === null || value === "" || Predicate.isBoolean(value);
 
+// `["password", "x"]` and argv's `"--password", "x"`, as `redactText` reads them.
+const scrubItem = (child: Json, items: ReadonlyArray<Json>, index: number): Json => {
+  const name = items[index - 1];
+
+  const named =
+    Predicate.isString(name) && (index === 1 || name.startsWith("-")) && sensitive(name);
+
+  return named && Predicate.isString(child) && child !== "" ? REDACTED : scrubJson(child);
+};
+
 /** Values under credential keys become the marker; every other string goes through redactText. */
 const scrubJson = (value: Json): Json => {
   if (Predicate.isString(value)) return redactText(value);
 
-  if (Array.isArray(value)) return value.map(scrubJson);
+  if (Array.isArray(value)) {
+    const items: ReadonlyArray<Json> = value;
+
+    return items.map((child, index) => scrubItem(child, items, index));
+  }
 
   if (!isObject(value)) return value;
 

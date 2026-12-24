@@ -76,9 +76,9 @@ export const call = /(?<call>(?<![\w.$])[A-Za-z_$][\w$.]*)\(\s{0,64}(?=\\*["'`])
 
 const loginName = String.raw`(?:auth|log_?in|sign_?in|authenticate|(?:set|http)?_?basic_?auth|PSCredential|NetworkCredential)`;
 
-/** `login(user, "x")`: a call whose first argument is a name; `call` finds the quoted ones. */
+/** `login(user, "x")`: a call whose first argument is a user's name; `call` finds the quoted ones. */
 export const login = new RegExp(
-  String.raw`(?<login>(?<![\w$])${loginName})\(\s{0,64}(?=[A-Za-z_$][\w$.]{0,128}\s{0,64},\s{0,64}\\*["'\x60])`
+  String.raw`(?<login>(?<![\w$])${loginName})\(\s{0,64}(?=[\w$.]{0,64}(?:user|name|email|account|login)\w{0,32}\s{0,64},\s{0,64}\\*["'\x60])`
 );
 
 // The quote's backslashes are read from the start of their run only (V-255).
@@ -451,53 +451,79 @@ export const sqlCredential = (text: string, match: RegExpExecArray, offset: numb
 // A placeholder or a keyword stands for a value: `?`, `$1`, `:password`, `NULL`.
 const sqlPlaceholder = /^(?:\?\d*|\$\d+|[:@]\w+|%s|%\(\w+\)s|NULL|DEFAULT|\[redacted\])$/i;
 
-// The end of one value of a row: the `,` or `)` after it, past nested calls; undefined when cut off.
-const rowValueEnd = (text: string, start: number): number | undefined => {
-  let depth = 0;
+// Past a string in a row, over line breaks. A backslash escapes the quote only when the value goes on.
+const rowStringEnd = (text: string, start: number, stop: number): number | undefined => {
+  const quote = text[start];
 
-  for (let at = start; at < Math.min(text.length, start + MAX_SQL_VALUE); at++) {
-    const char = text[at];
-    const close = char === "'" || char === '"' || char === "$" ? sqlQuotedEnd(text, at) : at;
-
-    if (close > at) at = close - 1;
-    else if (char === "(") depth++;
-    else if (depth === 0 && (char === "," || char === ")")) return at;
-    else if (char === ")") depth--;
+  for (let at = start + 1; at < stop; at++) {
+    if (text[at] === "\\" && !/[,)\s]/.test(text[at + 2] ?? "")) at++;
+    else if (text[at] === quote && text[at + 1] === quote) at++;
+    else if (text[at] === quote) return at + 1;
   }
 };
 
-const rowGap = /\s{0,64},\s{0,64}(?=\()/y;
+// The end of one value of a row: the `,` or `)` after it, past nested calls; undefined when cut off.
+const rowValueEnd = (text: string, start: number): number | undefined => {
+  const limit = Math.min(text.length, start + MAX_SQL_VALUE);
+  let depth = 0;
 
-// A column's value from `start` to `stop`; a placeholder stays.
-const columnValue = (text: string, start: number, stop: number): ReadonlyArray<Range> => {
-  const value = text.slice(start, stop).trimEnd();
+  for (let at = start; at < limit; at++) {
+    const char = text[at];
 
-  const range = sqlPlaceholder.test(value)
-    ? undefined
-    : credential(text, start, start + value.length);
+    if (char === "'" || char === '"' || char === "`") {
+      const close = rowStringEnd(text, at, limit);
 
-  return range === undefined ? [] : [range];
+      if (close === undefined) return;
+      at = close - 1;
+    } else if (char === "$") at = Math.max(at, sqlQuotedEnd(text, at) - 1);
+    else if (depth === 0 && (char === "," || char === ")")) return at;
+    else depth += Number(char === "(" || char === "[") - Number(char === ")" || char === "]");
+  }
 };
 
-type Row = { readonly ranges: ReadonlyArray<Range>; readonly end: number | undefined };
+type Row = {
+  readonly values: ReadonlyArray<readonly [start: number, stop: number]>;
+  readonly end: number | undefined;
+};
 
-// The `hidden` columns of the row that opens at `offset`; no `end` when the row is cut off.
-const readRow = (text: string, hidden: ReadonlyArray<boolean>, offset: number): Row => {
-  const ranges: Range[] = [];
+// The values of the row that opens at `offset`; no `end` when the row is cut off.
+const readRow = (text: string, offset: number): Row => {
+  const values: Array<readonly [number, number]> = [];
 
-  for (let at = offset, column = 0; ; column++) {
+  for (let at = offset; ;) {
     const start = endOf(sqlGap, text, at + 1);
     const stop = rowValueEnd(text, start);
 
-    if (hidden[column] === true) {
-      ranges.push(...columnValue(text, start, stop ?? lineEnd(text, start)));
-    }
+    if (stop === undefined) return { values, end: undefined };
+    values.push([start, stop]);
 
-    if (stop === undefined) return { ranges, end: undefined };
-
-    if (text[stop] === ")") return { ranges, end: stop + 1 };
+    if (text[stop] === ")") return { values, end: stop + 1 };
     at = stop;
   }
+};
+
+const hiddenValues = (
+  text: string,
+  hidden: ReadonlyArray<boolean>,
+  row: Row
+): ReadonlyArray<Range> =>
+  row.values.flatMap(([start, stop], column) => {
+    const value = text.slice(start, stop).trimEnd();
+
+    if (hidden[column] !== true || sqlPlaceholder.test(value)) return [];
+    const range = credential(text, start, start + value.length);
+
+    return range === undefined ? [] : [range];
+  });
+
+// A row that can't be split by column hides whole: which value is the credential is unknown.
+const wholeRow = (text: string, offset: number, end: number | undefined): ReadonlyArray<Range> => {
+  const stop =
+    end === undefined ? lineEnd(text, Math.min(text.length, offset + MAX_SQL_VALUE)) : end - 1;
+
+  const range = credential(text, offset + 1, stop);
+
+  return range === undefined ? [] : [range];
 };
 
 /** The values of the credential columns in every row of an `INSERT`, and where the rows end. */
@@ -507,9 +533,11 @@ export const insertCredentials = (text: string, columns: string, offset: number)
   let end = offset;
 
   for (let at = offset; hidden.includes(true) && text[at] === "(";) {
-    const row = readRow(text, hidden, at);
+    const row = readRow(text, at);
 
-    ranges.push(...row.ranges);
+    if (row.end === undefined || row.values.length !== hidden.length) {
+      ranges.push(...wholeRow(text, at, row.end));
+    } else ranges.push(...hiddenValues(text, hidden, row));
 
     if (row.end === undefined) break;
     end = row.end;
@@ -518,6 +546,8 @@ export const insertCredentials = (text: string, columns: string, offset: number)
 
   return { ranges, end };
 };
+
+const rowGap = /\s{0,64},\s{0,64}(?=\()/y;
 
 const netrcEntry =
   /(?:\bmachine\s+\S+|\bdefault\s+login\s+\S+)\s+(?:(?:login|account)\s+\S+\s+){0,2}$/;
@@ -575,9 +605,9 @@ const quotedEmail = /(["'`])[\w.+-]{1,64}@[\w-]{1,64}(?:\.[\w-]{1,64}){1,8}\1/y;
 
 const namesAccount = (text: string, last: string, offset: number): boolean =>
   (last === "auth" && endOf(schemeName, text, offset) > offset) ||
-  (accountVerb.test(last) && endOf(quotedEmail, text, offset) > offset);
+  (accountVerb.test(last) && sensitive(last) && endOf(quotedEmail, text, offset) > offset);
 
-/** `setPassword("x")`, `password('x')`, `.withToken("x")`: the quoted arguments it starts with. */
+/** `setPassword("x")`, `password('x')`, `.withToken("x")`: the first quoted argument; for a password, any after it too. */
 export const callCredential = (text: string, name: string, offset: number): Range | undefined => {
   const last = name.slice(name.lastIndexOf(".") + 1);
   const account = namesAccount(text, last, offset);
@@ -587,7 +617,13 @@ export const callCredential = (text: string, name: string, offset: number): Rang
 
   if (nameVerb.test(last) || !sensitive(last)) return;
 
-  return credential(text, offset, argumentsEnd(text, offset));
+  if (/pass(?:word|phrase|code)/i.test(last)) {
+    return credential(text, offset, argumentsEnd(text, offset));
+  }
+
+  const close = closeOf(text, offset, false);
+
+  return credential(text, offset, close > offset ? close : lineEnd(text, offset));
 };
 
 /** `["password", "x"]` and argv text `[…, "--password", "x"]`: the element after a credential name. */

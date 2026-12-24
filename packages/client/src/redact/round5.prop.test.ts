@@ -91,6 +91,11 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     '{"name":"DB_PASSWORD","tags":["a"],"on":true,"value":"hunter2","n":1}',
     '{"name":"DB_PASSWORD","tags":["a"],"on":true,"value":[redacted],"n":1}',
   ],
+  [
+    "V-256",
+    '{"name":"DB_PASSWORD","token":"hunter2","url":"https://x/?sig=hunter2","value":"hunter2"}',
+    '{"name":"DB_PASSWORD","token":[redacted],"url":"https://x/?sig=[redacted]","value":[redacted]}',
+  ],
   ["V-256", '{"key":"password","val":"hunter2"}', '{"key":"password","val":[redacted]}'],
   ["V-256", '{"k":"password","v":"hunter2"}', '{"k":"password","v":[redacted]}'],
   [
@@ -206,7 +211,7 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
   [
     "V-257",
     "INSERT INTO t (a, password) VALUES (1, 'hunter2",
-    "INSERT INTO t (a, password) VALUES (1, [redacted]",
+    "INSERT INTO t (a, password) VALUES ([redacted]",
   ],
   [
     "V-256",
@@ -233,7 +238,7 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     `- name: DB_PASSWORD\n  notes: ${"a b ".repeat(300)}\n  value: hunter2`,
     `- name: DB_PASSWORD\n  notes: ${"a b ".repeat(300)}\n  value: [redacted]`,
   ],
-  ["V-262", 'password = """\nhunter2\nx\n""" ok', "password = [redacted] ok"],
+  ["V-262", 'password = """\nhunter2\nx\n"""\nok', "password = [redacted]\nok"],
   ["V-262", "password = '''\nhunter2'''\nuser = 'bob'", "password = [redacted]\nuser = 'bob'"],
   [
     "V-262",
@@ -306,6 +311,52 @@ const proofs: ReadonlyArray<readonly [string, string, string]> = [
     "V-252",
     "docker login --password hunter2 --password-stdin",
     "docker login --password [redacted] --password-stdin",
+  ],
+  [
+    "V-257",
+    "INSERT INTO t (a, password) VALUES ('C:\\', 'hunter2')",
+    "INSERT INTO t (a, password) VALUES ('C:\\', [redacted])",
+  ],
+  [
+    "V-257",
+    "INSERT INTO t (a, password) VALUES (1, 'x\nhunter2') RETURNING a",
+    "INSERT INTO t (a, password) VALUES (1, [redacted]) RETURNING a",
+  ],
+  [
+    "V-257",
+    "INSERT INTO t (a, password) VALUES ('hunter2', 1, 'hunter2') RETURNING a",
+    "INSERT INTO t (a, password) VALUES ([redacted]) RETURNING a",
+  ],
+  [
+    "V-262",
+    'private_key: "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nhunter2\n---- END SSH2 ENCRYPTED PRIVATE KEY ----"',
+    "private_key: [redacted]",
+  ],
+  [
+    "V-258",
+    "ConvertTo-SecureString -AsPlainText -Force -String hunter2",
+    "ConvertTo-SecureString -AsPlainText -Force -String [redacted]",
+  ],
+  [
+    "V-258",
+    "ConvertTo-SecureString -AsPlainText 'hunter2' -Force",
+    "ConvertTo-SecureString -AsPlainText [redacted] -Force",
+  ],
+  [
+    "V-258",
+    "curl -H 'Accept: a;b' -b 'a=1; b=hunter2' x.test",
+    "curl -H 'Accept: a;b' -b [redacted] x.test",
+  ],
+  ["V-258", "curl \\\n  -b 'a=1; b=hunter2' x.test", "curl \\\n  -b [redacted] x.test"],
+  ["V-258", "sqlcmd -Q 'select 1; go' -P hunter2", "sqlcmd -Q 'select 1; go' -P [redacted]"],
+  ["V-263", "pass=12345678 failed", "pass=[redacted]"],
+  ["V-263", "pass: 123 hunter2", "pass: [redacted]"],
+  ["V-263", "pass=12,hunter2", "pass=[redacted]"],
+  ["V-263", 'type Password = "hunter2"', "type Password = [redacted]"],
+  [
+    "V-263",
+    "PAGE_TOKEN=hunter2 previous_token=hunter2",
+    "PAGE_TOKEN=[redacted] previous_token=[redacted]",
   ],
 ];
 
@@ -391,6 +442,12 @@ const visible = [
   "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----",
   "Public-Lines: 1\nAAAA",
   "password:\nuser: bob",
+  // Code and templates that look like a pair.
+  'signIn(h, "mona")',
+  "`${uri}?code=${code}&state=1`",
+  "redirects to <uri>?code=<code>&state=<state>",
+  'make({ key: e.key, column: e.column, value: "void" })',
+  "INSERT INTO users (tags, password) VALUES (ARRAY[1, 2], $1)",
   // V-252, V-263: no value, a state, a count, a type, a place or a switch.
   "pass=3 fail=0",
   "pass: 1204 fail: 3",

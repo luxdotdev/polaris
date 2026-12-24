@@ -44,25 +44,32 @@ export { redactUrls } from "./urls.ts";
 // PEM, and SSH2's `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`.
 const pem = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/;
 
+// Rules that all start a word, so most characters are passed over with one test.
+const word = (...sources: ReadonlyArray<string>): string => String.raw`\b(?:${sources.join("|")})`;
+
 // `$` comes last and always matches at the end, so a null from `exec` means the engine gave up.
 const tokenSource = (keySource: string): string =>
   [
     `(?<pem>${pem.source})`,
     `(?<url>${urlToken.source})`,
     `(?<userinfo>${userinfo.source})`,
-    `(?<oracle>${oracle.source})`,
-    `(?<netuse>${netUse.source})`,
-    `(?<configset>${configSet.source})`,
-    `(?<secure>${secureString.source})`,
+    word(
+      `(?<oracle>${oracle.source})`,
+      `(?<netuse>${netUse.source})`,
+      `(?<configset>${configSet.source})`,
+      `(?<secure>${secureString.source})`
+    ),
     `(?<flag>${flag.source})`,
     xml.source,
     `(?<tuple>${tuple.source})`,
     keySource,
     call.source,
-    login.source,
-    `(?<insert>${insert.source})`,
-    `(?<sql>${sql.source})`,
-    `(?<bearer>${bearer.source})`,
+    word(
+      login.source,
+      `(?<insert>${insert.source})`,
+      `(?<sql>${sql.source})`,
+      `(?<bearer>${bearer.source})`
+    ),
     `(?<vendor>${vendorToken.source})`,
     "(?<end>$)",
   ].join("|");
@@ -308,6 +315,9 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
   const range = secretRange(text, match, tokens);
 
   if (range === undefined || range.start < scan.copied) return;
+
+  // A value further on, past other fields: what stands between is scanned as usual.
+  if (range.later === true) return addAhead(scan, [range]);
 
   redactRange(text, range, scan);
   tokens.pattern.lastIndex = Math.max(tokens.pattern.lastIndex, scan.copied);

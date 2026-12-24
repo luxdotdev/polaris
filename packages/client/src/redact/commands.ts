@@ -1,6 +1,7 @@
 /** Credentials in command lines: flags, `-u user:pass`, short password flags and `net use`. */
 import { sensitive, vendorToken } from "./keys.ts";
 import {
+  blockBegin,
   credential,
   endOf,
   isQuote,
@@ -60,15 +61,17 @@ const passwordContext = new Map<string, PasswordContext>([
     "-p",
     {
       attached:
-        /(?:\b(?:mysql|mariadb)\w*\b[^\r\n]*|\bsshpass[^\S\r\n]+(?:-v[^\S\r\n]+)?|\b(?:7z[ar]?|7zz|rar|unrar)[^\S\r\n][^\r\n;|&]*)$/i,
+        /(?:\b(?:mysql|mariadb)\w*\b[^\r\n]*|\bsshpass[^\S\r\n]+(?:-v[^\S\r\n]+)?|\b(?:7z[ar]?|7zz|rar|unrar)[^\S\r\n](?:[^\r\n;|&'"]|'[^'\r\n]*'|"[^"\r\n]*"|(?<=\\)\r?\n)*)$/i,
       separate: /(?:\bsshpass[^\S\r\n]+(?:-v[^\S\r\n]+)?|\b(?:login|mongo\w*)\b[^\r\n]*)$/,
     },
   ],
   [
     "-P",
     {
-      attached: /\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n][^\r\n;|&]*$/,
-      separate: /\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n][^\r\n;|&]*$/,
+      attached:
+        /\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n](?:[^\r\n;|&'"]|'[^'\r\n]*'|"[^"\r\n]*"|(?<=\\)\r?\n)*$/,
+      separate:
+        /\b(?:sqlcmd|bcp|zip|unzip)[^\S\r\n](?:[^\r\n;|&'"]|'[^'\r\n]*'|"[^"\r\n]*"|(?<=\\)\r?\n)*$/,
     },
   ],
   ["-a", { attached: /\bredis-cli\b[^\r\n]*$/, separate: /\bredis-cli\b[^\r\n]*$/ }],
@@ -78,7 +81,8 @@ const passwordContext = new Map<string, PasswordContext>([
 // `http -a bob:x` is HTTPie's `-u`.
 const httpie = /(?:^|[\s;|&(])(?:https?|xhs?)[^\S\r\n][^\r\n;|]*$/;
 
-const curl = /\bcurl[^\S\r\n][^\r\n;|]*$/;
+// Over a backslash at a line's end, and past quoted separators in earlier arguments.
+const curl = /\bcurl[^\S\r\n](?:[^\r\n]|(?<=\\)\r?\n)*$/;
 
 // `curl -b 'a=1; b=x'` gives cookies; without an `=` the word names a cookie file.
 const cookieFlag = (text: string, index: number, start: number): Range | undefined => {
@@ -187,7 +191,7 @@ export const flagCredential = (
 
 /** PowerShell's `ConvertTo-SecureString "x" -AsPlainText`; the match ends before the value. */
 export const secureString =
-  /\bConvertTo-SecureString[^\S\r\n]+(?:-String[^\S\r\n]+)?(?=["']|[^\s$(@-]{1,256}[^\S\r\n]+-(?:AsPlainText|Force))/;
+  /\bConvertTo-SecureString[^\S\r\n]+(?:(?:-(?:String|AsPlainText|Force)[^\S\r\n]+){1,4}(?=[^\s$(@-])|(?=["']|[^\s$(@-]{1,256}[^\S\r\n]+-(?:AsPlainText|Force)))/;
 
 export const secureStringCredential = (text: string, offset: number): Range | undefined =>
   credential(text, offset, valueEnd(text, offset, "word"));
@@ -206,7 +210,7 @@ const configValue = (text: string, start: number, besideFlag: boolean): Range | 
   end = Math.max(end, lineEnd(text, start));
 
   for (let from = start; from < end;) {
-    const pem = text.slice(from, end).indexOf("-----BEGIN");
+    const pem = text.slice(from, end).search(blockBegin);
 
     if (pem < 0) break;
     from = pemEnd(text, from + pem);

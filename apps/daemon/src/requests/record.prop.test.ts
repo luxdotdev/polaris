@@ -475,12 +475,15 @@ test("record-named-secret-pairs-stay-json", () => {
 
   expect(
     JSON.parse(
-      mask.body('[{"name":"password","value":"x"},{"value":"y","name":"page"},{"token":true}]')
+      mask.body(
+        '[{"name":"password","value":"x"},{"value":"y","name":"page"},{"token":true},["password","x"]]'
+      )
     )
   ).toEqual([
     { name: "password", value: "[redacted]" },
     { value: "y", name: "page" },
     { token: true },
+    ["password", "[redacted]"],
   ]);
   expect(JSON.parse(mask.body('{"value":{"a":"hunter2"},"type":"env","key":"api_token"}'))).toEqual(
     {

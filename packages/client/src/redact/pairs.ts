@@ -386,20 +386,31 @@ const fieldText = (text: string, start: number): string => {
   return text.slice(start + open, Math.max(start + open, end - open));
 };
 
+// Unquoted in an object, `key: e.key` and `key: PropertyKey` are code; `DB_PASSWORD` is a name.
+const plainName = /^(?:[A-Z0-9_]+|[a-z0-9_-]+)$/;
+
+const namesSecret = (text: string, start: number): boolean => {
+  const name = fieldText(text, start);
+
+  return (openLength(text, start) > 0 || plainName.test(name)) && sensitive(name);
+};
+
 /** `{"name":"DB_PASSWORD","type":"env","value":"x"}` and `{"k":"password","v":"x"}` (V-256). */
 const laterCredential = (pair: Pair, name: string, start: number): Range | undefined => {
   const { text } = pair;
 
-  if (pair.separator !== ":" || !sensitive(fieldText(text, start))) return;
+  if (pair.separator !== ":" || !namesSecret(text, start)) return;
   const wanted = shortName.test(name) ? shortValue : valueField;
   const found = fieldAfter(pair, start, (label) => wanted.test(label));
 
   if (found === undefined) return;
 
-  return pairValue(
+  const range = pairValue(
     { text, label: found.label, before: found.key, offset: found.value, separator: ":" },
     found.value
   );
+
+  return range === undefined ? undefined : { ...range, later: true };
 };
 
 /** `{"value":"x","name":"DB_PASSWORD"}`: the value stands before the name that makes it secret. */
@@ -412,7 +423,7 @@ const earlierCredential = (pair: Pair, name: string, start: number): Range | und
   const found = fieldAfter(
     pair,
     start,
-    (label, value) => names.test(label) && sensitive(fieldText(text, value))
+    (label, value) => names.test(label) && namesSecret(text, value)
   );
 
   return found === undefined ? undefined : pairValue(pair, start);
@@ -463,9 +474,13 @@ const querySeparator = /(?:\?|(?<!&)&(?:(?:amp|#38|#x26);)?|\\u0026)$/i;
 
 const queryValue = /[^\s&=;,"'`<>]{1,512}&(?:amp;)?[\w.%[\]-]{1,128}=/y;
 
+// `?code=<code>` and `?code=${code}` are templates.
+const queryStart = /[\w%.~+/-]/;
+
 const isQueryPair = ({ text, before, offset, separator }: Pair, name: string): boolean =>
   separator === "=" &&
   queryName.test(name) &&
+  queryStart.test(text[offset] ?? "") &&
   (querySeparator.test(text.slice(Math.max(0, before - 6), before)) ||
     endOf(queryValue, text, offset) > offset);
 
@@ -525,9 +540,11 @@ const stateful =
 
 const signalName = new RegExp(`SIG[A-Z]{2,8}\\d?${literalTail}`, "y");
 
-// A test runner's count: up to three digits, or any before its `fail` or `skip`.
-const testCount =
-  /\d{1,3}(?![\w.@:/+=$!#%&*~^-])|\d{1,9}(?=[^\S\r\n]*[,;|]?[^\S\r\n]*(?:fail|skip|todo|total)\w{0,3}\b)/y;
+// A test runner's count: up to three digits, or any before its `fail: 3` or `skip=0`.
+const testCount = new RegExp(
+  String.raw`\d{1,3}${literalTail}|\d{1,9}(?=[^\S\r\n]*[,;|]?[^\S\r\n]*(?:fail|skip|todo|total)\w{0,3}[^\S\r\n]*[:=][^\S\r\n]*\d)`,
+  "y"
+);
 
 // `ssl_key=/etc/ssl/x.key`: where a key is, not the key.
 const keyFile = new RegExp(
@@ -539,7 +556,10 @@ const keyFile = new RegExp(
 const comparison =
   /={1,2}[^\S\r\n]{1,16}[A-Za-z_$][A-Za-z_$.]{0,128}[^\S\r\n]{0,16}(?=\)|&&|\|\||[;?:])/y;
 
-const declaration = /\b(?:type|interface|class|enum|struct|namespace)[^\S\r\n]+$/;
+const declaration =
+  /(?:^|[\r\n;{}(]|\bexport|\bdeclare)[^\S\r\n]*(?:type|interface|class|enum|struct|namespace)[^\S\r\n]+$/;
+
+const typeBody = /[{|]|[A-Z]\w{0,64}[<.[]/y;
 
 const matches = (pattern: RegExp, text: string, at: number): boolean =>
   endOf(pattern, text, at) > at;
@@ -560,7 +580,9 @@ const isHarmless = ({ text, before, offset, separator }: Pair, name: string, sta
 
   return (
     (/\s/.test(text[offset - 2] ?? "") && matches(comparison, text, offset)) ||
-    (/^[A-Z]\w*[a-z]/.test(name) && declaration.test(text.slice(Math.max(0, before - 24), before)))
+    (/^[A-Z]\w*[a-z]/.test(name) &&
+      matches(typeBody, text, start) &&
+      declaration.test(text.slice(Math.max(0, before - 32), before)))
   );
 };
 

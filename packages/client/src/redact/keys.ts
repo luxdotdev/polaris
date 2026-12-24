@@ -22,7 +22,7 @@ const metadataWord =
 
 // `pageToken`, `cancellationToken`, `eos_token`: a cursor, a signal or a vocabulary entry.
 const harmlessToken =
-  /^(?:page|next|prev|previous|continuation|cancel|cancellation|cursor|pagination|bos|eos|pad|unk)$/;
+  /^(?:page|next|continuation|cancel|cancellation|cursor|pagination|bos|eos|pad|unk)$/;
 
 const valueSuffix = /^(?:value|header|string|b64|base64|raw|hash|data|pem)$/;
 
@@ -59,7 +59,9 @@ export const sensitive = (key: string): boolean => {
   const head = valueSuffix.test(parts[last] ?? "") ? last - 1 : last;
   const word = parts[head] ?? "";
 
-  if (word === "token" && harmlessToken.test(parts[head - 1] ?? "")) return false;
+  // `PAGE_TOKEN` in an environment is a credential for a page.
+  if (word === "token" && /[a-z]/.test(key) && harmlessToken.test(parts[head - 1] ?? ""))
+    return false;
 
   return weakWord.test(word) || qualifiedWord(word, parts[head - 1]);
 };

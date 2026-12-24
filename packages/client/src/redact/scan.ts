@@ -4,7 +4,8 @@ export const marker = "[redacted]";
 /**
  * A value to replace with the marker; `keep` is one that is already only the marker. `after` marks an
  * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
- * attribute's value that is only the marker: what follows it is the rest of the tag.
+ * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
+ * value past other fields, which are scanned on their own.
  */
 export type Range = {
   readonly start: number;
@@ -12,6 +13,7 @@ export type Range = {
   readonly keep?: boolean;
   readonly after?: number;
   readonly whole?: boolean;
+  readonly later?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -230,6 +232,9 @@ const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
   return end;
 };
 
+/** The first line of a private key, or of any other PEM block. */
+export const blockBegin = /-----BEGIN|---- BEGIN/i;
+
 const privateBegin = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/iy;
 
 const privateEnd = /----[- ]END[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/gi;
@@ -272,7 +277,9 @@ export const valueEnd = (text: string, start: number, stop: Stop): number => {
   if (triple > start) return triple;
   const open = openLength(text, start);
 
-  if (text.startsWith("-----BEGIN", start + open)) {
+  const block = text.slice(start + open, start + open + 10);
+
+  if (blockBegin.test(block)) {
     const pemClose = pemEnd(text, start + open);
 
     const end = text.startsWith(text.slice(start, start + open), pemClose)
