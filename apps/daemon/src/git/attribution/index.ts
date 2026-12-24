@@ -16,6 +16,7 @@ import {
 } from "../diff.ts";
 import { interruptibleGit } from "../interrupt.ts";
 import type { Attribution } from "./attribute.ts";
+import type * as Reaching from "./reaching.ts";
 import { neighbours, sharedDuring, windowOf } from "./neighbours.ts";
 
 export type { Attribution } from "./attribute.ts";
@@ -39,6 +40,12 @@ const findTurn = (
   return recent === undefined ? store.readTurn({ sessionId, turnId }) : Effect.succeed(recent);
 };
 
+const reached = (...asked: Parameters<typeof Reaching.reaching>) =>
+  Effect.flatMap(
+    Effect.promise(() => import("./reaching.ts")),
+    ({ reaching }) => reaching(...asked)
+  );
+
 /** The other sessions that may have worked in the checkout during the Turns; null when none did. */
 const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, teammate: boolean) {
   const model = yield* store.model;
@@ -54,7 +61,11 @@ const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, te
 
   if (first === null || last === null) return yield* unknown("turn", run.lastTurnId);
   const window = windowOf(first, last);
-  const nearby = neighbours(model.sessions, model.worktrees, viewer, window);
+  const near = neighbours(model.sessions, model.worktrees, viewer, window);
+
+  const nearby = teammate
+    ? [...near, ...(yield* reached(store, model, viewer, near, window))]
+    : near;
 
   return !sharedDuring(model.sessions, run.sessionId, nearby)
     ? null

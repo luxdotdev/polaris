@@ -4,7 +4,7 @@
  * its range overlaps an added range, so a multi-line match survives when only
  * one of its lines changed.
  */
-import { runGit } from "../git/git.ts";
+import { runDiff } from "../git/git.ts";
 
 /** 1-based, inclusive ranges of added lines per path (the new side of the diff). */
 export type AddedLines = ReadonlyMap<string, ReadonlyArray<readonly [number, number]>>;
@@ -108,7 +108,7 @@ export const overlapsAdded = (added: AddedLines, path: string, start: number, en
  * their new path; binary files have no hunks and drop out.
  */
 export const addedLines = async (cwd: string, base: string, head: string): Promise<AddedLines> => {
-  const { stdout } = await runGit(cwd, [
+  const { stdout } = await runDiff(cwd, [
     "-c",
     "core.quotePath=true",
     "diff",

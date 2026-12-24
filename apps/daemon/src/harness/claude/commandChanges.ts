@@ -15,9 +15,9 @@ export interface CommandChanges {
   readonly more: number;
 }
 
-/** The item fields for `changes`; none when nothing changed. */
+/** The item fields for `changes`: an empty list says the tree was seen to stay as it was. */
 export const commandChangeFields = (found: CommandChanges | undefined) => {
-  if (found === undefined || found.changes.length === 0) return {};
+  if (found === undefined) return {};
 
   return found.more > 0
     ? { changes: found.changes, moreChanges: found.more }

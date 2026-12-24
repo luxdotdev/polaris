@@ -6,6 +6,7 @@ import { Schema } from "effect";
 import { constants } from "node:fs";
 import { type FileHandle, open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { sameFile } from "../../files/sameFile.ts";
 
 /** A file's text before a Write: null when there was no file, undefined when unknown. */
 export type Previous = string | null | undefined;
@@ -80,16 +81,15 @@ const readOpened = async (root: string, file: string, hooks: ReadHooks): Promise
   }
 
   try {
-    const opened = await handle.stat();
+    const opened = await handle.stat({ bigint: true });
 
     if (!opened.isFile() || opened.size > PREVIOUS_LIMIT) return undefined;
     await hooks.afterOpen?.();
     // The descriptor is the file now at a real path inside root (an ancestor swapped out isn't).
     const real = await realpath(file);
-    const there = await stat(real);
+    const there = await stat(real, { bigint: true });
 
-    if (!inside(root, real) || there.dev !== opened.dev || there.ino !== opened.ino)
-      return undefined;
+    if (!inside(root, real) || !sameFile(there, opened)) return undefined;
     const text = await readLimited(handle, PREVIOUS_LIMIT);
 
     return text === undefined || text.includes("\0") ? undefined : text;

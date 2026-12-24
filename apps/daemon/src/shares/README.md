@@ -105,7 +105,10 @@ reads and writes, every Host-wide call.
   ([ADR 0153](../../../../docs/adr/0153-a-turns-changes-are-its-own-sessions-in-a-shared-checkout.md)).
   Under `RequestShare` a `git.diff` is always attributed, whatever its spec says, and refused when it
   can't be. A file another session also changed is left out and only counted (`otherChanges.more`):
-  no path, title, line or tree of theirs. `feeds.ts` drops the files a shell command saw change from
+  no path, title, line or tree of theirs. So is a file another may have written with no record of it (a
+  shell command of a Harness other than Claude Code, a tool of unknown effect, a Turn still running),
+  unless this session's own records account for every line of its diff. A session that started in
+  another folder counts too, once an item of its names a path in this checkout. `feeds.ts` drops the files a shell command saw change from
   the session feed and `session.turns` when another session's Turn overlapped the command's. Lines
   that were in the tree before the Turn still show as context.
 - A request that passes also carries the Share's role, which decides who may resolve a Comment.

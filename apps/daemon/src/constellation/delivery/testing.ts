@@ -55,13 +55,13 @@ export const WORKER = SessionId.make("worker");
 
 export const STANDALONE = SessionId.make("standalone");
 
-export const session = (id: SessionId, harness: HarnessKind = "codex") =>
+export const session = (id: SessionId, harness: HarnessKind = "codex", cwd = "/tmp") =>
   new AgentSession({
     id,
     workspaceId: WS,
     harness,
     title: id,
-    cwd: "/tmp",
+    cwd,
     worktreeId: null,
     state: "idle",
     permissionMode: "supervised",
