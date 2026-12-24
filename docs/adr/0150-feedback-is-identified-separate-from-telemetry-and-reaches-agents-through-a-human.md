@@ -154,3 +154,13 @@ The floors that let an issue open haven't changed, and a Host whose crashes real
 lowers their order. What remains is what the ENG-1643 amendment accepts: an operator with enough
 installations, registered over enough days and each reporting few signatures, still looks like real
 Hosts. Outranking a crash now costs installations for every junk signature, not for the whole set.
+
+## Amendment, 2026-12-24: a Host's Crash Signature doesn't close Feedback (V-455, ENG-1643)
+
+A connected Host chooses the Crash Signature it reports, so it could have a person's Feedback closed
+as a Duplicate of an issue it picked. Feedback from a crash prompt now also says who reported the
+crash: this computer (the Desktop App or its local Daemon) or another Host. An exact match closes
+as a Duplicate only for this computer's own crash. Any other, including one from an app too old to
+say, stays in Triage with the "Possible duplicate of ENG-n" note. The cost is that a real crash on
+an SSH, WSL or other Host needs a person to close its duplicates. "What's sent" shows the origin;
+it never names the Host.

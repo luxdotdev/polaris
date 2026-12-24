@@ -7,7 +7,7 @@ import { HostDirectory } from "../hosts.ts";
 
 type Offer = (notice: CrashNotice) => void;
 
-type View = Pick<HostView, "key" | "label" | "shared"> & {
+type View = Pick<HostView, "key" | "label" | "kind" | "shared"> & {
   readonly status: Pick<HostView["status"], "state" | "host">;
 };
 
@@ -15,7 +15,7 @@ type View = Pick<HostView, "key" | "label" | "shared"> & {
 export const daemonCrashSource = (offer: Offer, clock: () => number = Date.now) => {
   const seen = new Map<string, Set<string>>();
 
-  return ({ key, label, shared, status }: View) => {
+  return ({ key, label, kind, shared, status }: View) => {
     if (shared || status.state !== "connected" || !status.host?.recentCrashes) return;
     const previous = seen.get(key);
     const current = new Set<string>();
@@ -36,7 +36,13 @@ export const daemonCrashSource = (offer: Offer, clock: () => number = Date.now) 
     seen.set(key, current);
 
     if (newest)
-      offer({ hostKey: key, hostLabel: label, process: "daemon", signature: newest.signature });
+      offer({
+        hostKey: key,
+        hostLabel: label,
+        process: "daemon",
+        signature: newest.signature,
+        origin: kind === "local" ? "this-computer" : "host",
+      });
   };
 };
 

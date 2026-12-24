@@ -3,6 +3,7 @@
  * draft, and the send in flight. The send lives here, not in the dialog, so closing and reopening
  * it while sending can't send twice or lose the draft. The crash prompt opens it with a signature.
  */
+import type { CrashOrigin } from "@polaris/feedback";
 import type { CrashSignature } from "@polaris/feedback/crashSignature";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -11,6 +12,7 @@ import type { FeedbackDraft, FeedbackSent } from "../../shared/feedbackContract.
 
 export interface FeedbackOpening {
   readonly crashSignature?: CrashSignature;
+  readonly crashOrigin?: CrashOrigin;
   /** Text to start the textarea with; ignored when the person already has text kept. */
   readonly prefill?: string;
 }

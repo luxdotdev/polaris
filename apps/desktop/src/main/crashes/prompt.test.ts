@@ -31,6 +31,7 @@ const notice = (overrides: Partial<CrashNotice> = {}): CrashNotice => ({
   hostLabel: "Linux VM",
   process: "client",
   signature: SIG_A,
+  origin: "this-computer",
   ...overrides,
 });
 
