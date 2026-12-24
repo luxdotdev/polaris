@@ -297,8 +297,16 @@ const blank = (sql: string, spans: ReadonlyArray<SqlSpan>, kinds: ReadonlyArray<
 export const maskLiterals = (sql: string, engine: DataEngine | null = null): string =>
   blank(sql, sqlSpans(sql, engine), ["comment", "string"]);
 
-/** The bare code of each way the server may read the statement: quoted names are blanked too. */
-export const codeReadings = (sql: string, engine: DataEngine | null): ReadonlyArray<string> =>
+/** The bare code of each way the server may read the statement: quoted names too, unless kept. */
+export const codeReadings = (
+  sql: string,
+  engine: DataEngine | null,
+  names: "blanked" | "kept" = "blanked"
+): ReadonlyArray<string> =>
   readingsOf(sql, engine).map((reading) =>
-    blank(sql, spansUnder(sql, reading), ["comment", "string", "name"])
+    blank(
+      sql,
+      spansUnder(sql, reading),
+      names === "kept" ? ["comment", "string"] : ["comment", "string", "name"]
+    )
   );

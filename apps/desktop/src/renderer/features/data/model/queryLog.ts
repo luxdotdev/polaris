@@ -287,17 +287,21 @@ const callsFunction = (masked: string) =>
 const plainSelect = (text: string) =>
   /^select\b/i.test(text) && !text.includes(";") && !CHANGES.test(text) && !callsFunction(text);
 
-/** Text an engine may read differently from `maskLiterals`: `\'`, `/*! … *\/`, `#` comments. */
+/** Text whose reading depends on the engine or its settings: `\'`, `/*! … *\/`, `#` comments. */
 const AMBIGUOUS = /\\|\/\*|#/;
 
 /**
  * Only a lone plain SELECT that calls no function re-runs straight away, judged on the raw text
- * and the masked one alike; anything else opens in a SQL tab to run with ⌘↵.
+ * and on every way a server may read it; anything else opens in a SQL tab to run with ⌘↵.
  */
 export const runsOnOpen = (sql: string) => {
   const raw = sql.trim().replace(/;\s*$/, "");
 
-  return !AMBIGUOUS.test(raw) && plainSelect(raw) && plainSelect(maskLiterals(raw).trim());
+  return (
+    !AMBIGUOUS.test(raw) &&
+    plainSelect(raw) &&
+    codeReadings(raw, null, "kept").every((code) => plainSelect(code.trim()))
+  );
 };
 
 const DDL = /^\s*(create|alter|drop|truncate|rename|comment)\b/i;
