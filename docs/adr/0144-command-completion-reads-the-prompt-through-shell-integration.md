@@ -68,13 +68,14 @@ OSC 7 cwd report and OSC 6973 buffer report. The Desktop App compares the suffix
 nonce from the Daemon, not one learned from the PTY. Plain program output and remote shells
 cannot authorize Host generators by printing unauthenticated marks or reports.
 
-The zsh and Bash shims copy the startup environment variable into a non-exported variable and
-unset the original before sourcing user rc files. Fish runs its init command after configuration,
-so its nonce is in a per-Terminal `0600` file inside the Daemon's `0700` integration directory,
-not in its environment or command line. The Fish shim removes the file immediately after reading
-it; Daemon cleanup also removes an unread file when the Terminal ends. The nonce protects against
-output forgery, not arbitrary code inside the login shell or same-user access to its process or
-Daemon state.
+The nonce reaches zsh, Bash and Fish in a per-Terminal `0600` file inside the Daemon's `0700`
+integration directory, never in an environment or command line. The shell's environment names the
+file. The shim reads it into a non-exported variable, removes it and unsets the name: zsh and Bash
+before they source user rc files, Fish in its init command after configuration. Daemon cleanup also
+removes an unread file when the Terminal ends. One stays unread when the shim never runs, as when
+`/etc/zshenv` sets ZDOTDIR: children then inherit the file's name, but not the nonce (V-169). The
+nonce protects against output forgery, not arbitrary code inside the login shell or same-user access
+to its process or Daemon state.
 
 A Host generator requires a cwd from an authenticated OSC 7 in the startup or post-command
 prompt window. An authenticated `133;C` clears both the previous cwd and any pending report.
@@ -90,7 +91,11 @@ unknown.
 Authorship restarts only when the user's own keys empty a prompt that began at an authenticated
 `133;B`, and a restart is the only way a line reaches "" with credit. On a line the user wrote, a
 tracked key such as Ctrl+U, Ctrl+W, Alt+Backspace, Backspace or Delete must take the line to "";
-Ctrl+W and Alt+Backspace erase whitespace alone, as the shells do. On a line whose author is
+Ctrl+W and Alt+Backspace erase whitespace alone, as the shells do. They count only on text every
+shell erases whole (one word of letters and digits, at most one other character after it, then
+spaces), because some keep `foo/` of `foo/bar`; on other text the shell's own buffer report must
+show the empty line (V-185). So in Bash and Fish, which send no report, erasing a lone `foo/bar`
+that way stops Host generators until the next prompt or a Ctrl+U that empties the line. On a line whose author is
 unknown only Ctrl+U counts, since output may have repainted the drawn text a shorter key acts on.
 The prompt is then fresh again, so clearing a recalled line and typing re-enables Host generators.
 Keys typed after the clearing key, which the shell may not have echoed yet, replay from the empty
