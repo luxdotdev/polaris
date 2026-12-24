@@ -58,5 +58,31 @@ export const sensitive = (key: string): boolean => {
 export const querySecret = (key: string) =>
   sensitive(key) || /^(sig|code|key|x-amz-.*)$/i.test(key);
 
-export const vendorToken =
-  /\b(?:sk-[\w-]+|[sr]k_(?:live|test)_\w+|github_pat_\w+|gh[pousr]_\w+|glpat-[\w-]+|xox[a-z]-[\w-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{20,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{0,256}\.[\w-]+\.[\w-]+)\b/;
+// Vendors' own prefixes. A bare `sk-` needs a digit or a known second word: `sk-learn` is a library.
+const vendorTokens = [
+  String.raw`sk-(?:(?:ant|proj|live|test|svcacct|admin|or)-[\w-]+|(?=[\w-]{0,64}\d)[\w-]{16,}|\w{32,})`,
+  String.raw`[sr]k_(?:live|test)_\w+`,
+  String.raw`github_pat_\w+`,
+  String.raw`gh[pousr]_\w+`,
+  String.raw`glpat-[\w-]+`,
+  String.raw`xox[a-z]-[\w-]+`,
+  String.raw`xapp-\d[\w-]{8,}`,
+  "(?:AKIA|ASIA)[A-Z0-9]{16}",
+  String.raw`AIza[\w-]{20,}`,
+  String.raw`ya29\.[\w-]{16,}`,
+  "npm_[A-Za-z0-9]{20,}",
+  "hf_[A-Za-z0-9]{20,}",
+  "whsec_[A-Za-z0-9+/]{20,}",
+  String.raw`SG\.[\w-]{16,}\.[\w-]{16,}`,
+  "SK[0-9a-f]{32}",
+  "do[opr]_v1_[0-9a-f]{32,}",
+  String.raw`pypi-AgE[\w-]{16,}`,
+  "lin_(?:api|oauth)_[A-Za-z0-9]{20,}",
+  "AGE-SECRET-KEY-1[A-Z0-9]{40,}",
+  String.raw`vercel_blob_rw_\w{16,}`,
+].join("|");
+
+// A header that carries a certificate (`x5c`) is long; the cap keeps a run of `eyJ-` linear.
+const jwt = String.raw`(?<![A-Za-z0-9])eyJ[\w-]{0,4096}\.[\w-]+\.[\w-]+`;
+
+export const vendorToken = new RegExp(String.raw`(?:\b(?:${vendorTokens})|${jwt})\b`);

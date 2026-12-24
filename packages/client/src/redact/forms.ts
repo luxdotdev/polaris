@@ -14,9 +14,42 @@ import {
   valueEnd,
 } from "./scan.ts";
 
-// `//user:pass@host` and scheme-less `user:pass@host:port` or `user:pass@host/path`.
+// `//user:pass@host` and scheme-less `user:pass@host`, which `isUserinfo` tells from `to:bob@host`.
 export const userinfo =
-  /(?<![\w.:/@-])(?:\/\/[^\s/?#@:]{0,256}:|[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w-]+(?:\.[\w-]+)*(?::\d|\/)))/;
+  /(?:(?<![\w.:/@-])\/\/[^\s/?#@:]{0,256}:|(?:(?<![\w.:/@-])|(?<=\bmailto:))[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w-]))/;
+
+const userinfoHost = /[^\s@/?#:]{1,256}@[\w-]+(?:\.[\w-]+)*(?::\d|\/)/y;
+
+// A command or driver message whose argument is a login at a host.
+const connects =
+  /(?:\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget|connect(?:ed|ing|ion)?)\b[^\r\n;|]*[\s'"(=]|\bmailto:)$/i;
+
+const addressLabel = /^(?:to|from|cc|bcc|by|user|email|mail|mailto|author|contact|login|account)$/i;
+
+// Right after one of these, `user:` is a login too.
+const loginNext =
+  /\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget)(?:[^\S\r\n]+-[\w-]+(?:[^\S\r\n]+\w+)?)*[^\S\r\n]+["']?$/;
+
+const hostAhead = /[^\s@/?#:]{1,256}@(?=[A-Za-z]|\d{1,3}\.\d{1,3}\.)/y;
+
+/** Whether a `userinfo` match is a login: a port or path follows its host, or a command connects to it. */
+export const isUserinfo = (text: string, match: RegExpExecArray, offset: number): boolean => {
+  if (match[0].startsWith("//") || endOf(userinfoHost, text, offset) > offset) return true;
+
+  if (endOf(hostAhead, text, offset) === offset) return false;
+  const named = addressLabel.test(match[0].slice(0, -1));
+
+  return (named ? loginNext : connects).test(recent(text, match.index));
+};
+
+// `sqlplus scott/tiger@db` and `jdbc:oracle:thin:scott/tiger@//h`: the match ends after the user's `/`.
+export const oracle =
+  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target|userid=))*[^\S\r\n]+(?=["']?\w))["']?[\w$#.-]{1,128}\//;
+
+const oraclePassword = /"[^"\r\n]{0,256}"|(?:[^\s"']{1,256}(?=@))|[^\s"'@]{1,256}/y;
+
+export const oracleCredential = (text: string, offset: number): Range | undefined =>
+  credential(text, offset, endOf(oraclePassword, text, offset));
 
 // `<password>`, `<wsse:Password Type="…">`, `<input value="…">`: the match ends after the name.
 export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=[\s>]|\\+[nrt])/;

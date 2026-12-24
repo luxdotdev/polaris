@@ -90,6 +90,15 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("percent layers", repeated("%25")),
   linearCase("percent layers in a query", (n) => `https://x/?a=${repeated("%25")(n)}`),
   linearCase("open braces in a query", (n) => `https://x/?a=${repeated("{,")(n)}`),
+  // ENG-1643: the shapes of round5.prop.test.ts.
+  linearCase("encoded ampersands in a URL", (n) => `https://x/?${repeated("a=1&amp;")(n)}`),
+  linearCase("escaped ampersands in a URL", (n) => `https://x/?${repeated("a=1\\\\u0026")(n)}`),
+  linearCase("pairs in a URL path", (n) => `https://x/${repeated("token=a1/")(n)}`),
+  linearCase("nested schemes in a query", (n) => `https://x/?a=${repeated("https://b:c")(n)}`),
+  linearCase("JWT headers", repeated("eyJhbGciOiJIUzI1NiJ9-")),
+  linearCase("bare sk- prefixes", repeated("sk-a-")),
+  linearCase("logins after a command", repeated("ssh bob:x@h ")),
+  linearCase("Oracle commands without a login", repeated("sqlplus -s ")),
 ];
 
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */

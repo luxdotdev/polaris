@@ -14,7 +14,10 @@ import {
   call,
   callCredential,
   elementCredentials,
+  isUserinfo,
   netrcCredential,
+  oracle,
+  oracleCredential,
   sql,
   sqlCredential,
   tuple,
@@ -40,6 +43,7 @@ const tokenSource = (keySource: string): string =>
     `(?<pem>${pem.source})`,
     `(?<url>${urlToken.source})`,
     `(?<userinfo>${userinfo.source})`,
+    `(?<oracle>${oracle.source})`,
     `(?<netuse>${netUse.source})`,
     `(?<configset>${configSet.source})`,
     `(?<flag>${flag.source})`,
@@ -62,6 +66,7 @@ export const tokensWith = (keySource: string) => {
     pem: at("pem"),
     url: at("url"),
     userinfo: at("userinfo"),
+    oracle: at("oracle"),
     netuse: at("netuse"),
     configset: at("configset"),
     flag: at("flag"),
@@ -135,6 +140,8 @@ const keyRange = (found: Found, tokens: Tokens, label: string): Range | undefine
 const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
   const { text, match, offset } = found;
 
+  if (match[tokens.oracle] !== undefined) return oracleCredential(text, offset);
+
   if (match[tokens.netuse] !== undefined) return netUseCredential(text, offset);
 
   if (match[tokens.configset] !== undefined) return configSetCredential(text, offset);
@@ -154,7 +161,9 @@ const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Rang
   if (match[tokens.userinfo] === undefined) return commandRange({ text, match, offset }, tokens);
   const label = match[0].slice(0, -1);
 
-  if (!sensitive(label)) return userinfoCredential(text, match, offset);
+  if (!sensitive(label) && isUserinfo(text, match, offset)) {
+    return userinfoCredential(text, match, offset);
+  }
 
   return pairCredential({ text, label, before: match.index, offset, separator: ":" });
 };
