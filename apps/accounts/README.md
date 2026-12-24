@@ -94,7 +94,8 @@ days and renew while used.
   repeats the request that started it. Anyone can write that link, so it leads only to `/sign-in`,
   the Web App's authorization, `/account/sign-in`, `/remote-agents` or `/device`, the last without
   its code; a Remote Agent's sign-in has no Try again and starts over from the agent. GitHub's `GET`s are asked up to three times when it answers
-  5xx or not at all; after that the page says GitHub didn't answer (502).
+  5xx or not at all; after that the page says GitHub didn't answer (502). A 4xx, such as a rate
+  limit, isn't asked again: the page says GitHub refused the request (502).
 
   `/sign-in/done`, where GitHub returns the browser, issues a code only for a pending sign-in this
   browser started, and only after a GitHub sign-in newer than it.

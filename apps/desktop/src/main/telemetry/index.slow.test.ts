@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,11 +12,14 @@ import {
   verifyEnvelope,
   verifyIdentity,
 } from "@polaris/telemetry/identity";
+import { AppVersion, ProfileId, toUtcHour } from "@polaris/telemetry/schema";
+import { reportQueue } from "@polaris/telemetry/send";
 import { Schema } from "effect";
 import type { ClientTelemetryBatch } from "../../shared/telemetryContract.ts";
 import { clientTelemetryBuild } from "./consent.ts";
 import { createDesktopSenderIdentity } from "./identity.ts";
 import { createClientTelemetry } from "./index.ts";
+import { emptyClientDraft } from "./reportDraft.ts";
 
 // Minting an Installation ID solves a random 17-bit proof of work, which can take seconds.
 setDefaultTimeout(60_000);
@@ -91,8 +94,7 @@ const ingest = () => {
   };
 };
 
-const setup = (env: Record<string, string> = {}, version = "0.14.0") => {
-  const dir = tempDir();
+const setup = (env: Record<string, string> = {}, version = "0.14.0", dir = tempDir()) => {
   const fake = ingest();
   let now = start;
   let settings: ProductTelemetrySettings | undefined;
@@ -263,6 +265,42 @@ test("turning usage metrics off discards what was held and stops collecting", as
     expect(await t.telemetry.status()).toMatchObject({ state: "off", reason: "user-disabled" });
     expect(existsSync(join(t.dir, "reports.json"))).toBe(false);
     expect(t.fake.received).toEqual([]);
+  } finally {
+    t.done();
+  }
+});
+
+test("a tier withdrawn before the sender has loaded leaves the queue, and the rest stays", async () => {
+  const dir = tempDir();
+  const queuePath = join(dir, "reports.json");
+  const cpuProfileId = ProfileId.make("a".repeat(32));
+
+  const report = {
+    ...emptyClientDraft(toUtcHour(start - HOUR), {
+      appVersion: AppVersion.make("0.14.0"),
+      channel: "stable",
+      environment: { os: "darwin", arch: "arm64", performanceClass: "high", harnesses: [] },
+    }),
+    features: [{ feature: "review" as const, count: 2 }],
+    errors: [{ tag: "harness-timeout" as const, count: 1 }],
+    cpuProfileId,
+  };
+
+  reportQueue(queuePath).enqueue(report, start);
+  const { size } = statSync(queuePath);
+  const t = setup({}, "0.14.0", dir);
+  const all = { ...dismissed, explicit: true, noticeDismissedAt: null, cpuProfiles: true };
+
+  try {
+    t.choose(all);
+    // Off and on again before the sender's import resolves: the withdrawal still counts.
+    t.choose({ ...all, crashReports: false });
+    t.choose(all);
+
+    // By size: on Windows, the file can't be replaced while a poll has it open to read.
+    while (existsSync(queuePath) && statSync(queuePath).size === size) await Bun.sleep(1);
+
+    expect(reportQueue(queuePath).read(start).reports).toEqual([{ ...report, errors: [] }]);
   } finally {
     t.done();
   }
