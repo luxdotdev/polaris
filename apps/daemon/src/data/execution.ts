@@ -1,7 +1,7 @@
 /** One prepared statement, a read-only transaction, a bounded read and an active-query deadline. */
 import { type SQL, type ReservedSQL, type TransactionSQL } from "bun";
 import { DataError, scrubCredentials, type DataSource, type DataValue } from "@polaris/protocol";
-import { Effect, Match, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Match, Predicate, Redacted, Schema } from "effect";
 import type { DataConnection } from "./connection.ts";
 import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
@@ -10,98 +10,15 @@ import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
+import type { AgentStatement } from "./agentError.ts";
+import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
 import { closedNote } from "./closedViews.ts";
 import { mysqlRelations, postgresRelations, postgresTables } from "./readRelations.ts";
 import { hiddenByClosedViews, hiddenColumns, type ReadCatalog } from "./readVisibility.ts";
 
-const DriverError = Schema.Struct({
-  message: Schema.optionalKey(Schema.String),
-  code: Schema.optionalKey(Schema.String),
-  errno: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-  sqlState: Schema.optionalKey(Schema.String),
-  position: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-});
-
-const errorFields = Schema.decodeUnknownOption(DriverError);
-
 const invalid = (message: string, fix: string) =>
   new DataError({ code: "E-DATA-SQL", message, fix });
-
-export function queryError(
-  cause: unknown,
-  known: ReadonlyArray<Redacted.Redacted<string>>,
-  location?: { sql: string; prefix: string }
-): DataError {
-  if (Predicate.isTagged(cause, "DataError")) {
-    const error = Schema.decodeUnknownSync(DataError)(cause);
-
-    return new DataError({
-      ...Schema.encodeSync(DataError)(error),
-      message: scrubCredentials(error.message, known),
-      fix: scrubCredentials(error.fix, known),
-    });
-  }
-
-  const parsed = errorFields(cause);
-  const fields = Option.isSome(parsed) ? parsed.value : {};
-  const state = String(fields.errno ?? fields.sqlState ?? "");
-  const message = scrubCredentials(fields.message ?? "The database query failed.", known);
-  const position = Number(fields.position) - (location?.prefix.length ?? 0);
-  const mysqlLine = message.match(/ at line (\d+)$/)?.[1];
-
-  const sqlLine =
-    location && mysqlLine
-      ? Math.max(1, Number(mysqlLine) - location.prefix.split("\n").length + 1)
-      : undefined;
-
-  const clean = location
-    ? message
-        .replace(/\n\) AS polaris_capped LIMIT \d+/g, "")
-        .replace(/ at line \d+$/, sqlLine ? ` at line ${sqlLine}` : "")
-    : message;
-
-  if (["25006", "1792"].includes(state))
-    return new DataError({
-      code: "E-DATA-READ-ONLY",
-      message,
-      fix: "Use execute for writes when it is available; query only reads data.",
-    });
-
-  if (["57014", "3024", "1317"].includes(state))
-    return new DataError({
-      code: "E-DATA-TIMEOUT",
-      message,
-      fix: "Narrow the query and try again.",
-    });
-
-  if (
-    /CONNECT|AUTH|PASSWORD|CLOSED|ECONN|ENOTFOUND|TIMEOUT/.test(fields.code ?? "") ||
-    ["28P01", "28000", "1045"].includes(state)
-  )
-    return new DataError({
-      code: "E-DATA-UNREACHABLE",
-      message,
-      fix: "The user can check this data source in Data (⌘4).",
-    });
-
-  return new DataError({
-    code: "E-DATA-SQL",
-    message: clean,
-    fix: "Check the statement and parameter types.",
-    ...(location &&
-    Number.isInteger(position) &&
-    position > 0 &&
-    position <= location.sql.length + 1
-      ? {
-          position,
-          sqlLine: location.sql.slice(0, position - 1).split("\n").length,
-        }
-      : sqlLine
-        ? { sqlLine }
-        : {}),
-  });
-}
 
 declare global {
   /** JSON.parse source text access and JSON.rawJSON: Bun implements both, TypeScript's lib lacks them. */
@@ -187,7 +104,10 @@ export interface ReadInput {
   timeoutMs?: number;
   /** Only Daemon-authored catalog SQL can interpret binary-collated metadata as text. */
   catalogText?: boolean;
-  /** Say which columns may show a credential; an agent's read asks, the user's own doesn't. */
+  /**
+   * An agent's call: say which columns may show a credential, and keep row values out of errors.
+   * The user's own reads don't ask.
+   */
   redact?: boolean;
 }
 
@@ -200,7 +120,27 @@ export interface Active {
   query?: SQL.Query<unknown>;
   stopped: boolean;
   kill: Promise<unknown>;
+  /** Set on an agent's call, whose errors must not quote a row. */
+  readonly agent?: AgentStatement | undefined;
 }
+
+type TransactionInput = Pick<ReadInput, "source" | "connection" | "timeoutMs" | "redact"> & {
+  readonly sql?: string;
+};
+
+/** The agent's statement, when an agent will see this call's errors. */
+export const agentStatement = (input: TransactionInput): AgentStatement | undefined =>
+  input.redact === true
+    ? {
+        engine: serverEngine(input.source.engine),
+        sql: input.sql ?? "",
+        database: input.source.database,
+      }
+    : undefined;
+
+/** How `queryError` treats this call's failures. */
+const errorsOf = (input: TransactionInput) =>
+  [knownCredentials(input.connection), { agent: agentStatement(input) }] as const;
 
 function cancellation(
   active: Active,
@@ -331,8 +271,8 @@ export async function mysqlRead(
 
   const described = await metadata.catch((error) => {
     throw queryError(error, [], {
-      sql,
-      prefix: "SELECT * FROM (\n",
+      location: { sql, prefix: "SELECT * FROM (\n" },
+      agent: active.agent,
     });
   });
 
@@ -354,7 +294,10 @@ export async function cursorRead(
   const declare = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${sql}`, params)}`;
   active.query = declare;
   await declare.catch((error) => {
-    throw queryError(error, [], { sql, prefix: "DECLARE polaris_data NO SCROLL CURSOR FOR\n" });
+    throw queryError(error, [], {
+      location: { sql, prefix: "DECLARE polaris_data NO SCROLL CURSOR FOR\n" },
+      agent: active.agent,
+    });
   });
 
   const describe = tx.unsafe<RawResult>("FETCH FORWARD 0 FROM polaris_data").simple().raw();
@@ -386,7 +329,7 @@ export async function cursorRead(
 
 export async function executeTransaction<A>(
   pools: DataPools,
-  input: Pick<ReadInput, "source" | "connection" | "timeoutMs">,
+  input: TransactionInput,
   signal: AbortSignal,
   options: string,
   work: (tx: TransactionSQL, active: Active) => Promise<A>
@@ -397,11 +340,17 @@ export async function executeTransaction<A>(
 
   const lease = await pools.acquire(input.source, input.connection).catch((error) => {
     clearTimeout(timer);
-    throw queryError(error, knownCredentials(input.connection));
+    throw queryError(error, ...errorsOf(input));
   });
 
   let reserved: ReservedSQL | undefined;
-  const active: Active = { stopped: false, kill: Promise.resolve() };
+
+  const active: Active = {
+    stopped: false,
+    kill: Promise.resolve(),
+    agent: agentStatement(input),
+  };
+
   let abort = () => {};
 
   const commit = commitWindow(async () => {
@@ -458,7 +407,7 @@ export async function executeTransaction<A>(
 
     return result.value;
   } catch (error) {
-    if (commit.sent) throw queryError(error, knownCredentials(input.connection));
+    if (commit.sent) throw queryError(error, ...errorsOf(input));
 
     if (signal.aborted)
       throw new DataError({
@@ -473,7 +422,7 @@ export async function executeTransaction<A>(
         message: "The query exceeded its time limit.",
         fix: "Narrow the query and try again.",
       });
-    throw queryError(error, knownCredentials(input.connection));
+    throw queryError(error, ...errorsOf(input));
   } finally {
     clearTimeout(timer);
     combined.removeEventListener("abort", abort);
@@ -550,7 +499,13 @@ export function readEffect(
     const file = input.connection.file;
 
     return file === undefined
-      ? Effect.fail(queryError(new Error("This SQLite source has no file."), []))
+      ? Effect.fail(
+          new DataError({
+            code: "E-DATA-SQL",
+            message: "This SQLite source has no file.",
+            fix: "The user can check this data source in Data (⌘4).",
+          })
+        )
       : sqliteRead(file, input);
   }
 
@@ -562,7 +517,7 @@ export function readEffect(
 
       return running;
     },
-    catch: (error) => queryError(error, knownCredentials(input.connection)),
+    catch: (error) => queryError(error, ...errorsOf(input)),
   }).pipe(
     Effect.onInterrupt(() =>
       Effect.promise(async () => {

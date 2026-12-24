@@ -163,3 +163,21 @@ credential to it. Statements over tables without credential columns are unaffect
   that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).
   The result names the grant that lets Polaris check the view.
 - Only agents' reads are redacted this way; the user's own Data reads show what the database returns.
+
+### Errors (V-525)
+
+A database quotes row values in its errors: `password::int` fails with `invalid input syntax for type integer: "…"`,
+and a duplicate key, a JSON path or a full-text match do the same. So an error an agent's call meets is built from an
+allowlist, before it leaves the data layer; the tool result, the Query Log, the write approval's reason and spans
+all get that one error.
+
+- The agent reads the server's code and a sentence Polaris wrote for it. The fix says the database's message was left out.
+- PostgreSQL's own message is kept when the statement's text is wrong, which the server marks with a position. A type name
+  parsed out of a row's value has a position too, but also a `where`, so that isn't kept. The constraint, column and table
+  come from the error's separate fields, and only from the server's own constraint checks: a function's RAISE can fill them
+  with anything.
+- MySQL has no such fields. Its names, and the text near a syntax error, are shown only when the agent's SQL holds them, in
+  the agent's spelling.
+- SQLite's message is kept when the statement didn't compile. Once it runs, only messages with fixed words are.
+- Every `execute` is an agent's. The user's Data reads and grid edits keep the database's full message.
+- A message in another language, or a code Polaris doesn't know, gets the general sentence.

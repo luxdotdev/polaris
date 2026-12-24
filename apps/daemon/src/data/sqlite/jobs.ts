@@ -92,9 +92,18 @@ export function openReadOnly(file: string) {
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+/** Compiles a statement; an error here is about its text, never about a row (V-525). */
+function compile<A>(prepare: () => A): A {
+  try {
+    return prepare();
+  } catch (error) {
+    throw error instanceof Error ? Object.assign(error, { beforeRows: true }) : error;
+  }
+}
+
 export function runRead(db: Database, job: ReadJob): ReadOutput {
   const checked = guardSqliteRead(job.sql);
-  const statement = db.prepare(checked.sql);
+  const statement = compile(() => db.prepare(checked.sql));
 
   // sqlite3_stmt_readonly; older bun-types lack the property Bun 1.4.4 has.
   if ("readonly" in statement && statement.readonly === false)

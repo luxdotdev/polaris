@@ -345,3 +345,44 @@ test("an agent's read hides a credential behind a union, an alias or a view; the
       expect(own.rows).toEqual([["hunter2-S3CRET"]]);
     })
   ));
+
+test("an agent's failed read quotes no row, in its answer or the Query Log; the user's own does", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+
+        db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, password TEXT);
+          INSERT INTO users VALUES (1, 'hunter2');
+          CREATE VIRTUAL TABLE pages USING fts5(body);
+          INSERT INTO pages VALUES ('text');`);
+      }
+
+      const message = (sql: string) =>
+        Effect.map(Effect.flip(queries.query({ ...agent, sql })), (error) =>
+          error instanceof DataError ? error.message : "not a Data error"
+        );
+
+      const path = "SELECT json_extract('{}', password) FROM users";
+
+      for (const sql of [
+        path,
+        "SELECT * FROM pages WHERE pages MATCH (SELECT password || ':b' FROM users)",
+      ])
+        expect(yield* message(sql)).toStartWith("A function or match in this statement failed");
+
+      const { entries } = yield* queries.pageLog({ sessionId });
+      expect(entries.map((entry) => entry.state)).toEqual(["failed", "failed"]);
+      expect(JSON.stringify(entries)).not.toContain("hunter2");
+
+      expect(yield* message("SELECT json_extract(password, '$') FROM users")).toBe(
+        "malformed JSON"
+      );
+      expect(yield* message("SELECT nope FROM users")).toBe("no such column: nope");
+      expect(yield* message("SELECT * FROM nope")).toBe("no such table: nope");
+      expect(yield* message("SELECT 1 FROMM x")).toBe('near "x": syntax error');
+
+      const own = yield* Effect.flip(queries.query({ sessionId, source: "app", sql: path }));
+      expect(own).toMatchObject({ message: "bad JSON path: 'hunter2'" });
+    })
+  ));

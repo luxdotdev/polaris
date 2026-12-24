@@ -38,7 +38,42 @@ const cancelled = () =>
     fix: "Run it again when needed.",
   });
 
-/** SQLite error codes to Data errors; messages name the statement problem, never a secret. */
+/** Errors SQLite words the same whatever the row held. */
+const FIXED = new Set([
+  "malformed JSON",
+  "integer overflow",
+  "datatype mismatch",
+  "string or blob too big",
+  "LIKE or GLOB pattern too complex",
+  "ESCAPE expression must be a single character",
+  "attempt to write a readonly database",
+  "database disk image is malformed",
+  "database is locked",
+  "disk I/O error",
+  "file is not a database",
+  "unable to open database file",
+  "This statement writes to the database.",
+]);
+
+/** What an agent may read: SQLite quotes a row's value in a JSON path or full-text error (V-525). */
+function forAgent(failure: ChildFailure): ChildFailure {
+  if (
+    failure.beforeRows === true ||
+    failure.fix !== undefined ||
+    FIXED.has(failure.message) ||
+    /^SQLite query expected \d+ values, received \d+$/.test(failure.message)
+  )
+    return failure;
+
+  const code = /^SQLITE_[A-Z_]+$/.test(failure.code ?? "") ? ` (${failure.code})` : "";
+
+  return {
+    ...failure,
+    message: `A function or match in this statement failed on a value it was given${code}. SQLite's own message may quote a row's value, so it isn't shown to agents.`,
+  };
+}
+
+/** SQLite error codes to Data errors. */
 export function sqliteError(failure: ChildFailure): DataError {
   const code = failure.code ?? "";
   const known = isDataCode(code) ? code : undefined;
@@ -88,7 +123,8 @@ const unavailable = () =>
 export async function runSqliteJob<A>(
   job: ReadJob | CatalogJob,
   signal: AbortSignal,
-  timeoutMs = 30000
+  timeoutMs = 30000,
+  agent = false
 ): Promise<A> {
   if (signal.aborted) throw cancelled();
   const deadline = AbortSignal.timeout(timeoutMs);
@@ -120,7 +156,7 @@ export async function runSqliteJob<A>(
     // SAFETY: the child replies with the output type of the job kind it was sent.
     return reply.value as A;
 
-  throw sqliteError(reply.error);
+  throw sqliteError(agent ? forAgent(reply.error) : reply.error);
 }
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -240,7 +276,8 @@ export const sqliteRead = (
           relations: input.redact === true,
         },
         signal,
-        input.timeoutMs
+        input.timeoutMs,
+        input.redact === true
       );
 
       const { relations } = output;

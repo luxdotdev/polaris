@@ -24,7 +24,7 @@ import { DataApprovalRequired, type DataAgentContext } from "./approvalRequired.
 import { knownCredentials } from "./execution.ts";
 import { scrubLogText } from "./writeRedaction.ts";
 import { editStatements } from "./writeEdits.ts";
-import { queryError } from "./execution.ts";
+import { queryError } from "./queryError.ts";
 import { writeEffect, editsEffect, type WritePreview } from "./writeExecution.ts";
 
 type Context = (

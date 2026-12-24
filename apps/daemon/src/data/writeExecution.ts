@@ -9,11 +9,12 @@ import {
   mysqlRead,
   executeTransaction,
   knownCredentials,
-  queryError,
+  agentStatement,
   type Active,
   type ReadInput,
 } from "./execution.ts";
 import type { DataPools } from "./pools.ts";
+import { queryError } from "./queryError.ts";
 import { decodeResult, mysqlValue, type RawResult, type Column } from "./values.ts";
 import { writePlan, sqlTokens, identifier, writeError, updatedColumns } from "./writeSql.ts";
 import { writeTable, type WriteTable } from "./writeTable.ts";
@@ -61,11 +62,8 @@ type PreviewRaw = RawResult & {
   clipped?: ReadonlyMap<string, { preview: string; bytes: number }>;
 };
 
-class RolledBack extends Error {
-  constructor(readonly result: WritePreview) {
-    super("Data preview rolled back");
-  }
-}
+/** Ends a finished preview's transaction; Polaris's own error, so every caller gets it unchanged. */
+const rolledBack = () => writeError("Data preview rolled back");
 
 async function rawRead(
   tx: TransactionSQL,
@@ -433,7 +431,13 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
   >`${tx.unsafe(statement, bindValues(input.params ?? [], input.source.engine))}`;
 
   active.query = query;
-  const result = await query;
+
+  const result = await query.catch(function refused(error) {
+    // Naming the target in full moved what follows it by this much.
+    const prefix = " ".repeat(Math.max(0, statement.length - plan.sql.length));
+
+    throw queryError(error, [], { location: { sql: plan.sql, prefix }, agent: active.agent });
+  });
 
   const affected = Schema.decodeUnknownSync(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))(
     result.count ?? 0
@@ -455,7 +459,11 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
   return writePreview(input, affected, triggers, identity, table, before, after, insert, params);
 }
 
-export async function executeWrite(pools: DataPools, input: WriteInput, signal: AbortSignal) {
+/** Only agents call `execute`, so its errors never quote a row (V-525); grid edits are the user's. */
+const forAgent = (input: WriteInput): WriteInput => ({ ...input, redact: true });
+
+export async function executeWrite(pools: DataPools, call: WriteInput, signal: AbortSignal) {
+  const input = forAgent(call);
   let preview: WritePreview | undefined;
 
   try {
@@ -464,7 +472,7 @@ export async function executeWrite(pools: DataPools, input: WriteInput, signal: 
 
       if (input.dryRun) {
         preview = result;
-        throw new RolledBack(result);
+        throw rolledBack();
       }
 
       return result;
@@ -475,7 +483,7 @@ export async function executeWrite(pools: DataPools, input: WriteInput, signal: 
       preview !== undefined &&
       !signal.aborted &&
       error instanceof DataError &&
-      error.message === "Data preview rolled back"
+      error.message === rolledBack().message
     )
       return preview;
     throw error;
@@ -492,7 +500,10 @@ export function writeEffect(pools: DataPools, input: WriteInput) {
         input,
         input.signal ? AbortSignal.any([signal, input.signal]) : signal
       )),
-    catch: (error) => queryError(error, knownCredentials(input.connection)),
+    catch: (error) =>
+      queryError(error, knownCredentials(input.connection), {
+        agent: agentStatement(forAgent(input)),
+      }),
   }).pipe(
     Effect.onInterrupt(() =>
       Effect.promise(async () => {

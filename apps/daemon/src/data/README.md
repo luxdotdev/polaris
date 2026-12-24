@@ -131,6 +131,14 @@ view's definition to every user, so they have no closed views.
 A stored function of the user's own may have read anything behind it: PostgreSQL's
 locks show which tables, and MySQL's function bodies are followed, whatever they declare.
 
+An agent never reads a database's error as sent, since it can quote a row (V-525, ADR 0091, "Errors").
+`queryError` takes the agent's statement (`ReadInput.redact`; always set by `executeWrite`) and answers from
+`agentError.ts`: a sentence for the code (`agentErrorText.ts`), the server's text only when it is about the statement,
+and names only from PostgreSQL's constraint fields or the agent's own SQL. SQLite's child marks a statement that didn't
+compile (`beforeRows`); any other message must be one of the fixed ones in `sqlite/client.ts`. To support a new
+code, add a sentence; never pass a server's message through. `describe` reads only the catalog, which holds no rows, so
+its errors are the server's own.
+
 Remote agent reads use the Agent Session machine's Data Source Approval. The
 request records only target metadata, and `RespondToApproval` records the decision.
 `ApprovalStore` replays those durable events into `data.sqlite`, with an atomic replay
