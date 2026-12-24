@@ -1,8 +1,10 @@
 /**
  * SQL split into coloured runs for a card's read-only statement: keywords, strings, numbers,
- * comments and punctuation, by `maskLiterals`' spans so a keyword inside a literal stays a literal.
+ * comments and punctuation, by `sqlSpans`, so what the server runs never looks like a comment or
+ * a string (V-562).
  */
-import { maskLiterals } from "../sql/literals.ts";
+import type { DataEngine } from "@polaris/protocol";
+import { sqlSpans } from "../sql/spans.ts";
 import type { HiddenRange } from "./model.ts";
 
 export type SqlTokenKind = "keyword" | "string" | "number" | "comment" | "punctuation" | "plain";
@@ -28,52 +30,53 @@ const KEYWORDS = new Set(
   ).split(" ")
 );
 
-const WORD = /[A-Za-z_][\w$]*|\d+(?:\.\d+)?|"[^"]*"|`[^`]*`|\s+|[^\w\s]/y;
+const WORD = /[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*|\d+(?:\.\d+)?|\s+|[^\w\s]/g;
 
 const kindOf = (word: string): SqlTokenKind => {
   if (/^\d/.test(word)) return "number";
 
-  if (/^[^\w\s"`]$/.test(word)) return "punctuation";
+  if (/^\s/.test(word)) return "plain";
+
+  if (/^\W/.test(word)) return "punctuation";
 
   return KEYWORDS.has(word.toLowerCase()) ? "keyword" : "plain";
 };
 
-const push = (tokens: Array<SqlToken>, kind: SqlTokenKind, text: string) => {
-  const last = tokens.at(-1);
-
-  if (last?.kind === kind) tokens[tokens.length - 1] = { kind, text: last.text + text };
-  else tokens.push({ kind, text });
-};
-
-/** The statement as runs that join back to it exactly. */
-export const sqlTokens = (sql: string): ReadonlyArray<SqlToken> => {
-  // Spaces stand in as \u0001 first, so only a literal's or comment's characters mask to " ".
-  const masked = maskLiterals(sql.replace(/[^\S\n]/g, "\u0001"));
-  const inLiteral = (at: number) => masked[at] === " ";
+/** The statement as runs that join back to it exactly; `engine` null while it isn't known. */
+export const sqlTokens = (sql: string, engine: DataEngine | null): ReadonlyArray<SqlToken> => {
   const tokens: Array<SqlToken> = [];
-  let i = 0;
 
-  while (i < sql.length) {
-    if (inLiteral(i)) {
-      let end = i;
+  const push = (kind: SqlTokenKind, text: string) => {
+    const last = tokens.at(-1);
 
-      while (end < sql.length && inLiteral(end)) end++;
-      const text = sql.slice(i, end);
+    if (last?.kind === kind) tokens[tokens.length - 1] = { kind, text: last.text + text };
+    else tokens.push({ kind, text });
+  };
 
-      push(tokens, /^\s*(--|\/\*)/.test(text) ? "comment" : "string", text);
-      i = end;
-      continue;
-    }
+  for (const { kind, start, end } of sqlSpans(sql, engine)) {
+    const text = sql.slice(start, end);
 
-    WORD.lastIndex = i;
-    const word = WORD.exec(sql)?.[0] ?? sql[i] ?? "";
-    const text = sql.slice(i, i + word.length);
-
-    push(tokens, /^\s+$/.test(text) ? "plain" : kindOf(text), text);
-    i += Math.max(1, word.length);
+    if (kind === "code") for (const [word] of text.matchAll(WORD)) push(kindOf(word), word);
+    else push(kind === "name" ? "plain" : kind, text);
   }
 
   return tokens;
+};
+
+/** The first `length` characters of the runs. */
+export const cutTokens = (
+  tokens: ReadonlyArray<SqlToken>,
+  length: number
+): ReadonlyArray<SqlToken> => {
+  let left = length;
+
+  return tokens.flatMap(({ kind, text }) => {
+    const kept = text.slice(0, Math.max(0, left));
+
+    left -= text.length;
+
+    return kept === "" ? [] : [{ kind, text: kept }];
+  });
 };
 
 /** The tokens split at the ranges, in order: each range is one hidden token, whatever it stands in for. */

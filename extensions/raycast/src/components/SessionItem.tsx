@@ -1,14 +1,15 @@
 // Portions adapted from raycast/extensions@3048c09 zed-recent-projects/src/search.tsx (MIT)
 /** One Agent Session in a list: its state, Workspace, Host and last Turn, and what you can do. */
 import { Action, ActionPanel, Icon, Keyboard, List } from "@raycast/api";
-import { approveLabel, harnessEntry } from "@polaris/sdk";
+import { harnessEntry } from "@polaris/sdk";
 import { usePolaris } from "../polaris.tsx";
 import { permissionModeLabel, STATE_LABEL } from "../lib/copy.ts";
 import { canSendTurn, interruptTurn } from "../lib/actions.ts";
 import { sessionLink } from "../lib/links.ts";
 import { fence, plain, quote } from "../lib/markdown.ts";
 import type { SessionRow } from "../lib/rows.ts";
-import { AnswerForm } from "./AnswerForm.tsx";
+import { approvalMarkdown } from "../lib/approvals.ts";
+import { ApprovalActions } from "./ApprovalActions.tsx";
 import { stateIcon, stateTag } from "./look.ts";
 import { SendTurnForm } from "./SendTurnForm.tsx";
 import { attempt } from "./toast.ts";
@@ -25,13 +26,11 @@ export interface Pins {
 
 export const sessionMarkdown = (row: SessionRow): string => {
   const { session, pendingApprovals, lastTurnPreview } = row.entry;
-  const parts = [`## ${plain(session.title)}`];
+  const parts: Array<string> = [];
 
-  for (const approval of pendingApprovals) {
-    parts.push(`**Needs you** · ${plain(approval.title)}`);
-
-    if (approval.detail !== null) parts.push(fence(approval.detail));
-  }
+  // The request leads, so nothing the agent named pushes it out of view.
+  for (const approval of pendingApprovals) parts.push("**Needs you**", approvalMarkdown(approval));
+  parts.push(`## ${plain(session.title)}`);
 
   if (lastTurnPreview !== null) parts.push("**Last turn**", quote(lastTurnPreview));
 
@@ -74,49 +73,6 @@ const SessionDetail = (props: { readonly row: SessionRow }) => {
   );
 };
 
-const ApprovalActions = (props: { readonly row: SessionRow }) => {
-  const { client } = usePolaris();
-  const { hostId, hostName, entry } = props.row;
-  const approval = entry.pendingApprovals[0];
-
-  if (approval === undefined) return null;
-
-  if (approval.kind === "question")
-    return (
-      <Action.Push
-        title="Answer"
-        icon={Icon.Message}
-        shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
-        target={<AnswerForm row={props.row} question={approval} />}
-      />
-    );
-
-  const respond = (kind: "allow" | "deny") =>
-    attempt(
-      kind === "allow"
-        ? { progress: "Approving…", done: "Approved", action: "approve", hostName }
-        : { progress: "Denying…", done: "Denied", action: "deny", hostName },
-      () => client.respondToApproval(hostId, entry.session.id, approval, { kind })
-    );
-
-  return (
-    <>
-      <Action
-        title={approveLabel(approval)}
-        icon={Icon.Check}
-        shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
-        onAction={() => void respond("allow")}
-      />
-      <Action
-        title="Deny"
-        icon={Icon.XMarkCircle}
-        shortcut={{ modifiers: ["cmd", "shift"], key: "d" }}
-        onAction={() => void respond("deny")}
-      />
-    </>
-  );
-};
-
 const INTERRUPTIBLE = new Set(["starting", "working", "needs-you"]);
 
 export const SessionActions = (props: {
@@ -126,7 +82,8 @@ export const SessionActions = (props: {
 }) => {
   const { client } = usePolaris();
   const { row } = props;
-  const { session } = row.entry;
+  const { session, pendingApprovals } = row.entry;
+  const approval = pendingApprovals[0];
 
   return (
     <ActionPanel>
@@ -144,7 +101,9 @@ export const SessionActions = (props: {
             target={<SendTurnForm row={row} />}
           />
         )}
-        <ApprovalActions row={row} />
+        {approval === undefined ? null : (
+          <ApprovalActions row={row} approval={approval} details={props.detail} />
+        )}
         {INTERRUPTIBLE.has(session.state) ? (
           <Action
             title="Interrupt"

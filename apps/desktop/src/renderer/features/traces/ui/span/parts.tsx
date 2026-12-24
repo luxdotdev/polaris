@@ -25,7 +25,7 @@ export const Value = ({
       className
     )}
   >
-    {text === REDACTED ? text : sql ? <SqlText text={text} /> : showBidi(text)}
+    {text === REDACTED ? text : sql ? <SqlText text={text} engine={null} /> : showBidi(text)}
   </span>
 );
 

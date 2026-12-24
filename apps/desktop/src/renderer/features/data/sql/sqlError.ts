@@ -3,7 +3,7 @@
  * quoted name the message gives when it occurs exactly once outside literals. Null when unknown.
  */
 import type { IpcError } from "../../../../shared/api.ts";
-import { maskLiterals } from "./literals.ts";
+import { maskLiterals } from "./spans.ts";
 
 export interface ErrorSpan {
   /** Offsets into the query text, `to` exclusive. */

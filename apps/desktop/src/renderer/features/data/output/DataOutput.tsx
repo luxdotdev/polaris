@@ -73,6 +73,7 @@ const WriteCard = ({
 }) => {
   const { entry, approval } = item;
   const status = writeStatus(item);
+  const engine = source?.engine ?? approval?.write.target.engine ?? null;
   const affected = affectedLines(entry);
 
   return (
@@ -83,7 +84,7 @@ const WriteCard = ({
       data-state={status.kind}
     >
       <header className="flex min-w-0 items-center gap-2">
-        <span className={cn(KICKER, "shrink-0")}>{verbOf(entry.sql)}</span>
+        <span className={cn(KICKER, "shrink-0")}>{verbOf(entry.sql, engine)}</span>
         <span className="text-caption text-text-subtle min-w-0 truncate font-mono">
           {source?.name ?? entry.source.name}
         </span>
@@ -110,7 +111,7 @@ const WriteCard = ({
           {status.detail}
         </p>
       )}
-      <SqlStatement sql={entry.sql} />
+      <SqlStatement sql={entry.sql} engine={engine} />
       {affected.length === 0 ? null : (
         <p className="text-caption text-text-subtle tabular font-mono">{affected.join(" · ")}</p>
       )}

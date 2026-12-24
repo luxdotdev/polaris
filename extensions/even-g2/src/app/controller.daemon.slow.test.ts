@@ -147,7 +147,7 @@ test("lists the Host's sessions, jumps to a new approval and approves it from th
   const waiting = await startSession(bench(APPROVAL));
   const title = await titleOf(waiting);
 
-  await asked(glasses, title, "Approval: ");
+  await asked(glasses, title, "Run this command?\nbun test --coverage\n");
   expect(app.state().screen).toEqual({
     kind: "session",
     key: { hostId: daemon.hostId, sessionId: waiting },
@@ -197,7 +197,7 @@ test("a pairing without the approve Grant says which Grant to pair again with", 
   const waiting = await startSession(bench(APPROVAL));
   const title = await titleOf(waiting);
 
-  await asked(glasses, title, "Approval: ");
+  await asked(glasses, title, "Run this command?\nbun test --coverage\n");
   glasses.send({ kind: "click", index: 0 });
   await glasses.until((g) => g.rows()[0] === "Approve", "the menu");
   glasses.send({ kind: "click", index: 0 });

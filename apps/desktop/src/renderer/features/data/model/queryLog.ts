@@ -3,7 +3,7 @@
  * ("Querying invoices", "Wants to write") for "Agents in this worktree".
  */
 import type { QueryLogEntry, SessionId } from "@polaris/protocol";
-import { maskLiterals } from "../sql/literals.ts";
+import { codeReadings, maskLiterals } from "../sql/spans.ts";
 
 /** The facts a row needs about an entry's Agent Session, from the Host's read model. */
 export interface SessionFacts {
@@ -52,12 +52,12 @@ const TABLE =
 
 const CTE_WRITE = /^\s*with\b[\s\S]*\b(insert|update|delete|merge)\b/i;
 
-/** Whether the statement changes rows or schema, by its keywords outside literals and comments. */
-export const isWrite = (sql: string) => {
-  const masked = maskLiterals(sql);
-
-  return WRITE.test(masked) || CTE_WRITE.test(masked);
-};
+/**
+ * Whether the statement changes rows or schema, by its keywords outside literals and comments:
+ * an entry doesn't name its engine, so in any way a server may read it (V-562).
+ */
+export const isWrite = (sql: string) =>
+  codeReadings(sql, null).some((code) => WRITE.test(code) || CTE_WRITE.test(code));
 
 const unquote = (part: string) => part.replace(/^["`]|["`]$/g, "");
 
@@ -287,17 +287,21 @@ const callsFunction = (masked: string) =>
 const plainSelect = (text: string) =>
   /^select\b/i.test(text) && !text.includes(";") && !CHANGES.test(text) && !callsFunction(text);
 
-/** Text an engine may read differently from `maskLiterals`: `\'`, `/*! … *\/`, `#` comments. */
+/** Text whose reading depends on the engine or its settings: `\'`, `/*! … *\/`, `#` comments. */
 const AMBIGUOUS = /\\|\/\*|#/;
 
 /**
  * Only a lone plain SELECT that calls no function re-runs straight away, judged on the raw text
- * and the masked one alike; anything else opens in a SQL tab to run with ⌘↵.
+ * and on every way a server may read it; anything else opens in a SQL tab to run with ⌘↵.
  */
 export const runsOnOpen = (sql: string) => {
   const raw = sql.trim().replace(/;\s*$/, "");
 
-  return !AMBIGUOUS.test(raw) && plainSelect(raw) && plainSelect(maskLiterals(raw).trim());
+  return (
+    !AMBIGUOUS.test(raw) &&
+    plainSelect(raw) &&
+    codeReadings(raw, null, "kept").every((code) => plainSelect(code.trim()))
+  );
 };
 
 const DDL = /^\s*(create|alter|drop|truncate|rename|comment)\b/i;
@@ -313,8 +317,8 @@ export const schemaChange = (
     if (
       entry.source.name === source &&
       entry.state === "completed" &&
-      DDL.test(maskLiterals(entry.sql)) &&
-      (newest === null || entry.at >= newest.at)
+      (newest === null || entry.at >= newest.at) &&
+      codeReadings(entry.sql, null).some((code) => DDL.test(code))
     )
       newest = entry;
 

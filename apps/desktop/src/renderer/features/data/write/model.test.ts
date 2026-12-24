@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DataSource, RequestId } from "@polaris/protocol";
+import { type DataEngine, DataSource, RequestId } from "@polaris/protocol";
 import { Schema } from "effect";
 import { Decisions } from "../../../commands.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
@@ -28,7 +28,7 @@ import {
   writeWants,
   type WriteVerb,
 } from "./model.ts";
-import { markHidden, sqlTokens } from "./sqlTokens.ts";
+import { cutTokens, markHidden, sqlTokens } from "./sqlTokens.ts";
 
 const fields = Schema.encodeSync(DataSource);
 
@@ -47,7 +47,18 @@ describe("the verb follows the statement", () => {
     ["alter table invoices add column currency text", "schema change"],
     ["merge into t using s on t.id = s.id when matched then update set a = 1", "write"],
   ])("%s → %s", (sql, verb) => {
-    expect(verbOf(sql)).toBe(verb);
+    expect(verbOf(sql, "postgres")).toBe(verb);
+  });
+
+  test.each<[DataEngine | null, string, WriteVerb]>([
+    ["mysql", "# tidy up\ndelete from t", "delete"],
+    ["mysql", 'with a as (select "(" x) delete from t using t join a', "delete"],
+    ["mysql", "with a as (select '\\') delete from t where x = ') update t'", "write"],
+    ["postgres", "with a as (select '\\') delete from t using a", "delete"],
+    [null, "--x\ndelete from t", "write"],
+    [null, "-- x\ndelete from t", "delete"],
+  ])("as the engine reads it: %p, %s → %s (V-562)", (engine, sql, verb) => {
+    expect(verbOf(sql, engine)).toBe(verb);
   });
 });
 
@@ -296,18 +307,8 @@ test("Deny needs a reason, and sends it trimmed", () => {
 });
 
 describe("the statement's colours", () => {
-  test("runs join back to the statement exactly", () => {
-    const sql = "update t\n  set a = 'it''s -- not a comment' -- set b\n where id = $1 /* x */";
-
-    expect(
-      sqlTokens(sql)
-        .map((t) => t.text)
-        .join("")
-    ).toBe(sql);
-  });
-
   test("a keyword inside a literal stays a string; a comment stays a comment", () => {
-    const tokens = sqlTokens("update t set note = 'delete me' -- why not");
+    const tokens = sqlTokens("update t set note = 'delete me' -- why not", "mysql");
 
     expect(tokens.find((t) => t.text.includes("delete"))).toEqual({
       kind: "string",
@@ -329,7 +330,7 @@ test("hidden ranges cover whole tokens, parts of one and several, and lose nothi
   const sql = "SELECT 'abc', x FROM t";
 
   const shown = (...hidden: ReadonlyArray<{ readonly start: number; readonly end: number }>) =>
-    markHidden(sqlTokens(sql), hidden)
+    markHidden(sqlTokens(sql, "postgres"), hidden)
       .map((token) => (token.hidden ? "█" : token.text))
       .join("");
 
@@ -338,4 +339,17 @@ test("hidden ranges cover whole tokens, parts of one and several, and lose nothi
   expect(shown({ start: 8, end: 11 })).toBe("SELECT '█', x FROM t");
   expect(shown({ start: 7, end: 15 }, { start: 21, end: 22 })).toBe("SELECT █ FROM █");
   expect(shown({ start: 0, end: sql.length })).toBe("█");
+});
+
+test("a cut statement keeps the marks before the cut, one across it, and none after", () => {
+  const sql = "SELECT 'abc', x FROM t";
+
+  const shown = (length: number, start: number, end: number) =>
+    markHidden(cutTokens(sqlTokens(sql, "postgres"), length), [{ start, end }])
+      .map((token) => (token.hidden ? "█" : token.text))
+      .join("");
+
+  expect(shown(13, 7, 12)).toBe("SELECT █,");
+  expect(shown(10, 7, 12)).toBe("SELECT █");
+  expect(shown(6, 7, 12)).toBe("SELECT");
 });

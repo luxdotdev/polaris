@@ -5,6 +5,7 @@
  */
 import { attentionRequests, type HostView } from "@polaris/sdk";
 import { type MenuAction, type MenuItem, menuFor, type TurnStatus } from "./menu.ts";
+import { sessionScreen } from "./sessionScreen.ts";
 import { findRow, type SessionKey, sameKey, sessionRows } from "./sessions.ts";
 
 export type VoicePhase = "listening" | "finishing" | "review" | "failed";
@@ -120,8 +121,15 @@ const onSession = (state: AppState, key: SessionKey, input: Input): Step => {
 
   if (row === undefined) return [state, null];
 
-  if (input.kind === "click")
-    return to(state, { kind: "menu", key, items: menuFor(row.entry, lastTurnOf(state, key)) });
+  if (input.kind === "click") {
+    const { whole } = sessionScreen(row, state.notice);
+
+    return to(state, {
+      kind: "menu",
+      key,
+      items: menuFor(row.entry, lastTurnOf(state, key), whole),
+    });
+  }
 
   if (input.kind === "long-press")
     return to(

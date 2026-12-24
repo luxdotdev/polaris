@@ -77,19 +77,24 @@ const Reading = () => (
 interface BodyProps {
   readonly shown: TableBody;
   readonly table: string;
+  readonly engine: Engine;
   readonly detail: TableDetail | null;
   readonly onOpenTable: (ref: TableRef) => void;
   readonly rows: (footer: RowsFooter) => ReactNode;
 }
 
 /** The body for what `tableBodyOf` decided, one case each. */
-const Body = ({ shown, table, detail, onOpenTable, rows }: BodyProps) =>
+const Body = ({ shown, table, engine, detail, onOpenTable, rows }: BodyProps) =>
   TableBody.$match(shown, {
     DescribeFailed: ({ error }) => <Failed title={`Couldn't read ${table}`} fact={error} />,
     NoDetail: () => <Failed title={`Couldn't read ${table}`} fact={NO_DETAIL_FACT} />,
     Describing: () => <Reading />,
     Structure: () =>
-      detail === null ? <Reading /> : <Structure detail={detail} onOpenTable={onOpenTable} />,
+      detail === null ? (
+        <Reading />
+      ) : (
+        <Structure detail={detail} engine={engine} onOpenTable={onOpenTable} />
+      ),
     FilterProblem: ({ problem }) => <Failed title="The filter can't run" fact={problem} />,
     RowsFailed: ({ error }) => <Failed title="The filter didn't run" fact={error} />,
     Rows: ({ footer }) => rows(footer),
@@ -312,6 +317,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
       <Body
         shown={shown}
         table={tab.table}
+        engine={engine}
         detail={detail}
         onOpenTable={(ref) => openRef(ref)}
         rows={rows}

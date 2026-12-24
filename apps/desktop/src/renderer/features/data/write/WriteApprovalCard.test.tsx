@@ -12,6 +12,8 @@ import { approve, deny } from "../../needs-you/respond.ts";
 import { drained } from "../../session/drain.testing.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
 import {
+  APP_TARGET,
+  BRANCH_TARGET,
   credentialWrite,
   fixtureWrite,
   fixtureWriteApproval,
@@ -174,7 +176,6 @@ test("the worst case shows the changed columns, 20 of the rows, and offers the r
   expect(rows.querySelectorAll("tbody tr")).toHaveLength(40);
   expect(rows.querySelectorAll("thead th").length).toBeLessThanOrEqual(13);
   expect(screen.getByText("showing 20 of 1,204,118")).toBeTruthy();
-  expect(screen.getByText("Show the whole statement")).toBeTruthy();
   fireEvent.click(screen.getByText("Show all 256 columns"));
   expect(rows.querySelectorAll("thead th")).toHaveLength(257);
   // 10,000 cells: a busy machine can take over bun's 5 s to render them.
@@ -528,4 +529,77 @@ test("a write from an older Daemon warns that its SQL may hide something (V-556)
   expect(document.querySelector("[data-slot=approval-note]")?.textContent).toBe(
     "Part of this statement may be hidden. Update Polaris on its host."
   );
+});
+
+/** The card's statement as coloured runs, by the class each kind takes. */
+const coloured = (colour: string) =>
+  [...screen.getByTestId("data-write-sql").querySelectorAll(`.${colour}`)].map(
+    (run) => run.textContent
+  );
+
+test.each([
+  ["mysql", "DELETE FROM t WHERE id = 5--1 OR true", [], []],
+  ["postgres", "DELETE FROM t WHERE note = 'a\\' OR true --'", ["--'"], ["'a\\'"]],
+  [
+    "mysql",
+    "DELETE FROM t WHERE id = 1 # it's the test row\n OR true",
+    ["# it's the test row"],
+    [],
+  ],
+] as const)(
+  "on %s the card shows what runs as code: %s (V-562)",
+  (engine, sql, comments, strings) => {
+    render(
+      card(
+        fixtureWriteApproval(
+          fixtureWrite({ sql, target: engine === "mysql" ? BRANCH_TARGET : APP_TARGET })
+        )
+      )
+    );
+
+    expect(coloured("text-syntax-comment")).toEqual([...comments]);
+    expect(coloured("text-syntax-string")).toEqual([...strings]);
+    expect(coloured("text-syntax-keyword")).toContain("OR");
+  }
+);
+
+test.each([
+  ["past six lines", `DELETE FROM t WHERE id = 1${"\n".repeat(40)}OR true`],
+  ["past 600 characters", `DELETE FROM t WHERE id = 1${" ".repeat(700)}OR true`],
+])("a write waiting on the user shows all of a statement %s, unfolded (V-563)", (_, sql) => {
+  const start = sql.indexOf("true");
+
+  const statement = {
+    text: sql,
+    hidden: [{ start, end: sql.length }],
+    hiddenParams: [],
+  };
+
+  render(card(fixtureWriteApproval(fixtureWrite({ sql, statement }))));
+
+  expect(screen.getByTestId("data-write-sql").textContent).toBe(`${sql.slice(0, start)}hidden`);
+  expect(screen.queryByText("Show the whole statement")).toBeNull();
+  expect(screen.getByTestId("data-write-run").hasAttribute("disabled")).toBe(false);
+});
+
+test("a statement taller than its box says to scroll, and only then (V-563)", () => {
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  const sql = `DELETE FROM t WHERE id = 1${"\n".repeat(40)}OR true`;
+
+  const { unmount } = render(card(fixtureWriteApproval(fixtureWrite({ sql }))));
+
+  expect(screen.queryByTestId("data-write-more")).toBeNull();
+  unmount();
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get: () => 760,
+  });
+
+  try {
+    render(card(fixtureWriteApproval(fixtureWrite({ sql }))));
+    expect(screen.getByTestId("data-write-more").textContent).toBe("Scroll to read all 41 lines");
+  } finally {
+    if (own === undefined) Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+    else Object.defineProperty(HTMLElement.prototype, "scrollHeight", own);
+  }
 });

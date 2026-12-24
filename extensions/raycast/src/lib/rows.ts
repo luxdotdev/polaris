@@ -1,4 +1,4 @@
-import { alwaysAllowable, attentionRequests, sessionNeedsYou } from "@polaris/sdk";
+import { attentionRequests, sessionNeedsYou } from "@polaris/sdk";
 /**
  * What the commands list, from every Host's view: Agent Sessions in sections
  * by what they need from the user, approvals oldest first, and Workspaces.
@@ -133,6 +133,3 @@ export const workspaceRows = (
       sessionCount: view.sessions.filter((e) => e.session.workspaceId === workspace.id).length,
     }))
   );
-
-/** Only where the Daemon takes an Extension's "always". */
-export const offersAlwaysAllow = (approval: ApprovalRow["approval"]) => alwaysAllowable(approval);

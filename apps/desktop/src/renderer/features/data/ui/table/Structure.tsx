@@ -3,7 +3,7 @@
  * columns, indexes and constraints, at the density row height, its SQL syntax-coloured. A foreign
  * key opens its table.
  */
-import type { TableDetail } from "@polaris/protocol";
+import type { DataEngine, TableDetail } from "@polaris/protocol";
 import { Kicker } from "@polaris/ui";
 import type { ReactNode } from "react";
 import { SqlText } from "../../write/SqlText.tsx";
@@ -51,9 +51,11 @@ const Cell = ({ width, children }: { readonly width?: number; readonly children:
 
 export const Structure = ({
   detail,
+  engine,
   onOpenTable,
 }: {
   readonly detail: TableDetail;
+  readonly engine: DataEngine;
   readonly onOpenTable: (ref: TableRef) => void;
 }) => (
   <div data-testid="data-structure" className="min-h-0 flex-1 overflow-auto pb-4">
@@ -85,7 +87,7 @@ export const Structure = ({
             {c.default === null ? null : (
               <span>
                 <span className="text-syntax-keyword"> default </span>
-                <SqlText text={c.default} />
+                <SqlText text={c.default} engine={engine} />
               </span>
             )}
           </Cell>
@@ -106,7 +108,7 @@ export const Structure = ({
                 <span className="text-syntax-punctuation"> · </span>
               </>
             ) : null}
-            <SqlText text={index.definition} />
+            <SqlText text={index.definition} engine={engine} />
           </Cell>
         </Row>
       ))}
@@ -121,7 +123,7 @@ export const Structure = ({
             <span className="text-syntax-keyword">{constraint.kind}</span>
           </Cell>
           <Cell>
-            <SqlText text={constraint.definition} />
+            <SqlText text={constraint.definition} engine={engine} />
           </Cell>
         </Row>
       ))}
