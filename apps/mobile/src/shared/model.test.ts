@@ -5,6 +5,7 @@ import {
   DomainEvent,
   LinkedDeviceId,
   PairingId,
+  ScheduleId,
   SessionId,
   SharePresenceEntry,
   TurnId,
@@ -67,6 +68,18 @@ describe("bylines", () => {
 
     expect(bylineOf(raycast, asMaya).label).toBe("from Raycast");
   });
+});
+
+test("a Schedule's Turn reads as a schedule's, never as the owner's (ENG-1784)", () => {
+  const firing = Actor.cases.Schedule.make({
+    scheduleId: ScheduleId.make("sch-1"),
+    scheduledFor: "2026-12-24T09:00:00.000Z",
+  });
+
+  for (const viewer of [OWNER, asMaya]) {
+    expect(bylineOf(firing, viewer)).toEqual({ label: "a schedule", initials: "" });
+    expect(authorName(firing, viewer)).toBe("a schedule");
+  }
 });
 
 test("an agent's Comment reads as an agent's, never as the viewer's", () => {

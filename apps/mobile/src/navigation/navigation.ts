@@ -70,7 +70,7 @@ export const useNavigation = (): Navigation => {
 export const useScreenMoves = (): ScreenMoves => {
   // Every route's screen is on a native stack, which sends the transition events a ScreenPort hears.
   const screen = useScreen<ScreenPort>();
-  const late = useMemo(() => screenMoves(screen, moves.back), [screen]);
+  const late = useMemo(() => screenMoves(screen, router), [screen]);
 
   useEffect(() => {
     const stop = late.follow();

@@ -12,6 +12,7 @@ import {
   watchFor,
 } from "./feed.ts";
 import { follow, watchStore } from "./follow.ts";
+import { useSlowLoad } from "./useSlowLoad.ts";
 
 export { type LeadSession, withLiveness } from "./feed/index.ts";
 
@@ -58,11 +59,10 @@ export const useConstellationShown = (connection: HostConnection, constellationI
   const watch = useConstellationWatch(connection, constellationId);
   const status = useHostStatus(connection);
   const away = useAfter(status.state !== "connected");
+  const input = { hostId: connection.hostId, constellationId, epoch: status.epoch };
+  const state = shownConnection(status.state, away);
+  const shown = constellationShownOf(watch, input, state, connection.name);
+  const slow = useSlowLoad(`${input.hostId}/${constellationId}`, shown);
 
-  return constellationShownOf(
-    watch,
-    { hostId: connection.hostId, constellationId, epoch: status.epoch },
-    shownConnection(status.state, away),
-    connection.name
-  );
+  return slow ? constellationShownOf(watch, input, state, connection.name, slow) : shown;
 };
