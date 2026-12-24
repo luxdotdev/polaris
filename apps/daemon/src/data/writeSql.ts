@@ -118,17 +118,45 @@ export function topLevel(tokens: ReturnType<typeof sqlTokens>) {
   });
 }
 
+type Tokens = ReturnType<typeof sqlTokens>;
+
 const QUERY = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
 
+const TABLES_IN = new Set(["FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "LOW_PRIORITY", "IGNORE"]);
+
+const TABLES_END = new Set([
+  "WHERE",
+  "GROUP",
+  "HAVING",
+  "ORDER",
+  "UNION",
+  "EXCEPT",
+  "INTERSECT",
+  "SET",
+  ";",
+]);
+
 /** Whether the bracket at `i` holds tables: `FROM (a, b)`, `JOIN ((a, b))`; not `FROM (SELECT …)`. */
-function opensTables(tokens: ReturnType<typeof sqlTokens>, i: number, inTables: boolean) {
+function opensTables(tokens: Tokens, i: number, inTables: boolean) {
   const before = tokens[i - 1]?.word ?? "";
 
   return (
-    !QUERY.has(tokens[i + 1]?.word ?? "") &&
-    (["FROM", "JOIN", "STRAIGHT_JOIN"].includes(before) || (before === "(" && inTables))
+    !QUERY.has(tokens[i + 1]?.word ?? "") && (TABLES_IN.has(before) || (before === "(" && inTables))
   );
 }
+
+/** A table list starts at FROM or UPDATE, but not at `FOR UPDATE` or `ON DUPLICATE KEY UPDATE`. */
+function startsTables(tokens: Tokens, i: number) {
+  const { word } = tokens[i]!;
+
+  return (
+    word === "FROM" || (word === "UPDATE" && !["FOR", "KEY"].includes(tokens[i - 1]?.word ?? ""))
+  );
+}
+
+/** The names in `db.group` and the hint `USE INDEX FOR GROUP BY (…)` don't end a table list. */
+const endsTables = (tokens: Tokens, i: number) =>
+  TABLES_END.has(tokens[i]!.word) && ![".", "FOR"].includes(tokens[i - 1]?.word ?? "");
 
 export function refuseCommaJoins(sql: string, mode: LexicalMode) {
   let depth = 0;
@@ -149,23 +177,9 @@ export function refuseCommaJoins(sql: string, mode: LexicalMode) {
       depth--;
     }
 
-    if (token.word === "FROM") from.add(depth);
+    if (startsTables(tokens, i)) from.add(depth);
 
-    if (
-      [
-        "WHERE",
-        "GROUP",
-        "HAVING",
-        "ORDER",
-        "UNION",
-        "EXCEPT",
-        "INTERSECT",
-        "SET",
-        "VALUES",
-        ";",
-      ].includes(token.word)
-    )
-      from.delete(depth);
+    if (endsTables(tokens, i)) from.delete(depth);
 
     if (token.word === "," && from.has(depth))
       throw writeError(

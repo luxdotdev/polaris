@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { DataSource } from "@polaris/protocol";
 import { bindValues } from "./execution.ts";
-import { writePlan } from "./writeSql.ts";
+import { refuseCommaJoins, writePlan } from "./writeSql.ts";
 import { whereParams, checkPreviewKeys } from "./writeExecution.ts";
 
 const source = (engine: "postgres" | "mysql", locality: "local" | "remote" = "local") =>
@@ -166,6 +166,10 @@ test("a comma join is refused at any bracket depth, and commas elsewhere aren't 
     "SELECT v.* FROM ((a), v)",
     "SELECT v.* FROM ((SELECT 1, 2) x, v)",
     "SELECT * FROM (SELECT v.* FROM (a, v)) x",
+    "SELECT v.* FROM a USE INDEX FOR GROUP BY (PRIMARY), v",
+    "SELECT v.* FROM (a FORCE INDEX FOR ORDER BY (PRIMARY), v)",
+    "SELECT v.* FROM app.group, v",
+    "SELECT v.* FROM a JOIN b ON VALUES(id) IS NULL, v",
   ])
     expect(() => plan(read), read).toThrow("Comma-separated joins cannot be previewed.");
 
@@ -176,4 +180,24 @@ test("a comma join is refused at any bracket depth, and commas elsewhere aren't 
     "SELECT * FROM a WHERE id IN (1, 2) AND coalesce(b, 1) = 1",
   ])
     expect(plan(read).keyword, read).toBe("INSERT");
+});
+
+test("a trigger's multi-table UPDATE is refused, and its other commas aren't (V-521)", () => {
+  const mode = { engine: "mysql", sqlMode: "" } as const;
+
+  for (const body of [
+    "UPDATE a, v SET a.x = v.x",
+    "UPDATE (a, v) SET a.x = v.x",
+    "UPDATE IGNORE (a, v) SET a.x = v.x",
+    "BEGIN DELETE FROM a; UPDATE a, v SET a.x = v.x; END",
+  ])
+    expect(() => refuseCommaJoins(body, mode), body).toThrow("Comma-separated joins");
+
+  for (const body of [
+    "UPDATE a SET x = 1, y = 2",
+    "INSERT INTO a VALUES (1, 2), (3, 4) ON DUPLICATE KEY UPDATE x = 1, y = 2",
+    "BEGIN DELETE FROM a; INSERT INTO a VALUES (1), (2); END",
+    "SELECT x, y FROM a USE INDEX (p, q) WHERE x IN (1, 2) ORDER BY x, y",
+  ])
+    expect(() => refuseCommaJoins(body, mode), body).not.toThrow();
 });

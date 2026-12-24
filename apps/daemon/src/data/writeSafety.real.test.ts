@@ -250,6 +250,7 @@ test.skipIf(!databaseUrl("mysql"))(
         `SELECT v.* FROM ((${t}_from f, ${t}_view v))`,
         `SELECT v.* FROM ((SELECT 1) x, ${t}_view v)`,
         `SELECT v.* FROM ((${t}_from f), ${t}_view v)`,
+        `SELECT v.* FROM ${t}_from f USE INDEX FOR GROUP BY (PRIMARY), ${t}_view v`,
       ])
         await Promise.resolve(
           expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toThrow("cannot be")
@@ -261,6 +262,24 @@ test.skipIf(!databaseUrl("mysql"))(
         affected: 1,
       });
       expect(await write(`INSERT INTO ${t} TABLE ${t}_from`)).toMatchObject({ affected: 1 });
+
+      for (const [body, refused] of [
+        [`UPDATE ${t}_from f, ${t}_view v SET f.v = v.v`, true],
+        [`UPDATE (${t}_from f, ${t}_view v) SET f.v = v.v`, true],
+        [`DELETE FROM ${t}_from USING ${t}_view AS ${t}_from`, true],
+        [`UPDATE ${t}_from SET id = 1, v = 3`, false],
+        [`DELETE f FROM ${t}_from f JOIN ${t}_from g USING (id)`, false],
+      ] as const) {
+        await admin.unsafe(`CREATE TRIGGER ${t}_trg AFTER INSERT ON ${t} FOR EACH ROW ${body}`);
+        const result = expect(write(`INSERT INTO ${t} VALUES (1, 1)`), body);
+
+        await Promise.resolve(
+          refused
+            ? result.rejects.toThrow("cannot be previewed")
+            : result.resolves.toMatchObject({ note: "Not previewed: this table has triggers" })
+        );
+        await admin.unsafe(`DROP TRIGGER ${t}_trg`);
+      }
     } finally {
       await admin.unsafe(`DROP VIEW IF EXISTS ${t}_view`);
       await admin.unsafe(`DROP TABLE IF EXISTS ${t}, ${t}_from`);

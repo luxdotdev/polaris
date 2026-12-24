@@ -36,9 +36,23 @@ function tableAt(tokens: ReturnType<typeof sqlTokens>, i: number) {
   return table === undefined || (at > i + 1 && QUERIES.has(table.word)) ? undefined : at;
 }
 
+/** `DELETE FROM a USING v AS a` reads v; the USING of a join or of CONVERT names no table. */
+function refuseDeleteUsing(tokens: ReturnType<typeof sqlTokens>) {
+  let deleting = false;
+
+  for (const { word } of tokens) {
+    if (word === "DELETE") deleting = true;
+
+    if (["JOIN", "STRAIGHT_JOIN", "WHERE", "(", ";"].includes(word)) deleting = false;
+
+    if (word === "USING" && deleting) throw writeError("DELETE … USING cannot be previewed.");
+  }
+}
+
 function mysqlReferences(sql: string, source: DataSource, mode: LexicalMode) {
   refuseCommaJoins(sql, mode);
   const tokens = sqlTokens(sql, mode);
+  refuseDeleteUsing(tokens);
 
   return tokens.flatMap((_, i) => {
     const at = tableAt(tokens, i);
