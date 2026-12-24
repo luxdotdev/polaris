@@ -452,21 +452,31 @@ test("addresses in one IPv6 /64 share a source budget", async () => {
 test.each([
   ["IPv6 /48", (i: number) => `2001:db8:1:${i.toString(16)}::1`],
   ["IPv4 /24", (i: number) => `198.51.100.${i}`],
-])("one %s has a start budget of its own", async (_, address) => {
-  const { instance } = setup();
-  const vercel = { ...env, VERCEL: "1" };
+])("V-142: neighbours in the admin's %s can't refuse their sign-in", async (_, address) => {
+  const { instance, accounts } = setup();
 
-  const from = (ip: string) =>
-    start(undefined, instance({ env: vercel }), { "x-vercel-forwarded-for": ip });
+  // Eight neighbours each start as often as they may, then replay one callback until refused.
+  for (let i = 1; i <= 8; i++) {
+    const first = await start(address(i), instance());
 
-  for (let i = 1; i <= 12; i++) {
-    expect((await from(address(i))).status).toBe(i <= 10 ? 303 : 429);
+    while ((await start(address(i), instance())).status !== 429);
+    const location = first.headers.get("location");
+
+    if (location === null) continue;
+    const callback = accounts.approve(new URL(location), "p_member");
+    const request = () => callbackRequest(callback, valueOf(first, SIGN_IN_COOKIE));
+
+    while ((await finishSignIn(request(), address(i), instance())).status !== 429);
   }
 
-  expect((await from("2001:db8:2::1")).status).toBe(303);
+  const started = await start(address(100), instance());
+  expect(started.status).toBe(303);
+  const callback = accounts.approve(new URL(started.headers.get("location") ?? ""), "p_admin");
+  const request = callbackRequest(callback, valueOf(started, SIGN_IN_COOKIE));
+  expect((await finishSignIn(request, address(100), instance())).status).toBe(303);
 });
 
-/** One start and callback from its own IPv6 /48, so no source or network budget is shared. */
+/** One start and callback from its own IPv6 /48, so no source budget is shared. */
 async function signInFrom(browser: ReturnType<typeof setup>, network: number, personId: string) {
   const address = `2001:db8:${network.toString(16)}::1`;
   const started = await start(address, browser.instance());
