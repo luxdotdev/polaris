@@ -284,13 +284,17 @@ export interface AskingCall {
 const shellPrompt = (request: P.PermissionRequest, { input, directories }: AskingCall) => {
   const [named, ...rest] = request.resources;
   const single = named && named !== "*" && rest.length === 0 ? named : undefined;
-  const commandText = input === null ? single : (decodeShellInput(input)?.command ?? single);
+  const command = input === null ? undefined : decodeShellInput(input)?.command;
 
   return {
     kind: "command" as const,
     title: request.resources.join(", "),
-    commandText,
-    ...notedDetail(commandNotes(input, shellFields(directories)), null),
+    commandText: command ?? single,
+    // A call that has only started has no fields yet, so what it asks isn't known.
+    ...notedDetail(
+      commandNotes(command === undefined ? null : input, shellFields(directories)),
+      null
+    ),
   };
 };
 

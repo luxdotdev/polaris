@@ -3,6 +3,7 @@
  * the session's permission mode, how a request reads as an approval, and which
  * of the agent's options a decision picks.
  */
+import { isDeepStrictEqual } from "node:util";
 import {
   ApprovalDecision,
   type ApprovalKind,
@@ -180,7 +181,25 @@ const noted = ({ title, detail, textWhole }: ApprovalText): ApprovalText => ({
   ...notedDetail(textWhole === true ? [] : [CommandNote.notShown], detail),
 });
 
-/** A command's preview with what its text leaves out, from the call's announcement if need be. */
+/** What the request or the call's announcement asks for, and whether they name two commands. */
+const askedNotes = (
+  asked: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  directories: ReadonlyArray<string>
+) => {
+  const calls = [asked, ...(announced === undefined ? [] : [announced])];
+  const fields = commandFields(directories);
+
+  const notes = calls.flatMap(({ rawInput }) =>
+    rawInput === undefined || rawInput === null ? [] : commandNotes(rawInput, fields)
+  );
+
+  const commands = calls.flatMap((call) => P.shellCommand(call) ?? []);
+
+  return [...new Set([...notes, ...(new Set(commands).size > 1 ? [CommandNote.notShown] : [])])];
+};
+
+/** A command's preview, noting what its text leaves out of the request and its announcement. */
 const describeCommand = (
   toolCall: P.ToolCallFields,
   announced: P.ToolCallFields | undefined,
@@ -190,13 +209,16 @@ const describeCommand = (
   const preview = describe(toolCall);
 
   if (input === null) return noted({ ...preview, textWhole: true });
-  const notes = commandNotes(input, commandFields(directories));
+  const notes = askedNotes(toolCall, announced, directories);
   const { title, detail } = preview;
 
-  // With no `command`, the detail is the input itself, unless it was cut or names only paths.
+  // With no `command`, the detail is the input itself, unless it was cut or names only paths, or
+  // the announcement held something else.
   if (P.shellCommand({ ...toolCall, rawInput: input }) === null) {
     const access = notes.filter((note) => note !== CommandNote.notShown);
-    const left = preview.textWhole === true ? access : [...access, CommandNote.notShown];
+    const same = isDeepStrictEqual(announced?.rawInput ?? input, input);
+    const whole = same && preview.textWhole === true;
+    const left = whole ? access : [...access, CommandNote.notShown];
 
     return { title, ...notedDetail(left, detail) };
   }

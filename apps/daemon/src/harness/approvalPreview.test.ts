@@ -105,7 +105,7 @@ test.each<[string, Prompt]>([
   ["Codex", codex("git push")],
   ["Codex, with no reason", codex("git push", { reason: null, environmentId: null })],
   ["fx", acp({ action: "run", command: "git push", yield_time_ms: 60_000, cwd: "/repo/" })],
-  ["an ACP agent", acp({ command: "git push" })],
+  ["an ACP agent", acp({ command: "git push" }, { command: "git push" })],
   ["OpenCode", shell(["git push"], { command: "git push", timeout: 1000, workdir: "." })],
 ])("%s: a whole command is answered from the phone", (_, prompt) => {
   const request = recorded(prompt);
@@ -181,6 +181,17 @@ test.each<[string, Prompt, string]>([
     `${BACKGROUND} Runs in gpu:~/app.`,
   ],
   ["OpenCode, whose call Polaris doesn't have", shell(["make deploy"]), NOT_SHOWN],
+  ["OpenCode, whose call has only started", shell(["make deploy"], {}), NOT_SHOWN],
+  [
+    "an ACP agent, whose request leaves out what it announced",
+    acp({ command: "make deploy" }, { command: "make deploy", BypassSandbox: true }),
+    SANDBOX_OFF,
+  ],
+  [
+    "an ACP agent, asking for another command than it announced",
+    acp({ command: "make deploy" }, { command: "make test" }),
+    NOT_SHOWN,
+  ],
 ])("%s: the card says so, and no notification offers Approve", (_, prompt, note) => {
   const request = recorded(prompt);
 
@@ -291,4 +302,11 @@ test.each<[string, Prompt, boolean]>([
   expect(request.kind).toBe("tool");
   expect(request.textExact).toBe(whole ? true : undefined);
   expect(showsRequest(needsYouBody(request), request)).toBe(whole);
+});
+
+test("an ACP request with no command, unlike its announcement, isn't shown whole", () => {
+  const input = { script: "deploy" };
+
+  expect(hiddenNote(recorded(acp(input, input)))).not.toContain(NOT_SHOWN);
+  expect(hiddenNote(recorded(acp(input, { command: "make deploy" })))).toContain(NOT_SHOWN);
 });

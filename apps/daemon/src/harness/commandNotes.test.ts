@@ -17,6 +17,8 @@ test("a command in the session's own directory has no note, whichever way the Ha
     expect([link, real, `${link}/`, "."].map(noteOf)).toEqual([null, null, null, null]);
     expect(noteOf(join(link, "src"))).toBe(`Runs in ${join(link, "src")}.`);
     expect(noteOf("src")).toBe("Runs in src.");
+    // `out` may link elsewhere, whose parent isn't the session's directory.
+    expect(noteOf("out/..")).toBe("Runs in out/...");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -55,7 +55,11 @@ export const directory =
     if (!Predicate.isString(value)) return CommandNote.notShown;
     const [base = ""] = own;
 
-    if (value === "" || own.some((dir) => resolve(base, value) === resolve(dir))) return null;
+    // Past a link, `..` leaves the link's target, so its text alone doesn't say where it ends.
+    const climbs = value.split(/[\\/]/).includes("..");
+    const isOwn = !climbs && own.some((dir) => resolve(base, value) === resolve(dir));
+
+    if (value === "" || isOwn) return null;
 
     return quoted(value, CommandNote.runsIn);
   };
