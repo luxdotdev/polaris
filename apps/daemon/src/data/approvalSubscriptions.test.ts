@@ -73,7 +73,9 @@ for (const waiting of [false, true])
           yield* approvals.changes.pipe(Stream.runHead);
 
           const waiter = waiting
-            ? yield* approvals.awaitApproval(requestId, 1000).pipe(Effect.forkScoped)
+            ? yield* approvals
+                .awaitApproval(requestId, 1000, started.session.id)
+                .pipe(Effect.forkScoped)
             : undefined;
 
           if (waiting) yield* Deferred.await(waiterReady);
@@ -112,7 +114,9 @@ for (const waiting of [false, true])
           });
 
           if (waiter) expect(yield* Fiber.join(waiter)).toEqual({ status: "approved" });
-          expect(yield* approvals.awaitApproval(requestId, 10)).toEqual({ status: "approved" });
+          expect(yield* approvals.awaitApproval(requestId, 10, started.session.id)).toEqual({
+            status: "approved",
+          });
         })
       ).pipe(Effect.provide(layer), Effect.provide(TestClock.layer()))
     );

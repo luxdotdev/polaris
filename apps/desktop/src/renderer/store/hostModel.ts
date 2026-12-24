@@ -556,6 +556,8 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
       VulnerabilityReopened: () => unchanged,
       VulnerabilityFixed: () => unchanged,
       VulnerabilitiesMerged: () => unchanged,
+      // A Daemon keeps this one to itself.
+      DataAccessRevoked: () => unchanged,
       ScheduleCreated: onSchedules,
       ScheduleChanged: onSchedules,
       SchedulePaused: onSchedules,

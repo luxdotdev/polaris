@@ -120,6 +120,11 @@ server grant for the exact target. Ending a Turn withdraws pending cards through
 existing machine lifecycle, and waiters receive a denial. A timed-out wait leaves
 the card pending.
 
+A Teammate's answer counts only for the Agent Session shared with them: it leaves no rule, and
+sessions that joined the same card are told to ask again (V-396). A revoke is a `DataAccessRevoked`
+event in the commit that withdraws the cards it covers, so a rebuilt `data.sqlite` keeps it (V-395);
+revokes made before that event existed are only in `data.sqlite`.
+
 The Query Log retains the latest 10,000 entries per checkout. Remote entries contain
 SQL and attribution, but never bound parameters or result rows. Approval outcomes
 are joined from the durable approval projection. Outside-Polaris entries are

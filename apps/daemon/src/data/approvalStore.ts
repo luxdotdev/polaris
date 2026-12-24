@@ -7,7 +7,7 @@ import {
   type EventEnvelope,
   type DataSource,
 } from "@polaris/protocol";
-import { Match, Schema } from "effect";
+import { Match, Predicate, Schema } from "effect";
 import { serverEngine } from "./engine.ts";
 import { filePolicy } from "./sqlite/policy.ts";
 
@@ -31,6 +31,14 @@ export const sourceKey = (source: DataSource) =>
 
 /** Why a revoke closed the requests waiting on what it revoked. */
 export const ACCESS_REVOKED = "Access revoked";
+
+/** What a session that only joined the request hears when a Teammate answered it. */
+export const TEAMMATE_ANSWERED = "A teammate answered this for the agent session shared with them.";
+
+export type ReadOutcome =
+  | { readonly status: "approved" | "pending" }
+  | { readonly status: "denied"; readonly reason: string | null }
+  | { readonly status: "expired"; readonly reason: string };
 
 export const serverKey = (target: DataSourceApproval) =>
   JSON.stringify([target.engine, target.host, target.port, target.user]);
@@ -107,6 +115,15 @@ export class ApprovalStore {
     if (!columns.some((column) => column.name === "write_locality"))
       db.exec("ALTER TABLE data_approval_rules ADD COLUMN write_locality TEXT");
     upgradeBranchlessRules(db);
+
+    const requests = db
+      .query<{ name: string }, []>("PRAGMA table_info(data_approval_requests)")
+      .all();
+
+    if (!requests.some((column) => column.name === "own_session"))
+      db.exec(
+        "ALTER TABLE data_approval_requests ADD COLUMN own_session INTEGER NOT NULL DEFAULT 0"
+      );
   }
   get cursor() {
     return this.db
@@ -120,7 +137,7 @@ export class ApprovalStore {
         const { event } = envelope;
         Match.value(event).pipe(
           Match.tag("ApprovalRequested", ({ request }) => this.opened(request)),
-          Match.tag("ApprovalResolved", ({ requestId, decision }) => {
+          Match.tag("ApprovalResolved", ({ requestId, decision, actor }) => {
             const row = this.db
               .query<{ target: string }, [string]>(
                 "SELECT target FROM data_approval_requests WHERE id=?"
@@ -129,6 +146,13 @@ export class ApprovalStore {
 
             if (!row) return;
             const target = decodeTarget(row.target);
+            // A Teammate answers for the session shared with them, never for the Host.
+            const teammate = Predicate.isTagged(actor, "Teammate");
+
+            if (teammate)
+              this.db
+                .query("UPDATE data_approval_requests SET own_session=1 WHERE id=?")
+                .run(requestId);
             Match.value(decision).pipe(
               Match.tag("Allow", (choice) => {
                 // A revoke denied it while it waited: the revoke stands, and no rule follows.
@@ -138,7 +162,7 @@ export class ApprovalStore {
                   )
                   .run(requestId).changes;
 
-                if (allowed === 1 && choice.remember) {
+                if (allowed === 1 && choice.remember && !teammate) {
                   this.set(
                     choice.dataScope === "server" ? serverKey(target) : targetKey(target),
                     "approved"
@@ -149,11 +173,13 @@ export class ApprovalStore {
                 this.db
                   .query("UPDATE data_approval_requests SET status='denied',reason=? WHERE id=?")
                   .run(reason, requestId);
-                this.set(targetKey(target), "denied");
+
+                if (!teammate) this.set(targetKey(target), "denied");
               }),
               Match.orElse(() => {})
             );
           }),
+          Match.tag("DataAccessRevoked", ({ target }) => this.revoked(target)),
           Match.tag("ApprovalWithdrawn", ({ requestId, reason }) => {
             this.db
               .query(
@@ -171,8 +197,20 @@ export class ApprovalStore {
   private opened(request: ApprovalRequest) {
     if (!request.dataSource) return;
     this.db
-      .query("INSERT OR IGNORE INTO data_approval_requests VALUES (?,?,?,'pending',NULL)")
+      .query(
+        "INSERT OR IGNORE INTO data_approval_requests(id,session,target,status) VALUES (?,?,?,'pending')"
+      )
       .run(request.id, request.sessionId, JSON.stringify(request.dataSource));
+  }
+  private revoked(target: DataSourceApproval) {
+    this.db
+      .query("DELETE FROM data_approval_rules WHERE key IN (?,?)")
+      .run(targetKey(target), serverKey(target));
+    this.db
+      .query(
+        "UPDATE data_approval_requests SET status='denied',own_session=0,reason=? WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
+      )
+      .run(ACCESS_REVOKED, target.engine, target.host, target.port, target.user);
   }
   private set(key: string, access: string) {
     this.db
@@ -205,28 +243,13 @@ export class ApprovalStore {
       writes: exact?.write_locality === source.locality ? exact.writes : local ? "ask" : "off",
     };
   }
-  change(source: DataSource, writes?: DataSource["writes"], revoke?: boolean) {
-    const target = targetOf(source);
-    const key = targetKey(target);
-    this.db.transaction(() => {
-      if (revoke) {
-        this.db
-          .query("DELETE FROM data_approval_rules WHERE key IN (?,?)")
-          .run(key, serverKey(target));
-        this.db
-          .query(
-            "UPDATE data_approval_requests SET status='denied',reason=? WHERE json_extract(target,'$.engine')=? AND json_extract(target,'$.host')=? AND json_extract(target,'$.port')=? AND json_extract(target,'$.user')=?"
-          )
-          .run(ACCESS_REVOKED, target.engine, target.host, target.port, target.user);
-      }
-
-      if (writes !== undefined)
-        this.db
-          .query(
-            "INSERT INTO data_approval_rules(key,access,writes,origin,write_locality) VALUES (?,'needs-approval',?,'default',?) ON CONFLICT(key) DO UPDATE SET writes=excluded.writes,write_locality=excluded.write_locality"
-          )
-          .run(key, writes, source.locality);
-    })();
+  /** The writes policy is this Host's setting, kept here; access is folded from the event log. */
+  setWrites(source: DataSource, writes: DataSource["writes"]) {
+    this.db
+      .query(
+        "INSERT INTO data_approval_rules(key,access,writes,origin,write_locality) VALUES (?,'needs-approval',?,'default',?) ON CONFLICT(key) DO UPDATE SET writes=excluded.writes,write_locality=excluded.write_locality"
+      )
+      .run(targetKey(targetOf(source)), writes, source.locality);
   }
   join(id: string, session: string, turn: string) {
     this.db
@@ -238,19 +261,34 @@ export class ApprovalStore {
       this.db
         .query(`UPDATE data_approval_waiters SET used=1
       WHERE request=? AND session=? AND turn=? AND used=0 AND EXISTS (
-        SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved' AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'),json_extract(target,'$.branch.provider'),json_extract(target,'$.branch.name'))=?)`)
+        SELECT 1 FROM data_approval_requests WHERE id=? AND status='approved' AND (own_session=0 OR session=data_approval_waiters.session) AND json_array(json_extract(target,'$.engine'),json_extract(target,'$.host'),json_extract(target,'$.port'),json_extract(target,'$.database'),json_extract(target,'$.user'),json_extract(target,'$.branch.provider'),json_extract(target,'$.branch.name'))=?)`)
         .run(id, session, turn, id, targetKey(targetOf(source))).changes === 1
     );
   }
-  outcome(id: string) {
-    return (
-      this.writes.outcome(id) ??
-      this.db
-        .query<
-          { status: "approved" | "denied" | "pending"; reason: string | null; session: string },
-          [string]
-        >("SELECT status,reason,session FROM data_approval_requests WHERE id=?")
-        .get(id)
-    );
+  /** The answer to a read's request, for `session`, which opened or joined it. */
+  readOutcome(id: string, session: string): ReadOutcome | null {
+    const row = this.db
+      .query<
+        {
+          status: "approved" | "denied" | "pending";
+          reason: string | null;
+          session: string;
+          own_session: number;
+        },
+        [string]
+      >("SELECT status,reason,session,own_session FROM data_approval_requests WHERE id=?")
+      .get(id);
+
+    if (!row) return null;
+
+    if (row.own_session === 1 && row.session !== session)
+      return { status: "expired", reason: TEAMMATE_ANSWERED };
+
+    return row.status === "denied"
+      ? { status: "denied", reason: row.reason }
+      : { status: row.status };
+  }
+  outcome(id: string, session: string) {
+    return this.writes.outcome(id) ?? this.readOutcome(id, session);
   }
 }

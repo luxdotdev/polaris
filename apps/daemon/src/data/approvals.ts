@@ -6,6 +6,7 @@ export { DataApprovals } from "./approvalService.ts";
 import {
   ApprovalRequest,
   DataError,
+  DomainEvent,
   RequestId,
   type DataSource,
   type SessionId,
@@ -21,13 +22,16 @@ import { writeApprovalMethods } from "./writeApprovals.ts";
 import { daemonDenied, isDaemonSource } from "./daemonSources.ts";
 import { DataApprovalRequired, type DataApprovalOutcome } from "./approvalRequired.ts";
 
-/** A commit that opens, answers or withdraws an approval (`id`, when given). */
+/** A commit that opens, answers, withdraws or revokes an approval (`id`, when given). */
 export const approvalItem = (item: LiveItem, id?: RequestId) => {
   if (!Predicate.isTagged(item, "Event")) return false;
   const event = item.envelope.event;
 
   if (Predicate.isTagged(event, "ApprovalRequested"))
     return id === undefined || event.request.id === id;
+
+  // A revoke denies whatever it covers, and may commit with no request to withdraw.
+  if (Predicate.isTagged(event, "DataAccessRevoked")) return true;
 
   return (
     (Predicate.isTagged(event, "ApprovalResolved") ||
@@ -63,7 +67,13 @@ export const dataApprovalsLayer = Layer.effect(
             after,
             upTo: cut,
             sessionId: null,
-            eventTypes: ["ApprovalRequested", "ApprovalResolved", "ApprovalWithdrawn"],
+            eventTypes: [
+              "ApprovalRequested",
+              "ApprovalResolved",
+              "ApprovalWithdrawn",
+              "DataAccessRevoked",
+            ],
+            includeAllStreams: true,
           });
 
           yield* Effect.try({ try: () => repository.apply(entries, cut), catch: storageError });
@@ -80,10 +90,11 @@ export const dataApprovalsLayer = Layer.effect(
     });
 
     const outcome = Effect.fnUntraced(function* (
-      id: RequestId
+      id: RequestId,
+      sessionId: SessionId
     ): Effect.fn.Return<DataApprovalOutcome, DataError> {
       yield* sync;
-      const row = repository.outcome(id);
+      const row = repository.outcome(id, sessionId);
 
       if (!row) return { status: "denied", reason: "This data source approval no longer exists." };
 
@@ -211,16 +222,21 @@ export const dataApprovalsLayer = Layer.effect(
       });
     });
 
-    /** The requests a revoke denied leave Needs You, so no answer sent later can allow them. */
-    const withdrawRevoked = (source: DataSource) => {
-      const revoked = serverKey(targetOf(source));
+    /**
+     * One commit: the revoke, and the requests it covers leaving Needs You, so no answer sent later
+     * can allow them. The log holds both, so a rebuilt projection revokes too (V-395).
+     */
+    const commitRevoke = (source: DataSource) => {
+      const target = targetOf(source);
+      const revoked = serverKey(target);
 
       return events
         .commit({
           commandId: null,
           decide: (model) =>
-            Effect.succeed(
-              [...model.sessions.values()].flatMap((record) =>
+            Effect.succeed([
+              DomainEvent.cases.DataAccessRevoked.make({ target }),
+              ...[...model.sessions.values()].flatMap((record) =>
                 [...record.pending.values()]
                   .filter((r) => r.dataSource !== undefined && serverKey(r.dataSource) === revoked)
                   .flatMap(
@@ -232,22 +248,22 @@ export const dataApprovalsLayer = Layer.effect(
                         reason: ACCESS_REVOKED,
                       }).events
                   )
-              )
-            ),
+              ),
+            ]),
         })
         .pipe(Effect.mapError(storageError));
     };
 
-    const awaitApproval = (id: RequestId, timeoutMs: number) =>
+    const awaitApproval = (id: RequestId, timeoutMs: number, sessionId: SessionId) =>
       Effect.scoped(
         Effect.gen(function* () {
           const commits = yield* events.subscribe({ filter: (item) => approvalItem(item, id) });
-          const current = yield* outcome(id);
+          const current = yield* outcome(id, sessionId);
 
           if (current.status !== "pending") return current;
 
           const answer = yield* commits.pipe(
-            Stream.mapEffect(() => outcome(id)),
+            Stream.mapEffect(() => outcome(id, sessionId)),
             Stream.filter((value) => value.status !== "pending"),
             Stream.runHead,
             Effect.timeoutOption(timeoutMs)
@@ -289,13 +305,15 @@ export const dataApprovalsLayer = Layer.effect(
             message: "SQLite data sources are read-only, with no access to change.",
             fix: "Query the file; SQLite writes are not available yet.",
           });
-        yield* sync;
-        yield* Effect.try({
-          try: () => repository.change(source, writes, revoke),
-          catch: storageError,
-        });
 
-        if (revoke) yield* withdrawRevoked(source);
+        if (revoke) yield* commitRevoke(source);
+        yield* sync;
+
+        if (writes !== undefined)
+          yield* Effect.try({
+            try: () => repository.setWrites(source, writes),
+            catch: storageError,
+          });
         yield* PubSub.publish(changes, undefined);
       }),
     };

@@ -122,7 +122,8 @@ export class DataQueries extends Context.Service<
     ) => Effect.Effect<typeof DataQueryLogPage.Type, Failure>;
     readonly awaitApproval: (
       id: RequestId,
-      timeoutMs: number
+      timeoutMs: number,
+      sessionId: SessionId
     ) => Effect.Effect<DataApprovalOutcome>;
     readonly recordOutside: (input: OutsideInput) => Effect.Effect<void, Failure>;
   }
