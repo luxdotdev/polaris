@@ -262,6 +262,7 @@ function createReleaseFilter(isReleased: ReleaseCheck) {
       affectedHosts: Math.min(summary.affectedHosts, maxHosts(versions)),
       establishedHosts: Math.min(summary.establishedHosts, maxOf(versions, "establishedHosts")),
       registrations,
+      weight: summary.weight,
       firstSeen,
       lastSeen,
       versions,
@@ -478,6 +479,7 @@ export async function syncDailyCrashes({
     endDay: day,
     windowDays,
     minHostsToOpen,
+    minRegistrationDays: MIN_REGISTRATION_DAYS,
     tracked,
   });
 
@@ -496,10 +498,10 @@ export async function syncDailyCrashes({
     else counts.skipped += 1;
   }
 
-  // Registration days first: they take time to collect, a day's batch of installations doesn't.
+  // Weight first: registration days take time to collect, and many signatures split a Host's vote.
   released.sort(
     (a, b) =>
-      registrationDays(b.registrations) - registrationDays(a.registrations) ||
+      b.weight - a.weight ||
       b.establishedHosts - a.establishedHosts ||
       b.affectedHosts - a.affectedHosts ||
       b.crashes - a.crashes

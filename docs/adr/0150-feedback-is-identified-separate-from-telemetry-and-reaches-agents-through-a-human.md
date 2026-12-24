@@ -120,7 +120,8 @@ spent (V-487, V-448, V-459, V-463, V-484). The cron still files on its own, with
 
 - The established installations behind an open or a reopen must have registered on at least 3
   different UTC days, on published Releases. A reopen counts only installations on Releases strictly
-  newer than the closed issue. Signatures spanning more registration days go first.
+  newer than the closed issue. Signatures spanning more registration days go first, each day now
+  counted at a share (see the V-489 amendment).
 - Opens and reopens have separate daily budgets, 7 and 3, so neither can use up the other.
 - Automatic priority stops at Medium. High and Urgent are a human's call.
 - Nothing new is stored. Registration days are already on each Report, and Axiom returns only
@@ -139,3 +140,17 @@ Duplicate of an unrelated issue (V-451). Only an exact Crash Signature match now
 match Jev judged becomes a line in the description, "Possible duplicate of ENG-n", with no
 Duplicate relation, and the issue stays in Triage. Records saved before this keep their
 `semantic` match.
+
+## Amendment, 2026-12-24: a Host splits its vote between the crashes it reports (V-489, ENG-1643)
+
+The crash cron took the 200 signatures with the most established Hosts, then filed those spanning
+the most registration days first. A Host could back 40 signatures a window at full strength, so
+about 100 Hosts could keep 200 junk signatures ahead of a real crash for as long as they sent fresh
+ones. Both steps now order by weight: each registration day behind a signature counts one point,
+divided by how many signatures that day's most focused Host reported. Axiom works it out from rows
+it already has and returns only the signature and its weight.
+
+The floors that let an issue open haven't changed, and a Host whose crashes really are varied only
+lowers their order. What remains is what the ENG-1643 amendment accepts: an operator with enough
+installations, registered over enough days and each reporting few signatures, still looks like real
+Hosts. Outranking a crash now costs installations for every junk signature, not for the whole set.

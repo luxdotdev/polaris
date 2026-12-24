@@ -79,12 +79,9 @@ export function summaryOf(
     { appVersion: "0.14.0", channel: "stable", crashes, affectedHosts, establishedHosts },
   ];
 
-  return {
-    signature,
-    crashes,
-    affectedHosts,
-    establishedHosts,
-    registrations: versions.flatMap(({ appVersion, channel, establishedHosts: hosts }) =>
+  const registrations =
+    overrides.registrations ??
+    versions.flatMap(({ appVersion, channel, establishedHosts: hosts }) =>
       registeredOn(
         Array.from({ length: Math.min(hosts, 5) }, (_, day) => day),
         {
@@ -92,7 +89,16 @@ export function summaryOf(
           channel,
         }
       )
-    ),
+    );
+
+  return {
+    signature,
+    crashes,
+    affectedHosts,
+    establishedHosts,
+    registrations,
+    // Each Host reported nothing else, so its registration day counts in full.
+    weight: new Set(registrations.map((row) => row.day)).size,
     firstSeen,
     lastSeen,
     versions,

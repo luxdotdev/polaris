@@ -3,6 +3,9 @@ import { CrashSignature } from "@polaris/feedback";
 import { TelemetryQueryError } from "@polaris/telemetry/query";
 import { Schema } from "effect";
 import { createAxiomCrashSource, queryInBatches, SUMMARY_LIMIT, TRUNCATED_LIMIT } from "./axiom";
+import { crashIssueUuid } from "./format";
+import { syncDailyCrashes } from "./sync";
+import { fakeTracker } from "./test-fixtures";
 
 const DAY = "2026-12-15";
 
@@ -69,6 +72,8 @@ interface Crash {
   readonly combinations?: number;
   /** Rows of registration days, most Hosts first. */
   readonly registeredDays?: number;
+  /** Signatures each of its Hosts reported in the window, this one included. */
+  readonly reported?: number;
 }
 
 const DAYS = ["2026-12-14", DAY];
@@ -146,13 +151,24 @@ function fakeAxiom(crashes: ReadonlyArray<Crash>) {
       );
     }
 
-    const floor = numberIn(apl, /establishedHosts >= (\d+)/) || 0;
+    if (apl.includes("weight = sum(share)")) {
+      const weightOf = ({ registeredDays = 1, reported = 1 }: Crash) => registeredDays / reported;
+      const hosts = numberIn(apl, /establishedHosts >= (\d+)/) || 1;
+      const daysFloor = numberIn(apl, /registrationDays >= (\d+)/) || 0;
+
+      return table(
+        ["signature", "weight"],
+        matching
+          .filter((c) => c.establishedHosts >= hosts && (c.registeredDays ?? 1) >= daysFloor)
+          .sort((a, b) => weightOf(b) - weightOf(a) || b.establishedHosts - a.establishedHosts)
+          .slice(0, limit)
+          .map((c) => [c.signature, weightOf(c)])
+      );
+    }
 
     return table(
       ["signature", "crashes", "affectedHosts", "establishedHosts", "firstSeen", "lastSeen"],
       matching
-        .filter((crash) => crash.establishedHosts >= floor)
-        .sort((a, b) => b.establishedHosts - a.establishedHosts)
         .slice(0, limit)
         .map((c) => [c.signature, 18, 9, c.establishedHosts, seen(DAY), seen(DAY)])
     );
@@ -170,7 +186,13 @@ function fakeAxiom(crashes: ReadonlyArray<Crash>) {
   });
 }
 
-const request = { endDay: DAY, windowDays: 8, minHostsToOpen: 3, tracked: [] };
+const request = {
+  endDay: DAY,
+  windowDays: 8,
+  minHostsToOpen: 3,
+  minRegistrationDays: 1,
+  tracked: [],
+};
 
 const junk = (count: number, establishedHosts: number) =>
   Array.from({ length: count }, (_, i) => ({ signature: sig(i + 1), establishedHosts }));
@@ -206,11 +228,15 @@ test("V-489: canceled junk gives up its places to signatures without an issue", 
 });
 
 test("V-489: a signature that couldn't open an issue takes no place", async () => {
-  const source = fakeAxiom([...junk(10, 2), { signature: sig(9_003), establishedHosts: 3 }]);
-
-  expect((await source.summaries(request)).map((summary) => summary.signature)).toEqual([
-    sig(9_003),
+  const source = fakeAxiom([
+    ...junk(10, 2),
+    { signature: sig(9_008), establishedHosts: 50, registeredDays: 2 },
+    { signature: sig(9_003), establishedHosts: 3, registeredDays: 3 },
   ]);
+
+  const found = await source.summaries({ ...request, minRegistrationDays: 3 });
+
+  expect(found.map((summary) => summary.signature)).toEqual([sig(9_003)]);
 });
 
 test("V-488: a signature alone at the row cap keeps its counts and the top rows of every day", async () => {
@@ -250,4 +276,26 @@ test("V-487: each signature carries the days its established Hosts registered, e
     { appVersion: "0.14.0", channel: "stable", day: 20_000 },
     { appVersion: "0.14.0", channel: "stable", day: 20_001 },
   ]);
+});
+
+test("V-489: Hosts that spread their reports over junk signatures can't keep a real crash from opening", async () => {
+  const real = sig(9_009);
+
+  // 200 signatures on 20 Hosts each is 100 Hosts at the crash limit: 40 signatures a window.
+  const flood = junk(SUMMARY_LIMIT, 20).map((crash) => ({
+    ...crash,
+    registeredDays: 20,
+    reported: 40,
+  }));
+
+  const { tracker, created } = fakeTracker();
+
+  await syncDailyCrashes({
+    day: DAY,
+    crashes: fakeAxiom([...flood, { signature: real, establishedHosts: 19, registeredDays: 4 }]),
+    isReleased: async () => true,
+    tracker,
+  });
+
+  expect(created[0]?.id).toBe(crashIssueUuid(real));
 });
