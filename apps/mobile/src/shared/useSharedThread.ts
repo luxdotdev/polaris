@@ -6,7 +6,9 @@
 import {
   Command,
   type Comment,
+  type ConstellationId,
   type SessionId,
+  type Share,
   type SharePresenceEntry,
   ShareTarget,
   type TurnId,
@@ -14,7 +16,7 @@ import {
 import { Effect, Fiber, Predicate, Stream } from "effect";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { harnessName } from "../home/model/format.ts";
-import type { HostConnection } from "../runtime/hostConnection.ts";
+import type { HostConnection, LiveHost } from "../runtime/hostConnection.ts";
 import { useLiveHost } from "../runtime/hosts.tsx";
 import type { SessionFold } from "../thread/fold.ts";
 import { newCommandId } from "../thread/source.ts";
@@ -26,6 +28,7 @@ import {
   sendBatch,
   targetAfter,
 } from "./commenting.ts";
+import { readMembership, sharedConstellations } from "./membership.ts";
 import { sessionRole } from "./roles.ts";
 import { useShared } from "./SharedProvider.tsx";
 import { type QueueView, queueView } from "./queue.ts";
@@ -117,6 +120,53 @@ const usePresence = (connection: HostConnection | null, sessionId: SessionId) =>
   return presence;
 };
 
+const NO_SHARES: ReadonlyArray<Share> = [];
+
+/** The Shares the Host last said, kept while it is away so the thread's role doesn't change. */
+const useToldShares = (hostKey: string, live: LiveHost | null) => {
+  const [told, setTold] = useState({ hostKey, shares: live?.shares ?? NO_SHARES });
+
+  if (live !== null && (told.shares !== live.shares || told.hostKey !== hostKey))
+    setTold({ hostKey, shares: live.shares });
+
+  return live?.shares ?? (told.hostKey === hostKey ? told.shares : NO_SHARES);
+};
+
+/**
+ * The Constellation the session belongs to, null until known. Read again on each connection, change
+ * of Shares and new Turn, since the owner may hand its lead to another session.
+ */
+const useMembership = (
+  live: LiveHost | null,
+  shares: ReadonlyArray<Share>,
+  sessionId: SessionId,
+  fold: SessionFold | null
+): ConstellationId | null => {
+  const [read, setRead] = useState<{
+    readonly sessionId: SessionId;
+    readonly constellationId: ConstellationId | null;
+  } | null>(null);
+
+  const constellations = useMemo(() => sharedConstellations(shares), [shares]);
+  const loaded = fold !== null;
+  const worker = fold?.session.worker ?? null;
+  const lastTurn = fold?.turns.at(-1)?.turn.id;
+
+  useEffect(() => {
+    if (live === null || !loaded || constellations.length === 0) return;
+
+    const fiber = Effect.runFork(
+      readMembership(live.client, constellations, sessionId, worker).pipe(
+        Effect.map((constellationId) => setRead({ sessionId, constellationId }))
+      )
+    );
+
+    return () => void Effect.runFork(Fiber.interrupt(fiber));
+  }, [live, constellations, loaded, sessionId, worker, lastTurn]);
+
+  return read !== null && read.sessionId === sessionId ? read.constellationId : null;
+};
+
 export const useSharedThread = (
   connection: HostConnection | null,
   sessionId: SessionId,
@@ -127,12 +177,13 @@ export const useSharedThread = (
   const { accepted } = useShared();
   const hostKey = connection?.hostId ?? "";
 
-  const role =
-    sessionRole(sessionId, live?.shares ?? [], accepted, hostKey) ?? teammate?.role ?? null;
+  const shares = useToldShares(hostKey, live);
+  const constellationId = useMembership(live, shares, sessionId, fold);
+  const role = sessionRole({ sessionId, constellationId }, shares, accepted, hostKey);
 
   const viewer = useMemo(
     (): Viewer =>
-      teammate === null || role === null
+      teammate === null
         ? OWNER
         : { kind: "teammate", personId: teammate.personId, role, ownerName: teammate.ownerName },
     [teammate, role]

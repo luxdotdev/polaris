@@ -1,16 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
+  type ApprovalRequest,
   Command,
   CommandId,
   LinkedDeviceId,
   RequestId,
   SessionId,
 } from "@polaris/protocol";
-import type { Answer } from "./answer.ts";
+import type { DaemonClient } from "@polaris/client/rpc";
+import { Effect, Stream } from "effect";
+import { commandApproval, originApproval } from "../home/fixtures.testing.ts";
+import type { HostConnection } from "../runtime/hostConnection.ts";
+import { snapshot } from "../thread/daemon.testing.ts";
+import { type Answer, type AskedAnswer, routeOf, DEFAULT_ACTION } from "./answer.ts";
 import {
+  answerHost,
   type AnswerHost,
   deliverAnswer,
+  requestData,
   sendAnswer,
   unlinkNotice,
   unsentNotice,
@@ -51,6 +59,7 @@ const fakeHost = (comes: "live" | "never") => {
       if (!live) throw new Error("offline");
       unlinked.push(id);
     },
+    request: () => Promise.resolve(null),
     dispatch: async (payload) => {
       if (!live) throw new Error("offline");
       sent.push(payload);
@@ -143,5 +152,93 @@ describe("unlinking the announced browser", () => {
     expect(await sendAnswer([{ ...host, isLive: () => true }], target)).toBe("failed");
     expect(unlinked).toEqual([]);
     expect(unlinkNotice("failed", "Vega Studio")?.body).toContain("Devices to check Vega Studio");
+  });
+});
+
+describe("allowing a request from its notification", () => {
+  const asked = (reply: AskedAnswer["reply"]): AskedAnswer => ({
+    hostId: "h1",
+    sessionId: SessionId.make("s1"),
+    requestId: RequestId.make("r1"),
+    reply,
+  });
+
+  /** A live Host whose session has `open` waiting, and what it was sent; null never answers. */
+  const daemon = (open: ReadonlyArray<ApprovalRequest> | null) => {
+    const decisions: Array<ApprovalDecision> = [];
+    const first = snapshot([]);
+
+    const subscribeSession = () =>
+      open === null ? Stream.never : Stream.make({ ...first, pendingApprovals: open });
+
+    const dispatch = ({ command }: { command: Command }) =>
+      Effect.sync(() => {
+        if (Command.guards.RespondToApproval(command)) decisions.push(command.decision);
+      });
+
+    const calls = {
+      // SAFETY: answering takes the first item of the stream; that is all this returns.
+      subscribeSession: subscribeSession as DaemonClient["subscribeSession"],
+      // SAFETY: answering discards what dispatch succeeds with.
+      dispatch: dispatch as DaemonClient["dispatch"],
+    };
+
+    // SAFETY: answering makes only these two calls.
+    const client = calls as DaemonClient;
+
+    // SAFETY: already live, so answerHost needs no subscription.
+    const host = {
+      hostId: "h1",
+      live: () => ({}),
+      run: <A, E>(operation: (c: DaemonClient) => Effect.Effect<A, E>) =>
+        Effect.runPromise(operation(client)),
+    } as HostConnection;
+
+    return { host: answerHost(host), decisions };
+  };
+
+  test("a write's Approve names its scope, which an older Daemon needs (ENG-1628)", async () => {
+    const { host, decisions } = daemon([originApproval("s1", "r1", "POST")]);
+
+    expect(await sendAnswer([host], asked("approve"))).toBe("sent");
+    expect(decisions).toEqual([
+      ApprovalDecision.cases.Allow.make({ remember: false, originScope: "reads-and-writes" }),
+    ]);
+  });
+
+  test.each([
+    ["another request is open", [originApproval("s1", "r2", "POST")], "approve", "settled"],
+    ["the Host doesn't say what it asks", null, "approve", "failed"],
+    ["Always here is asked of an origin", [originApproval("s1", "r1", "GET")], "always", "in-app"],
+  ] as const)("nothing is sent when %s", async (_, open, reply, outcome) => {
+    const { host, decisions } = daemon(open);
+
+    expect(await sendAnswer([host], asked(reply), 50)).toBe(outcome);
+    expect(decisions).toEqual([]);
+    expect(unsentNotice(outcome, "Vega Studio")?.body).toContain("Open Polaris");
+  });
+
+  test("Always here still answers a command", async () => {
+    const { host, decisions } = daemon([commandApproval("s1", "r1", "git push")]);
+
+    expect(await sendAnswer([host], asked("always"))).toBe("sent");
+    expect(decisions).toEqual([ApprovalDecision.cases.Allow.make({ remember: true })]);
+  });
+
+  test("Deny is sent without reading the request", async () => {
+    const { host, decisions } = daemon(null);
+
+    expect(await sendAnswer([host], asked("deny"), 50)).toBe("sent");
+    expect(decisions).toEqual([ApprovalDecision.cases.Deny.make({ reason: null })]);
+  });
+
+  test("tapping the notice of an unsent answer opens the request's session", () => {
+    expect(
+      routeOf({
+        actionIdentifier: DEFAULT_ACTION,
+        category: null,
+        userInfo: [requestData(asked("approve"))],
+      })
+    ).toEqual({ screen: "thread", hostId: "h1", sessionId: "s1" });
   });
 });

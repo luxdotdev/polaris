@@ -20,6 +20,19 @@ const accepted = (
 
 const HOST = sharedHostKey(accepted("s1", "contributor"));
 
+const C1 = ConstellationId.make("c1");
+
+/** The thread s1, in no Constellation or in `constellationId`. */
+const thread = (id: string, constellationId: ConstellationId | null = null) => ({
+  sessionId: SessionId.make(id),
+  constellationId,
+});
+
+const onConstellation = (id: string, role: ShareRole) => ({
+  target: ShareTarget.cases.Constellation.make({ constellationId: ConstellationId.make(id) }),
+  role,
+});
+
 const onSession = (id: string, role: ShareRole) => ({
   target: ShareTarget.cases.Session.make({ sessionId: SessionId.make(id) }),
   role,
@@ -35,13 +48,7 @@ test("a role the owner changed is kept for that session of that Host and Account
     accepted("c1", "contributor", { share: planning }),
   ];
 
-  const live = [
-    onSession("s1", "commenter"),
-    {
-      target: ShareTarget.cases.Constellation.make({ constellationId: ConstellationId.make("c1") }),
-      role: "commenter" as const,
-    },
-  ];
+  const live = [onSession("s1", "commenter"), onConstellation("c1", "commenter")];
 
   // s2 isn't in the answer, so its role stays.
   expect(withLiveRoles(held, HOST, live).map((s) => s.role)).toEqual([
@@ -58,15 +65,56 @@ test("two live Shares of one session show the contributor's, in either order", (
 
   for (const live of [both, both.toReversed()]) {
     expect(withLiveRoles(held, HOST, live)[0]?.role).toBe("contributor");
-    expect(sessionRole("s1", live, held, HOST)).toBe("contributor");
+    expect(sessionRole(thread("s1"), live, held, HOST)).toBe("contributor");
   }
 });
 
 test("with the Host away, a thread keeps its own session's last role, not another's", () => {
   const held = [accepted("s1", "contributor"), accepted("s2", "commenter")];
 
-  expect(sessionRole("s2", [], held, HOST)).toBe("commenter");
-  expect(sessionRole("s3", [], held, HOST)).toBeNull();
+  expect(sessionRole(thread("s2"), [], held, HOST)).toBe("commenter");
+  // Nothing kept covers s3, so it offers the least rather than another session's role.
+  expect(sessionRole(thread("s3"), [], [accepted("s1", "contributor")], HOST)).toBe("commenter");
+});
+
+test("a Share of the thread's Constellation counts beside its own, whichever is wider (ENG-960)", () => {
+  const held = [accepted("s1", "commenter")];
+
+  for (const [own, whole] of [
+    ["commenter", "contributor"],
+    ["contributor", "commenter"],
+  ] as const) {
+    const live = [onSession("s1", own), onConstellation("c1", whole)];
+
+    expect(sessionRole(thread("s1", C1), live, held, HOST)).toBe("contributor");
+  }
+});
+
+test("revoking the Contributor Share of two leaves the other's role, not the kept one", () => {
+  const held = [accepted("s1", "contributor")];
+
+  expect(sessionRole(thread("s1", C1), [onConstellation("c1", "commenter")], held, HOST)).toBe(
+    "commenter"
+  );
+  expect(sessionRole(thread("s1", C1), [onSession("s1", "commenter")], held, HOST)).toBe(
+    "commenter"
+  );
+});
+
+test("a Contributor Share of an unrelated Constellation or session never widens the thread", () => {
+  const live = [
+    onSession("s1", "commenter"),
+    onConstellation("c2", "contributor"),
+    onSession("s2", "contributor"),
+  ];
+
+  // The kept role is not used either once the Host has said what is shared.
+  expect(sessionRole(thread("s1"), live.slice(1), [accepted("s1", "contributor")], HOST)).toBe(
+    "commenter"
+  );
+
+  for (const at of [thread("s1", C1), thread("s1")])
+    expect(sessionRole(at, live, [accepted("s1", "contributor")], HOST)).toBe("commenter");
 });
 
 test("two Hosts answering at once both keep their roles, and no change writes nothing", async () => {

@@ -3,7 +3,13 @@
  * running Round's pairs and every session under or forked from one, the Lead's reads included.
  * Their Session State stays readable. The user is never asked.
  */
-import { AgentSession, BackgroundTask, type SessionId, type TaskId } from "@polaris/protocol";
+import {
+  AgentSession,
+  BackgroundTask,
+  type SessionId,
+  type TaskId,
+  WorktreeSetupRun,
+} from "@polaris/protocol";
 import { Struct } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { pairOf } from "./declare.ts";
@@ -116,8 +122,30 @@ export const transcriptHold = (
 export const wordlessTasks = (tasks: ReadonlyArray<BackgroundTask>) =>
   tasks.map((task) => new BackgroundTask({ id: task.id, kind: task.kind, description: "" }));
 
+/** A setup run by its state only: what it ran, where and what it printed stay held (V-519). */
+export const wordlessSetup = (setup: WorktreeSetupRun) =>
+  new WorktreeSetupRun(
+    Struct.assign(setup, { command: "", cwd: "", fingerprint: null, output: "" })
+  );
+
 /** A held session's name to an agent: its Harness or its own agent may have retitled it. */
 const heldTitle = (reviews: string) => `Paired Sweep for ${reviews}`;
+
+/** The title an agent `caller` may find a session by; null for one it may not see (V-522). */
+export const shownTitle = (
+  model: Pick<ReadModel, "constellations" | "sessions">,
+  visibility: PairingVisibility,
+  caller: SessionId
+) => {
+  const holds = transcriptHold(model, visibility, caller);
+
+  return (session: AgentSession): string | null => {
+    if (visibility.hidesSession(session.id)) return null;
+    const reviews = holds(session.id);
+
+    return reviews === null ? session.title : heldTitle(reviews);
+  };
+};
 
 /** A held session's row: its state, without the words its Turns left on it. */
 export const withoutWords = (session: AgentSession, reviews: string) =>
@@ -127,6 +155,12 @@ export const withoutWords = (session: AgentSession, reviews: string) =>
       lastError: null,
       lastReplyPreview: null,
       suggestedReply: null,
+      // The Harness's own transcript opens by its cursor.
+      harnessCursor: null,
+      worktreeSetup: session.worktreeSetup === null ? null : wordlessSetup(session.worktreeSetup),
+      ...(session.subagent === undefined
+        ? undefined
+        : { subagent: { ...session.subagent, name: heldTitle(reviews) } }),
       ...(session.backgroundTasks === undefined
         ? undefined
         : { backgroundTasks: wordlessTasks(session.backgroundTasks) }),

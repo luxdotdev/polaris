@@ -3,6 +3,7 @@
  * from its Vulnerability events. The decider in `../vulnerabilities/` validates against it.
  */
 import {
+  type AddedBytes,
   checkFix,
   type Dismissal,
   type DomainEvent,
@@ -12,6 +13,7 @@ import {
   highestSeverity,
   recordNumber,
   reopensFixed,
+  type SessionId,
   Sweep,
   SweepCredit,
   type SweepId,
@@ -164,6 +166,13 @@ const leadRecordOf = (dismissal: Dismissal) =>
 export const firstSweepOf = (v: Vulnerability): SweepId | undefined =>
   v.firstSweep ?? v.credits[0]?.sweepId;
 
+/** The session whose Sweep first recorded `v`; null for an import the user ran. */
+const finderOf = (book: VulnerabilityBook, v: Vulnerability) => {
+  const first = firstSweepOf(v);
+
+  return first === undefined ? null : book.sweeps.get(first)?.sessionId;
+};
+
 const firstSweepField = (firstSweep: SweepId | undefined) =>
   firstSweep === undefined ? {} : { firstSweep };
 
@@ -191,6 +200,8 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     fingerprints: v.fingerprints,
     credits: v.credits,
     ...firstSweepField(v.firstSweep),
+    ...(v.suggestedFixBy === undefined ? undefined : { suggestedFixBy: v.suggestedFixBy }),
+    ...(v.addedBytes === undefined ? undefined : { addedBytes: v.addedBytes }),
     fixes: v.fixes,
     fixedBy: v.fixedBy,
     links: v.links,
@@ -263,15 +274,96 @@ const changeSweep = (
   return { ...book, sweeps };
 };
 
+// ── Who added what (V-523, ADR 0146) ────────────────────────────────────────
+// Locations, fingerprints and a suggested fix name no author: the fold tallies their bytes.
+
+type Matched = Pick<Vulnerability, "locations" | "fingerprints">;
+
+/** UTF-8 JSON bytes of `value`, with the comma beside it. */
+export const textBytes = (value: Matched["locations"][number] | string) =>
+  Buffer.byteLength(JSON.stringify(value)) + 1;
+
+const gained = (before: Matched, after: Matched) =>
+  [
+    ...after.locations.slice(before.locations.length),
+    ...after.fingerprints.slice(before.fingerprints.length),
+  ].reduce((bytes, value) => bytes + textBytes(value), 0);
+
+const tallied = (
+  held: ReadonlyArray<AddedBytes>,
+  sessionId: SessionId | null | undefined,
+  bytes: number
+): ReadonlyArray<AddedBytes> => {
+  if (sessionId == null || bytes === 0) return held;
+  const before = held.find((one) => one.sessionId === sessionId);
+
+  return before === undefined
+    ? [...held, { sessionId, bytes }]
+    : held.map((one) => (one === before ? { sessionId, bytes: one.bytes + bytes } : one));
+};
+
+const addedField = (addedBytes: ReadonlyArray<AddedBytes>) =>
+  addedBytes.length === 0 ? {} : { addedBytes };
+
+/** `v`'s tally once `by` appended to its locations and fingerprints, leaving `after`. */
+export const addedByFind = (v: Vulnerability, after: Matched, by: SessionId | null | undefined) =>
+  addedField(tallied(v.addedBytes ?? [], by, gained(v, after)));
+
+/**
+ * `into`'s tally once it took what `from` holds, leaving `after`: what `from`'s own tally names
+ * stays with those sessions, up to what `into` gained, and the rest is `from`'s finder's.
+ */
+export const addedByMerge = (
+  into: Vulnerability,
+  from: Vulnerability,
+  after: Matched,
+  finder: SessionId | null | undefined
+) => {
+  let left = gained(into, after);
+  let tally = into.addedBytes ?? [];
+
+  for (const { sessionId, bytes } of from.addedBytes ?? []) {
+    const taken = Math.min(bytes, left);
+    tally = tallied(tally, sessionId, taken);
+    left -= taken;
+  }
+
+  return addedField(tallied(tally, finder, left));
+};
+
+/** The suggested fix a merge leaves, with who wrote it when `into` takes `from`'s. */
+export const mergedSuggestion = (
+  into: Vulnerability,
+  from: Vulnerability,
+  finder: SessionId | null | undefined
+) => {
+  if (into.suggestedFix !== null || from.suggestedFix === null) return {};
+  const by = from.suggestedFixBy ?? finder;
+
+  return {
+    suggestedFix: from.suggestedFix,
+    ...(by == null ? undefined : { suggestedFixBy: by }),
+  };
+};
+
 // ── Merging what two records hold ───────────────────────────────────────────
 
-const unique = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> => [
-  ...new Map(items.map((item) => [key(item), item])).values(),
-];
+/** One item per key, the first held: adding it again never changes whose it is. */
+const unique = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> => {
+  const held = new Map<string, A>();
 
-/** A location, link or attachment as a key: the same content is the same entry. */
+  for (const item of items) {
+    const at = key(item);
+
+    if (!held.has(at)) held.set(at, item);
+  }
+
+  return [...held.values()];
+};
+
+/** A location, link or attachment as a key: the same content is the same entry, whoever added it. */
 const text = (value: VulnerabilityLocation | VulnerabilityLink | EvidenceAttachment) =>
-  JSON.stringify(value);
+  JSON.stringify("by" in value ? { ...value, by: undefined } : value);
 
 const withId = <A extends string>(ids: ReadonlyArray<A>, id: A): ReadonlyArray<A> =>
   ids.includes(id) ? ids : [...ids, id];
@@ -357,19 +449,24 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
 
       const locations = joinLocations(v.locations, e.locations);
 
+      const after = {
+        locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+        fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
+      };
+
       return {
         credits,
         severity: severityOf(credits, v.severity),
         ...originField(
           v.preExisting === true && e.clearsPreExisting === true ? false : v.preExisting
         ),
-        locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+        ...after,
+        ...addedByFind(v, after, book.sweeps.get(e.sweepId)?.sessionId),
         retainsAttribution:
           e.observationVerified === true &&
           e.locations.length > 0 &&
           locations.length <= VULNERABILITY_LIMITS.locations,
         evidence: joinEvidence(v.evidence, e.evidence),
-        fingerprints: unique([...v.fingerprints, ...e.fingerprints], String),
         // The decider said whether this find reopens a Fixed one (`reopensFixed`).
         ...standingOf(v, e.reopens),
       };
@@ -395,6 +492,9 @@ const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: str
   return changeVulnerability(book, id, at, (v) => ({
     evidence: joinEvidence(v.evidence, e.evidence),
     suggestedFix: e.suggestedFix ?? v.suggestedFix,
+    ...(e.suggestedFix === null || e.sessionId === null
+      ? undefined
+      : { suggestedFixBy: e.sessionId }),
     fixes: fix === null ? v.fixes : [...v.fixes, fix],
     links: joinLinks(v.links, [
       ...(e.sessionId === null
@@ -503,16 +603,21 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
   const standing = standingOf(into, reopens);
   const locations = joinLocations(into.locations, from.locations);
 
+  const after = {
+    locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+    fingerprints: unique([...into.fingerprints, ...from.fingerprints], String),
+  };
+
   const joined = patchVulnerability(into, {
     credits,
     ...originField(into.preExisting === true ? from.preExisting === true : into.preExisting),
     severity: severityOf(credits, into.severity),
-    locations: locations.slice(0, VULNERABILITY_LIMITS.locations),
+    ...after,
+    ...addedByMerge(into, from, after, finderOf(book, from)),
     evidence: joinEvidence(into.evidence, from.evidence),
-    fingerprints: unique([...into.fingerprints, ...from.fingerprints], String),
     fixes: [...into.fixes, ...from.fixes].toSorted((a, b) => a.afterSweep - b.afterSweep),
     links: joinLinks(into.links, from.links),
-    suggestedFix: into.suggestedFix ?? from.suggestedFix,
+    ...mergedSuggestion(into, from, finderOf(book, from)),
     cwe: into.cwe ?? from.cwe,
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
     // The user's reopen of either, or a merge that leaves a Dismissed one's flaw Open (the user's).

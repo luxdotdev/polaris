@@ -1,5 +1,5 @@
-/** Only the user resumes a Constellation the user paused, by every path (V-413, ENG-1640). */
-import { expect, test } from "bun:test";
+/** Only the user ends a pause the user made, by every path (V-413, V-520, ENG-1640). */
+import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   CommandId,
@@ -8,8 +8,11 @@ import {
   type ConstellationState,
   DomainEvent,
   PlanOperation,
+  ReviewAction,
   SessionId,
   SetConstellationStateAction,
+  TaskDefinition,
+  TaskId,
 } from "@polaris/protocol";
 import { Effect, Layer, Option } from "effect";
 import { Headers } from "effect/http";
@@ -20,7 +23,9 @@ import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
 import {
   apply,
   CID as GRAPH,
+  claimed,
   ctx,
+  dispatched,
   foldDecision,
   LEAD as GRAPH_LEAD,
   planned,
@@ -31,8 +36,10 @@ import { McpBinding } from "../mcp/binding.ts";
 import { CID, HOST, LEAD, runtime, seed, WS } from "../mcp/tools/eval.fixture.ts";
 import { McpTokens } from "../mcp/tokens.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
+import type { ConstellationRecord } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { type Actor, authorize, ConnectionActor } from "../transport/actor.ts";
+import { acceptFindings } from "./attempts.ts";
 import { ConstellationDefaultsPath } from "./defaults.ts";
 import { ConstellationRpcHandlers } from "./rpc.ts";
 import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
@@ -42,6 +49,8 @@ import { ConstellationStatsService } from "./stats/index.ts";
 const A = SetConstellationStateAction.cases;
 
 const C = ConstellationCommand.cases;
+
+const FINAL = TaskId.make("A");
 
 const user: ConstellationBinding = { kind: "user" };
 
@@ -71,19 +80,107 @@ const pausedBy = (binding: ConstellationBinding) =>
   apply(running(), set(A.Pause.make({})), ctx({ binding }));
 
 test.each([
-  { name: "the user paused, the Lead resumes", record: () => pausedBy(user), by: lead, ok: false },
-  { name: "the user paused, the user resumes", record: () => pausedBy(user), by: user, ok: true },
-  { name: "the Lead paused, the Lead resumes", record: () => pausedBy(lead), by: lead, ok: true },
-  { name: "the Lead paused, the user resumes", record: () => pausedBy(lead), by: user, ok: true },
-  { name: "nobody recorded it, the Lead resumes", record: legacyPause, by: lead, ok: false },
-  { name: "nobody recorded it, the user resumes", record: legacyPause, by: user, ok: true },
-])("$name: $ok", ({ record, by, ok }) => {
+  { name: "the user paused, the Lead ends it", record: () => pausedBy(user), by: lead, ok: false },
+  { name: "the user paused, the user ends it", record: () => pausedBy(user), by: user, ok: true },
+  { name: "the Lead paused, the Lead ends it", record: () => pausedBy(lead), by: lead, ok: true },
+  { name: "the Lead paused, the user ends it", record: () => pausedBy(lead), by: user, ok: true },
+  { name: "nobody recorded it, the Lead ends it", record: legacyPause, by: lead, ok: false },
+  { name: "nobody recorded it, the user ends it", record: legacyPause, by: user, ok: true },
+])("$name, by Resume or Complete: $ok", ({ record, by, ok }) => {
   const paused = record();
-  const decision = decideConstellation(paused, set(A.Resume.make({})), ctx({ binding: by }));
 
   expect(paused.graph.state).toBe("paused");
-  expect(decision.rejection?.findings.map((f) => f.code) ?? []).toEqual(ok ? [] : ["E-AUTHORITY"]);
-  expect(foldDecision(paused, decision.events).graph.state).toBe(ok ? "running" : "paused");
+
+  for (const [action, ended] of [
+    [A.Resume.make({}), "running"],
+    [A.Complete.make({}), "completed"],
+  ] as const) {
+    const decision = decideConstellation(paused, set(action), ctx({ binding: by }));
+    const codes = decision.rejection?.findings.map((f) => f.code) ?? [];
+
+    expect(codes).toEqual(ok ? [] : ["E-AUTHORITY"]);
+    expect(foldDecision(paused, decision.events).graph.state).toBe(ok ? ended : "paused");
+  }
+});
+
+describe("accepting the final Task, which completes the Constellation (V-520)", () => {
+  const inReview = (inspect: TaskDefinition["inspect"] = null) =>
+    claimed(
+      dispatched(
+        planned([
+          new TaskDefinition({
+            id: FINAL,
+            title: FINAL,
+            brief: "Wrap up",
+            kind: "task",
+            final: true,
+            inspect,
+          }),
+        ])
+      )
+    );
+
+  const pausedIn = (record: ConstellationRecord, by: ConstellationBinding) =>
+    apply(record, set(A.Pause.make({})), ctx({ binding: by }));
+
+  const accept = (record: ConstellationRecord) => {
+    const attempt = record.graph.attempts.at(-1)!;
+
+    return C.Review.make({
+      constellationId: GRAPH,
+      attemptId: attempt.id,
+      revision: attempt.revision,
+      action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
+    });
+  };
+
+  test.each([
+    { name: "the user's pause, the Lead", pause: user, by: lead, ok: false },
+    { name: "the user's pause, the user", pause: user, by: user, ok: true },
+    { name: "the Lead's pause, the Lead", pause: lead, by: lead, ok: true },
+  ])("$name: $ok, before anything is merged and in the decision", ({ pause, by, ok }) => {
+    const paused = pausedIn(inReview(), pause);
+    const decision = decideConstellation(paused, accept(paused), ctx({ binding: by }));
+    const expected = ok ? [] : ["E-AUTHORITY"];
+
+    expect(acceptFindings(paused, accept(paused), by).map((f) => f.code)).toEqual(expected);
+    expect(decision.rejection?.findings.map((f) => f.code) ?? []).toEqual(expected);
+    expect(foldDecision(paused, decision.events).graph.state).toBe(ok ? "completed" : "paused");
+  });
+
+  test("the Lead still accepts a Task that isn't final", () => {
+    const paused = pausedIn(claimed(dispatched(planned([task()]))), user);
+    const accepted = apply(paused, accept(paused), ctx({ binding: lead }));
+
+    expect(accepted.graph.state).toBe("paused");
+    expect(accepted.graph.attempts.at(-1)!.state).toBe("accepted");
+  });
+
+  test("an Inspector's granted approval leaves the accept to the Lead and the pause as it is", () => {
+    const paused = pausedIn(inReview({ accept: true }), user);
+    const attempt = paused.graph.attempts.at(-1)!;
+
+    const after = apply(
+      paused,
+      C.Inspect.make({
+        constellationId: GRAPH,
+        attemptId: attempt.id,
+        inspectionId: attempt.inspection!.id,
+        verdict: "approve",
+        reason: "Reads right.",
+      }),
+      ctx({
+        binding: { kind: "session", sessionId: attempt.inspection!.sessionId },
+        inspectorMerge: { refusal: null },
+      })
+    );
+
+    expect(after.graph.state).toBe("paused");
+    expect(after.graph.attempts.at(-1)!).toMatchObject({
+      state: "review",
+      inspection: { state: "approved" },
+    });
+  });
 });
 
 test("a new Lead doesn't inherit the right to resume, and a later pause records its own author", () => {
@@ -192,17 +289,20 @@ const world = Effect.fnUntraced(function* () {
 const run = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
 
-test("the Lead's set_state tool can't resume the user's pause, and says who can", () =>
-  run(
-    Effect.gen(function* () {
-      const { tool, state } = yield* world();
-      const refused = yield* Effect.promise(() => tool.call({ action: A.Resume.make({}) }));
+test.each(["Resume", "Complete"] as const)(
+  "the Lead's set_state tool can't %s the user's pause, and says who can",
+  (action) =>
+    run(
+      Effect.gen(function* () {
+        const { tool, state } = yield* world();
+        const refused = yield* Effect.promise(() => tool.call({ action: A[action].make({}) }));
 
-      expect(refused.isError).toBe(true);
-      expect(JSON.stringify(refused)).toContain("only the user can resume it");
-      expect(yield* state).toBe("paused");
-    })
-  ));
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused)).toContain("only the user can resume it");
+        expect(yield* state).toBe("paused");
+      })
+    )
+);
 
 test.each<{ name: string; actor: Actor }>([
   { name: "the Lead's", actor: { kind: "agentSession", sessionId: LEAD } },

@@ -220,6 +220,38 @@ test("a Remote Agent reads a running pair's state, not its transcript or what it
     })
   ));
 
+test("a Remote Agent gets one answer for a held pair's private title and an unknown one (V-522)", () =>
+  run(({ call, ports }) =>
+    Effect.gen(function* () {
+      const secret = "exploit in apps/api";
+
+      yield* ports.store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            ...[LEAD, ONE, TWO].map((id) =>
+              DomainEvent.cases.SessionCreated.make({ session: fixtureSession(id) })
+            ),
+            ...sweepingEvents(),
+            DomainEvent.cases.SessionRenamed.make({ sessionId: TWO, title: secret }),
+          ]),
+      });
+
+      const answers = Effect.fnUntraced(function* (session: string) {
+        const read = yield* call("session", { session });
+        const more = yield* call("delegate", { session, prompt: "Go on" });
+
+        return [read, more].map((answer) => JSON.stringify(answer).replaceAll(session, "<title>"));
+      });
+
+      expect(yield* answers(secret)).toEqual(yield* answers("no such title"));
+
+      const byId = yield* call("delegate", { session: TWO, prompt: "Go on" });
+
+      expect(JSON.stringify(byId)).not.toContain(secret);
+    })
+  ));
+
 test("a Remote Agent delegates a session, reads its transcript, and is its Starter", async () => {
   await run(({ call }) =>
     Effect.gen(function* () {

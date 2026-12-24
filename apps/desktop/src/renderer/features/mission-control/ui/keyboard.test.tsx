@@ -85,7 +85,7 @@ describe("Review's rows (ENG-1365)", () => {
 
     card.type("ports.ts");
     card.press("Enter");
-    expect(revealed(key)).toMatchObject({ path: "src/ports.ts", line: 1 });
+    expect(revealed(key)).toMatchObject({ path: "src/ports.ts", line: 0 });
 
     act(() => card.navigation.actions.openJump());
     card.type("API key");
@@ -131,7 +131,7 @@ describe("Tab into a session or Workspace (ENG-1370)", () => {
     });
     expect(revealed(subjectKey(subject))).toEqual({
       path: "src/retry.ts",
-      line: 1,
+      line: 0,
       turnId: turn(1, "").turn.id,
     });
   });

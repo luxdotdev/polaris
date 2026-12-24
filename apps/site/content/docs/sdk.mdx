@@ -232,9 +232,11 @@ for (const approval of approvals) {
     approval.kind === "question" && answer !== undefined
       ? { kind: "answer" as const, text: answer }
       : { kind: "deny" as const, reason: "Answer this one in Polaris" };
-  await polaris.respondToApproval(host.hostId, approval.sessionId, approval.id, response);
+  await polaris.respondToApproval(host.hostId, approval.sessionId, approval, response);
 }
 ```
+
+Pass the approval from the feed, not only its ID. The ID alone works too, but an older daemon then denies an approved write to an [origin](/docs/data-traces-requests).
 
 `approval.kind` says what the agent asks about, such as `command`, `file-change`, `tool` or `question`. `approval.title` is a one-line summary.
 

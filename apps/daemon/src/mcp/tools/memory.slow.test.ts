@@ -19,6 +19,8 @@ import { engineLayer, makeFakeDriver, makeFakes, waitForModel } from "../../engi
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
 import { emptyPlan, planItem } from "../../push/plan.ts";
 import { event, snapshot, synchronized } from "../../push/push.testing.ts";
+import { registerLiveRedaction } from "../../secrets/liveRedaction.ts";
+import { sessionRedaction } from "../../secrets/sessionRedaction.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { McpBinding } from "../binding.ts";
 import { connect, memoryFixture, OLD_TEXT, pendingRequest, SESSION } from "./memory.testing.ts";
@@ -598,6 +600,50 @@ test("V-58: turning the pilot off in the settings file itself stops agents at on
       );
       expect((yield* save("After")).isError).toBe(true);
       expect(yield* Effect.promise(() => catalog(client))).toEqual([]);
+    })
+  );
+});
+
+test("V-276: a lesson holding a live secret is refused, also one that goes live while its Approval is open", async () => {
+  const f = fixture(false, true);
+  f.enable(true);
+  const secret = 'pw-7Hq2"xLmT9vB4';
+  let live = true;
+
+  await f.run(
+    Effect.gen(function* () {
+      yield* registerLiveRedaction(() => (live ? sessionRedaction([secret]) : null));
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+
+      const save = (args: Schema.JsonObject) =>
+        Effect.promise(() => client.callTool({ name: "remember", arguments: args })).pipe(
+          Effect.map((result) => JSON.stringify(result))
+        );
+
+      for (const args of [
+        { title: "Deploy", body: `Use ${secret}` },
+        { title: secret, body: "Deploy" },
+        { ...host, body: `Use ${secret}` },
+      ]) {
+        const refused = yield* save(args);
+        expect(refused).toContain("E-MEMORY-SECRET");
+        expect(refused).not.toContain("pw-7Hq2");
+      }
+
+      live = false;
+      const write = yield* save({ ...host, body: `Use ${secret}` }).pipe(Effect.forkScoped);
+      const approval = yield* pendingRequest;
+      live = true;
+      yield* f.ask(approval.id, "owner");
+      expect(yield* Fiber.join(write)).toContain("E-MEMORY-INELIGIBLE");
+
+      const { lessons } = yield* server.memory.search(
+        { kind: "user", view: { workspaceId: server.binding.workspaceId } },
+        {}
+      );
+
+      expect(lessons).toEqual([]);
     })
   );
 });

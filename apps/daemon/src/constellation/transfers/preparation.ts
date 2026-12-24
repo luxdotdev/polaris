@@ -103,7 +103,7 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
 
       if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "Accept")) {
         // Merge only a head the decider would accept: a stale or amended review merges nothing.
-        const findings = acceptFindings(record, command);
+        const findings = acceptFindings(record, command, binding);
 
         if (findings.length > 0) return yield* refusal(record, findings);
 

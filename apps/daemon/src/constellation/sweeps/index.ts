@@ -72,6 +72,7 @@ export {
   turnRecordsHeld,
   type TranscriptHold,
   transcriptHold,
+  shownTitle,
   withoutWords,
 } from "./transcripts.ts";
 

@@ -14,7 +14,13 @@ import { Effect, Match, Predicate, Struct } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { sessionOf } from "../../store/eventStreams.ts";
 import type { Actor } from "../../transport/actor.ts";
-import { type TranscriptHold, transcriptHold, withoutWords, wordlessTasks } from "./transcripts.ts";
+import {
+  type TranscriptHold,
+  transcriptHold,
+  withoutWords,
+  wordlessSetup,
+  wordlessTasks,
+} from "./transcripts.ts";
 import {
   type PairingVisibility,
   pairingVisibility,
@@ -109,6 +115,12 @@ const wordless = (event: DomainEvent, reviews: string): DomainEvent => {
   // A failure's reason is the Harness's own text, which can quote the Turn.
   if (Predicate.isTagged(event, "SessionStateChanged"))
     return DomainEvent.cases.SessionStateChanged.make({ ...event, reason: null });
+
+  if (Predicate.isTagged(event, "SessionSetupChanged"))
+    return DomainEvent.cases.SessionSetupChanged.make({
+      ...event,
+      setup: wordlessSetup(event.setup),
+    });
 
   return Predicate.isTagged(event, "SessionBackgroundTasksChanged")
     ? DomainEvent.cases.SessionBackgroundTasksChanged.make({

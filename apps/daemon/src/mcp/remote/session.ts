@@ -52,12 +52,15 @@ const PREFIX_MIN = 6;
 
 const working = (state: AgentSession["state"]) => state === "starting" || state === "working";
 
-/** The sessions `name` names: its id, a unique prefix of 6+ of its name, or its exact title. */
-export const sessionsNamed = (
+/**
+ * The sessions `name` names: its id, a unique prefix of 6+ of its name, or its exact title as a
+ * Remote Agent is shown it, so a held session's own title answers as an unknown one (V-522).
+ */
+export const sessionsNamed = Effect.fnUntraced(function* (
   model: ReadModel,
   name: string,
   hides: RemotePorts["store"]["memoryPrivacy"]["exposed"]
-): ReadonlyArray<AgentSession> => {
+): Effect.fn.Return<ReadonlyArray<AgentSession>> {
   const sessions = [...model.sessions.values()].flatMap(({ session }) =>
     hides(session.id) ? [] : [session]
   );
@@ -72,8 +75,11 @@ export const sessionsNamed = (
       ? sessions.filter((session) => session.id.replace(/^session_/, "").startsWith(short))
       : [];
 
-  return prefixed.length > 0 ? prefixed : sessions.filter((session) => session.title === name);
-};
+  if (prefixed.length > 0) return prefixed;
+  const held = yield* remoteHold(model);
+
+  return sessions.filter((session) => held(session).shown.title === name);
+});
 
 const ago = (since: string, at: number) => {
   const seconds = Math.max(0, Math.round((at - Date.parse(since)) / 1000));
@@ -326,7 +332,7 @@ export const sessionTool = Effect.fn("remote.session")(function* (
 ) {
   const host = caller.config.hostName;
 
-  const named = sessionsNamed(
+  const named = yield* sessionsNamed(
     yield* ports.store.model,
     input.session,
     ports.store.memoryPrivacy.exposed
