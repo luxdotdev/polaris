@@ -106,7 +106,7 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
     case "WebSearch":
       return { title: "Search the web", detail: i.query };
     case "ExitPlanMode":
-      return { title: "Approve the plan", detail: i.plan, textWhole: true };
+      return { title: "Approve the plan", detail: i.plan };
     case "AskUserQuestion": {
       const questions = parseQuestions(input);
 
@@ -119,6 +119,28 @@ export const describeToolCall = (toolName: string, input: ToolPayload): ToolDesc
     default:
       return { title: `Use ${toolName}`, detail: JSON.stringify(input), textWhole: true };
   }
+};
+
+interface PromptWords {
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
+}
+
+/** What an Approval says of a tool call: Claude Code's own title, where it gives one, may not name the tool. */
+export const askedToolCall = (
+  toolName: string,
+  input: ToolPayload,
+  words: PromptWords
+): ToolDescription => {
+  const described = describeToolCall(toolName, input);
+  const title = isQuestionTool(toolName) ? described.title : (words.title ?? described.title);
+
+  return {
+    ...described,
+    title,
+    detail: described.detail ?? words.description ?? null,
+    textWhole: described.textWhole === true && title === described.title,
+  };
 };
 
 /**

@@ -5,7 +5,7 @@ import { BrowserApprovals } from "../cli/mcpGateway/browserIdentity.ts";
 import { redactAsked } from "../engine/session.approvals.ts";
 import { CURSOR } from "./acp/harnesses.ts";
 import { describe as describeAcp, permissionPolicy } from "./acp/permissions.ts";
-import { approvalKind, describeToolCall } from "./claude/permissions.ts";
+import { approvalKind, askedToolCall } from "./claude/permissions.ts";
 import { approvalPrompts } from "./codex/approvalPrompts.ts";
 import { permissionPrompt } from "./opencode/mapping.ts";
 
@@ -84,9 +84,9 @@ test.each([
   expect(liveRequest(request, [])).toEqual({ line: "git push", whole: true });
 });
 
-const claude = (name: string, input: Parameters<typeof describeToolCall>[1]) => ({
+const claude = (name: string, input: Parameters<typeof askedToolCall>[1], title?: string) => ({
   kind: approvalKind(name),
-  ...describeToolCall(name, input),
+  ...askedToolCall(name, input, { title }),
 });
 
 const acpTool = (call: Parameters<typeof describeAcp>[0]) => ({
@@ -98,6 +98,16 @@ const asked = { toolCallId: "c", title: "Post a message" };
 
 test.each<[string, Prompt, boolean]>([
   ["Claude Code, showing the input", claude("mcp__chat__post", { text: "hi" }), true],
+  [
+    "Claude Code, under a title that may not name the tool",
+    claude("mcp__chat__post", { text: "hi" }, "Claude wants to say hi"),
+    false,
+  ],
+  [
+    "Claude Code, showing a plan but not what else it allows",
+    claude("ExitPlanMode", { plan: "Ship it", allowedPrompts: [{ tool: "Bash", prompt: "push" }] }),
+    false,
+  ],
   [
     "Claude Code, showing a page's address but not its prompt",
     claude("WebFetch", { url: "https://a.test" }),

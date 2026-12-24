@@ -40,8 +40,9 @@ const describesAll = ({ command }: SessionAction): boolean =>
   Command.matchOrElse(
     command,
     {
-      SendTurn: (c) => promptShown(c.prompt) && c.attachments.length === 0,
-      Interrupt: () => true,
+      SendTurn: (c) => promptShown(c.prompt) && c.attachments.length === 0 && c.queue !== true,
+      // A forced stop also ends other sessions' Turns.
+      Interrupt: (c) => c.force !== true,
       SetModel: (c) => c.effort === null && c.serviceTier == null && c.daybreak === undefined,
       SetPermissionMode: () => true,
     },
@@ -57,8 +58,8 @@ interface GrantText {
 
 /** What a Grant Approval says its action does. */
 export const grantText = (model: ReadModel, action: SessionAction): GrantText => {
-  // A caller's own detail (a Schedule's) is written whole.
-  if (action.detail !== undefined) return { detail: action.detail, textExact: true };
+  // A caller's own detail (a Schedule's) leaves out where it starts, its effort and its end.
+  if (action.detail !== undefined) return { detail: action.detail };
   const detail = grantActionDescription(model, action);
 
   return describesAll(action) ? { detail, textExact: true } : { detail };

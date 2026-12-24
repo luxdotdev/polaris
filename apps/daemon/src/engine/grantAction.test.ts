@@ -15,10 +15,10 @@ const turn = (prompt: string) => ({
 test.each<[string, SessionAction, string, boolean]>([
   ["a turn's whole prompt", turn("Run the tests"), "Send a turn to other\nRun the tests", true],
   [
-    "a Schedule's own words",
+    "a Schedule's own words, which leave out its end",
     { rpc: "schedules.create", detail: "Daily at 2:00" },
     "Daily at 2:00",
-    true,
+    false,
   ],
   [
     "a setting without its value",
@@ -43,6 +43,18 @@ test.each<[string, SessionAction, string, boolean]>([
       }),
     },
     "Start codex in w · supervised\nModel: Harness default\nGo",
+    false,
+  ],
+  [
+    "a plain stop",
+    { rpc: "dispatch", command: Command.cases.Interrupt.make({ sessionId }) },
+    "Stop the turn in other",
+    true,
+  ],
+  [
+    "a forced stop, which ends other sessions' turns too",
+    { rpc: "dispatch", command: Command.cases.Interrupt.make({ sessionId, force: true }) },
+    "Stop the turn in other",
     false,
   ],
   ["a cut prompt", turn("x".repeat(601)), `Send a turn to other\n${"x".repeat(600)}…`, false],
