@@ -46,6 +46,14 @@ missing: then the other session is still named, since a mark too many is better 
 that saw the same change can't be told apart, so the file is marked. An edit is proven only when it
 matches one session's recorded lines and nobody else's.
 
+**A write with no record.** Only Claude Code's commands are snapshotted. A shell command of any other
+Harness, a command in the background or one that leaves something running, and a tool of unknown
+effect say that a session may have written, not where. The evidence keeps when (`Writer.unseen`):
+no item records its end, so one counts as running until its agent speaks again, or its Turn ends,
+and what may outlive its call counts from then on. A file that only this session's commands saw change
+while another may have been writing unrecorded is marked with that session's title, so Accept
+refuses it (V-516). What this session's file tool or lone Turn wrote stays its own.
+
 **Belonging.** A Polaris Subagent's and a Harness Subagent's edits belong to their session. The
 Reviewer's and walkthrough's sessions, and sessions in another Worktree, are left out.
 
@@ -64,6 +72,16 @@ for them the Daemon decides more strictly than for the owner, on every request m
   `ownFiles.ts`, over the same verdicts. It also leaves out a file this session's command or Turn
   may have moved the other's text into: one that adds a line the other had put in a file both
   touched and that is now gone, or any such file when those lines aren't known.
+- While another may have written without a record, only files this session's evidence accounts for
+  stay: every edit of the file's diff must be one its file tools recorded, or one its commands or lone
+  Turns made before the first such moment (V-517). The rest is left out, moves, binaries and mode
+  changes included, since those have no lines to check. An unfinished Turn or Subagent of another
+  counts from its start, because its latest write may not be recorded yet: a live diff can grow once
+  the other Turn ends.
+- A session that started outside the checkout counts as there when an item of its Turn may have
+  written in it (V-518): a file tool's path, or a command that ran there or names the checkout's
+  root (`reaching.ts`). SQLite first finds the Turns whose items name the root, so the items of the
+  Host's other sessions aren't read. The feed's rule below asks the same.
 - What was left out is only counted (`otherChanges.more`). No path, title, line or tree of it is sent.
 - The files a shell command saw change (ADR 0117) are recorded whoever wrote them, so a Teammate's
   session feed and history leave them out of a command whose Turn overlapped another session's. A
@@ -72,8 +90,8 @@ for them the Daemon decides more strictly than for the owner, on every request m
 The Risk Summary, the walkthrough, `git.show`, Accept's plan and the Remote MCP read the same pair of
 trees, but no Share reaches them (`SHARE_RPCS`).
 
-**Who counts as there.** A session that only read and talked leaves the other alone. A command that
-changed nothing while it ran wrote nothing, unless its text can leave something running: `&`,
+**Who counts as there.** A session that only read and talked leaves the other alone. A command
+the Daemon saw change nothing (`changes: []`, ADR 0117) wrote nothing, unless its text can leave something running: `&`,
 `nohup`, `setsid`, `disown`, `at`, `tmux` or `screen`; work handed to a container or a service
 (`docker compose up -d`, `pm2 start`, `systemctl start`, `launchctl kickstart`); an inline program
 that starts a process (`python3 -c`, `node -e`); a `trap`'s or an `eval`'s own command
@@ -106,9 +124,12 @@ answer names the pair, so Review expands context from the trees it diffed.
 - What a Turn shows can change after it ended, when another session's evidence arrives. A Risk
   Summary's key names the part it covered, so the Review then starts a new one.
 - Origins still credits a Turn with every line its checkpoints added.
-- A file another session wrote without evidence (Codex's shell, a write not yet recorded) while this
-  session's command ran, or in a file this session also edited, is credited to this session,
-  unmarked. A Teammate reads it as the session's.
+- For the owner, a file another session wrote without a record is credited to this session, unmarked,
+  when this session's file tool also edited it, or when the write was a file tool's not yet recorded.
+- For the owner, a session that started outside the checkout isn't looked for: every session of the
+  Host would have its Turns searched on each diff. What it wrote shows as this session's.
+- A command from elsewhere that reaches the checkout by a relative path, a symlink or a script isn't
+  recognised, for a Teammate either.
 - A script or a tool that detaches by itself (`./start.sh`, `make serve`, `npm run dev:daemon`) isn't
   seen in its command's text, and what outlives its session's
   Turn is no evidence of that session in a later one.

@@ -300,7 +300,7 @@ describe("sessions under a pair's Starter chain (V-423)", () => {
 
         const reads = (who: SessionId) =>
           answer(
-            turnPage(engine, agent(who), { sessionId: TWO, beforeIndex: 0, limit: 10 }, store.model)
+            turnPage(engine, agent(who), { sessionId: TWO, beforeIndex: 0, limit: 10 }, store)
           );
 
         return {

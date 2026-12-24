@@ -3,13 +3,13 @@
  * changed while its shell commands ran (ADR 0117), by path in the repository.
  */
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ItemFileChange, TurnItem } from "@polaris/protocol";
+import { type ItemFileChange, TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
 import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
 import { patchEdits } from "./edits.ts";
 import { leavesRunning } from "./leavesRunning.ts";
-import { resolvedPath, type Window } from "./neighbours.ts";
+import { resolvedPath, rootNames, type Window } from "./neighbours.ts";
 import type { Claim, Writer } from "./verdicts.ts";
 
 export type PathOf = (path: string) => string | null;
@@ -53,10 +53,101 @@ type Command = Extract<TurnItem, { _tag: "CommandExecution" }>;
 /** One still running may have written already; one refused or failed wrote nothing. */
 const wrote = ({ status }: FileChange) => status !== "failed" && status !== "declined";
 
+/** One agent's items, a session's or a Harness Subagent's, and when it worked. */
+export interface Worklog {
+  readonly items: ReadonlyArray<TurnItem>;
+  /** Epoch ms; Infinity while it still works, when a write may not be recorded yet. */
+  readonly during: Window;
+}
+
+const startOf = ({ startedAt }: TurnItem) => (startedAt == null ? null : Date.parse(startedAt));
+
+const speaks = (item: TurnItem) =>
+  TurnItem.guards.AssistantMessage(item) || TurnItem.guards.Reasoning(item);
+
+/** When an item ran, at the most: no end is recorded, but the agent speaks again only after it. */
+const spanIn = ({ items, during }: Worklog) => {
+  const spoke = items
+    .flatMap((item) => (speaks(item) ? (startOf(item) ?? []) : []))
+    .toSorted((a, b) => a - b);
+
+  return (item: TurnItem): Window => {
+    const from = startOf(item);
+
+    return from === null
+      ? during
+      : { from, to: spoke.find((at) => at > from) ?? Math.max(during.to, from) };
+  };
+};
+
+/** Whether what a command started may still run once its call has returned. */
+const outlasts = (item: Command) =>
+  item.backgroundTaskId != null ||
+  item.processFinished === false ||
+  item.status === "running" ||
+  leavesRunning(item.sentCommand ?? item.command);
+
+const mayRun = (item: Command) => item.status !== "declined" && !isReadOnlyCommand(item.command);
+
+/**
+ * How long an item may write with no record of where: `during` its call, or from then on (`after`);
+ * null when it can't. A tool of unknown effect counts.
+ */
+const writesUnseen = Match.type<TurnItem>().pipe(
+  Match.withReturnType<"during" | "after" | null>(),
+  Match.tag("CommandExecution", (item) => {
+    if (!mayRun(item)) return null;
+
+    if (outlasts(item)) return "after";
+
+    // One the Daemon saw leave the tree as it was wrote nothing.
+    return item.changes === undefined ? "during" : null;
+  }),
+  Match.tag("ToolCall", ({ kind }) =>
+    kind == null || kind === "mcp" || kind === "other" ? "during" : null
+  ),
+  Match.orElse(() => null)
+);
+
+/** A checkout's root as a command's text names it, whole: not `app` in `app.worktrees`. */
+const namesRoot = (root: string, text: string) =>
+  rootNames(root).some((name) =>
+    text.split(name).some((rest, at) => at > 0 && !/^[\w.-]/.test(rest))
+  );
+
+/**
+ * Whether a command of a session at work in another repository may have written under `root`: it
+ * ran there or names it, past the session's own folder, which may lie inside.
+ */
+const reaches = (root: string, own: string, item: Command) =>
+  mayRun(item) &&
+  ((isWithin(root, item.cwd) && !isWithin(own, item.cwd)) ||
+    namesRoot(root, (item.sentCommand ?? item.command).replaceAll(own, "")));
+
+/** Whether an item of a session at work elsewhere may have changed a file under `root`. */
+export const writesUnder = (root: string, own: string, pathOf: PathOf, item: TurnItem): boolean =>
+  Match.value(item).pipe(
+    Match.tag(
+      "FileChange",
+      (change) => wrote(change) && change.changes.some(({ path }) => pathOf(path) !== null)
+    ),
+    Match.tag("CommandExecution", (command) => reaches(root, own, command)),
+    Match.orElse(() => false)
+  );
+
+/** Whose items are read, and where: `away`, the root and its own folder, when it works elsewhere. */
+interface Reading {
+  readonly pathOf: PathOf;
+  readonly window: Window;
+  readonly away: { readonly root: string; readonly own: string } | null;
+}
+
 /** Collects claims by path from any number of item lists. */
 export class WriterBuilder {
   private readonly claims = new Map<string, Array<Claim>>();
   private readonly unlistedAfter: Array<string> = [];
+  private readonly unseen: Array<Window> = [];
+  private unsettledFrom = Infinity;
 
   add(path: string, claim: Claim): void {
     const known = this.claims.get(path);
@@ -65,29 +156,53 @@ export class WriterBuilder {
     else known.push(claim);
   }
 
-  items(items: ReadonlyArray<TurnItem>, pathOf: PathOf, window: Window): void {
-    for (const item of items) {
+  read(log: Worklog, reading: Reading): void {
+    const { pathOf, window, away } = reading;
+    const spanOf = spanIn(log);
+
+    if (away === null && log.during.to === Infinity)
+      this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
+
+    for (const item of log.items) {
       if (!within(item, window)) continue;
 
       Match.value(item).pipe(
         Match.tag("FileChange", (change) => this.fileChange(change, pathOf)),
-        Match.tag("CommandExecution", (command) => this.command(command, pathOf)),
+        Match.tag("CommandExecution", (command) =>
+          this.command(command, pathOf, spanOf(command), log.during.from)
+        ),
         Match.orElse(() => undefined)
       );
+
+      const how = away === null ? writesUnseen(item) : unseenFrom(away, item);
+
+      if (how === null) continue;
+      const { from, to } = spanOf(item);
+      this.unseen.push({ from, to: how === "after" ? Infinity : to });
     }
   }
 
   build(): Writer {
-    return { claims: this.claims, unlistedAfter: this.unlistedAfter };
+    return {
+      claims: this.claims,
+      unlistedAfter: this.unlistedAfter,
+      unseen: this.unseen,
+      unsettledFrom: this.unsettledFrom,
+    };
   }
 
   private fileChange(item: FileChange, pathOf: PathOf): void {
-    if (wrote(item)) this.each(item.changes, "edit", pathOf);
+    if (wrote(item)) this.each(item.changes, pathOf, () => ({ how: "edit" }));
   }
 
-  private command(item: Command, pathOf: PathOf): void {
+  private command(item: Command, pathOf: PathOf, at: Window, turnFrom: number): void {
     const changes = item.changes ?? [];
-    this.each(changes, "command", pathOf);
+
+    // A name without its patch may have changed since an earlier command (ADR 0117).
+    this.each(changes, pathOf, (edits) => ({
+      how: "command",
+      at: edits === null ? { ...at, from: Math.min(turnFrom, at.from) } : at,
+    }));
     const last = changes.at(-1);
 
     if (last === undefined || (item.moreChanges ?? 0) === 0) return;
@@ -96,35 +211,34 @@ export class WriterBuilder {
     if (path !== null) this.unlistedAfter.push(path);
   }
 
-  private each(changes: ReadonlyArray<ItemFileChange>, how: Claim["how"], pathOf: PathOf): void {
+  private each(
+    changes: ReadonlyArray<ItemFileChange>,
+    pathOf: PathOf,
+    claimed: (edits: Claim["edits"]) => Omit<Claim, "edits">
+  ): void {
     for (const change of changes) {
       const path = pathOf(change.path);
+      const edits = editsIn(change);
 
-      if (path !== null) this.add(path, { how, edits: editsIn(change) });
+      if (path !== null) this.add(path, { ...claimed(edits), edits });
     }
   }
 }
 
-/**
- * One the Daemon saw leave the tree as it was wrote nothing. In the background, or with something
- * left running behind it, it still may.
- */
-const commandMayWrite = (item: Command) =>
-  !isReadOnlyCommand(item.command) &&
-  (item.backgroundTaskId != null ||
-    item.changes === undefined ||
-    item.changes.length > 0 ||
-    leavesRunning(item.sentCommand ?? item.command));
+/** `writesUnseen` for a session at work elsewhere: no snapshot of its was of this checkout. */
+const unseenFrom = ({ root, own }: NonNullable<Reading["away"]>, item: TurnItem) =>
+  TurnItem.guards.CommandExecution(item) && reaches(root, own, item)
+    ? outlasts(item)
+      ? "after"
+      : "during"
+    : null;
 
 /**
  * Whether an item could have changed a file: a session that only read and talked leaves the other
- * alone in the checkout. A tool of unknown effect counts as writing.
+ * alone in the checkout.
  */
 export const mayWrite = (item: TurnItem, window: Window): boolean =>
   within(item, window) &&
-  Match.value(item).pipe(
-    Match.tag("FileChange", wrote),
-    Match.tag("CommandExecution", commandMayWrite),
-    Match.tag("ToolCall", ({ kind }) => kind == null || kind === "mcp" || kind === "other"),
-    Match.orElse(() => false)
-  );
+  (writesUnseen(item) !== null ||
+    (TurnItem.guards.FileChange(item) && wrote(item)) ||
+    (TurnItem.guards.CommandExecution(item) && (item.changes ?? []).length > 0));

@@ -5,6 +5,7 @@
 import type { SessionId } from "@polaris/protocol";
 import { Data } from "effect";
 import { covers, type EditSet, editSet, type LineEdit, type PlacedEdit, proves } from "./edits.ts";
+import type { Window } from "./neighbours.ts";
 
 /**
  * One reason to believe a writer changed a path. `edit`: its file tool named it. `command`: the
@@ -14,12 +15,18 @@ import { covers, type EditSet, editSet, type LineEdit, type PlacedEdit, proves }
 export interface Claim {
   readonly how: "edit" | "command" | "turn";
   readonly edits: ReadonlyArray<LineEdit> | null;
+  /** When the command or Turn ran; left out when any time could be meant. */
+  readonly at?: Window;
 }
 
 export interface Writer {
   readonly claims: ReadonlyMap<string, ReadonlyArray<Claim>>;
   /** For each command that changed more files than it lists, the last one listed (in git's order). */
   readonly unlistedAfter: ReadonlyArray<string>;
+  /** When it may have written with no record of where: a shell command nothing snapshotted. */
+  readonly unseen: ReadonlyArray<Window>;
+  /** From when a write may not be recorded yet, its Turn still running; Infinity once all is. */
+  readonly unsettledFrom: number;
 }
 
 export interface Evidence {
@@ -58,7 +65,7 @@ export const known = (claims: ReadonlyArray<Claim>) => claims.flatMap((claim) =>
 
 const isCommand = (claim: Claim) => claim.how === "command";
 
-const setOf = (claims: ReadonlyArray<Claim>): EditSet =>
+export const setOf = (claims: ReadonlyArray<Claim>): EditSet =>
   editSet(known(claims.filter((claim) => !isCommand(claim))), known(claims.filter(isCommand)));
 
 export const nameOnly = (claims: ReadonlyArray<Claim>) =>
@@ -149,6 +156,22 @@ const divide = (edits: ReadonlyArray<PlacedEdit>, weighed: Weighed): Verdict => 
   return own.length === 0 ? Verdict.Others({ by }) : Verdict.OwnEdits({ edits: own, by });
 };
 
+const meet = (a: Window, b: Window) => a.from < b.to && a.to > b.from;
+
+/**
+ * Who may have written, unrecorded, what only this session's commands saw change (V-516). A file
+ * tool or a lone Turn of its own says it did write there.
+ */
+const unseenDuring = (
+  { others }: Evidence,
+  mine: ReadonlyArray<Claim>
+): ReadonlyArray<SessionId> =>
+  mine.every(isCommand)
+    ? [...others].flatMap(([id, { unseen }]) =>
+        unseen.some((span) => mine.some(({ at }) => at === undefined || meet(span, at))) ? [id] : []
+      )
+    : [];
+
 const verdictOf = (
   evidence: Evidence,
   path: string,
@@ -161,12 +184,17 @@ const verdictOf = (
       ? Verdict.Unexplained()
       : Verdict.Others({ by: weighed.named });
 
-  if (weighed.theirs.size === 0) return Verdict.Own();
+  const by = [...new Set([...weighed.theirs.keys(), ...unseenDuring(evidence, weighed.mine)])];
+  const shared = Verdict.Shared({ by });
+
+  if (weighed.theirs.size === 0) return by.length === 0 ? Verdict.Own() : shared;
 
   // No lines to compare: a binary, a mode, or a diff too large to read.
-  return diff === null || diff.length === 0
-    ? Verdict.Shared({ by: [...weighed.theirs.keys()] })
-    : divide(diff, weighed);
+  if (diff === null || diff.length === 0) return shared;
+  const divided = divide(diff, weighed);
+
+  // What a command saw proves nothing while someone else may have written unrecorded.
+  return by.length > weighed.theirs.size && !Verdict.$is("Others")(divided) ? shared : divided;
 };
 
 /** Every changed path's verdict; `diffs` holds the contested ones' edits (null: unreadable). */

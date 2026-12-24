@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { filePatch, SessionId, TurnItem } from "@polaris/protocol";
-import { pathsUnder, WriterBuilder } from "./evidence.ts";
+import { pathsUnder, WriterBuilder, writesUnder } from "./evidence.ts";
 import { type Evidence, Verdict, verdicts } from "./verdicts.ts";
 
 const ROOT = "/repo";
@@ -24,10 +24,13 @@ const fileChange = (
 /** What the other session's `items` make of `changed`, this one having none. */
 const theirs = (items: ReadonlyArray<TurnItem>, changed: ReadonlyArray<string>, cwd = ROOT) => {
   const writer = new WriterBuilder();
-  writer.items(items, pathsUnder(ROOT, cwd, changed), WINDOW);
+  writer.read(
+    { items, during: WINDOW },
+    { pathOf: pathsUnder(ROOT, cwd, changed), window: WINDOW, away: null }
+  );
 
   const evidence: Evidence = {
-    mine: { claims: new Map(), unlistedAfter: [] },
+    mine: new WriterBuilder().build(),
     others: new Map([[other, writer.build()]]),
   };
 
@@ -74,4 +77,93 @@ test("a command that changed more files than it lists may have changed any past 
 
   // c.ts sorts between two listed files, so the command didn't change it.
   expect(theirs([command], ["b.ts", "c.ts", "d.ts", "e.ts"])).toEqual(["b.ts", "d.ts", "e.ts"]);
+});
+
+const minute = (at: number) => `2026-12-01T09:${String(at).padStart(2, "0")}:00Z`;
+
+type Command = typeof TurnItem.cases.CommandExecution.Type;
+
+const command = (at: number, extra: Partial<Command> = {}) =>
+  TurnItem.cases.CommandExecution.make({
+    id: `c-${at}`,
+    startedAt: minute(at),
+    command: "make",
+    cwd: ROOT,
+    output: "",
+    exitCode: 0,
+    status: "completed",
+    ...extra,
+  });
+
+const said = (at: number) =>
+  TurnItem.cases.AssistantMessage.make({ id: `m-${at}`, startedAt: minute(at), text: "Done." });
+
+const tool = (at: number, kind: "mcp" | "read") =>
+  TurnItem.cases.ToolCall.make({
+    id: `t-${at}`,
+    startedAt: minute(at),
+    name: "tool",
+    kind,
+    title: null,
+    input: null,
+    output: null,
+    status: "completed",
+  });
+
+/** The minutes at which a session's items may have written with no record of where. */
+const unseen = (items: ReadonlyArray<TurnItem>) => {
+  const writer = new WriterBuilder();
+  writer.read(
+    { items, during: WINDOW },
+    { pathOf: pathsUnder(ROOT, ROOT, []), window: WINDOW, away: null }
+  );
+
+  const minutes = (time: number) => (time - WINDOW.from) / 60_000;
+
+  return writer.build().unseen.map(({ from, to }) => [minutes(from), minutes(to)]);
+};
+
+test("a command nothing snapshotted may have written until the agent speaks again", () => {
+  expect(unseen([command(5), command(6), said(8), said(9)])).toEqual([
+    [5, 8],
+    [6, 8],
+  ]);
+  expect(unseen([said(4), command(5)])).toEqual([[5, 60]]);
+  expect(unseen([tool(5, "mcp"), tool(6, "read")])).toEqual([[5, 60]]);
+});
+
+test("one that may still run once it returned may write at any time after", () => {
+  const after = [
+    command(5, { backgroundTaskId: "b1" }),
+    command(5, { processFinished: false }),
+    command(5, { command: "docker compose up -d", changes: [] }),
+  ];
+
+  for (const item of after) expect(unseen([item, said(8)])).toEqual([[5, Infinity]]);
+});
+
+test("a command that only reads, was refused, or was seen to change nothing hides no write", () => {
+  expect(
+    unseen([
+      command(5, { command: "cat a.ts" }),
+      command(6, { status: "declined" }),
+      command(7, { changes: [] }),
+    ])
+  ).toEqual([]);
+});
+
+test("a session at work elsewhere wrote here when its items name a path under the root", () => {
+  const own = "/repo/.worktrees/w1";
+  const under = (item: TurnItem) => writesUnder(ROOT, own, pathsUnder(ROOT, own, []), item);
+
+  expect(under(command(5, { cwd: own, command: "echo a > /repo/a.ts" }))).toBe(true);
+  expect(under(command(5, { cwd: own, command: "cd /repo && make" }))).toBe(true);
+  expect(under(command(5, { cwd: "/repo/src" }))).toBe(true);
+  expect(under(fileChange("/repo/a.ts"))).toBe(true);
+
+  expect(under(command(5, { cwd: own }))).toBe(false);
+  expect(under(command(5, { cwd: own, command: `cd ${own} && make` }))).toBe(false);
+  expect(under(command(5, { cwd: own, command: "make -C /repo.worktrees/w2" }))).toBe(false);
+  expect(under(command(5, { cwd: own, command: "cat /repo/a.ts" }))).toBe(false);
+  expect(under(fileChange("/elsewhere/a.ts"))).toBe(false);
 });

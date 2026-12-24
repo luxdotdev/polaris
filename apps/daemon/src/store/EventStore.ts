@@ -63,6 +63,7 @@ import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
+import { namingGlob } from "./naming.ts";
 import { commandReceipts, type Receipt, reservedReceiptNamespace } from "./receipts.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -207,6 +208,12 @@ export class EventStore extends Context.Service<
       readonly turnIds: ReadonlyArray<TurnId>;
       readonly upTo: number;
     }) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
+    /** Which of the Turns have an item, their Subagents' included, whose text names one of `paths`. */
+    readonly turnsNaming: (options: {
+      readonly turnIds: ReadonlyArray<TurnId>;
+      readonly paths: ReadonlyArray<string>;
+      readonly upTo: number;
+    }) => Effect.Effect<ReadonlyArray<TurnId>, ServiceError>;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
     /** Loaded on first use: only a Host that has had a Share reads them. */
@@ -287,6 +294,23 @@ export class EventStore extends Context.Service<
 
           return new Map([...byTurn].map(([turnId, items]) => [turnId, [...items.values()]]));
         }).pipe(storeRead("read turn items", "EventStore.readTurnItems"));
+
+      const turnsNaming = (options: {
+        readonly turnIds: ReadonlyArray<TurnId>;
+        readonly paths: ReadonlyArray<string>;
+        readonly upTo: number;
+      }) => {
+        if (options.turnIds.length === 0 || options.paths.length === 0) return Effect.succeed([]);
+
+        const named = sql.or(options.paths.map((path) => sql`data GLOB ${namingGlob(path)}`));
+
+        return sql<{ turn_id: string }>`
+          SELECT DISTINCT turn_id FROM turn_items
+          WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo} AND ${named}`.pipe(
+          Effect.map((rows) => rows.map((row) => TurnId.make(row.turn_id))),
+          storeRead("search turn items", "EventStore.turnsNaming")
+        );
+      };
 
       const readSubagents = (options: {
         readonly turnIds: ReadonlyArray<TurnId>;
@@ -448,6 +472,7 @@ export class EventStore extends Context.Service<
         lastKnownWorktree,
         readTurnItems,
         readSubagents,
+        turnsNaming,
         review: reviewReads(sql),
         credits: Effect.promise(async () => (await import("./turnCredits.ts")).creditReads(sql)),
         continuity: continuityStore(sql),

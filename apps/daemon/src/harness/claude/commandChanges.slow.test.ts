@@ -308,6 +308,16 @@ test.skipIf(!unix)(
 );
 
 test.skipIf(!unix)(
+  "a command that left the tree as it was says so, unlike one nobody watched",
+  async () => {
+    const repo = await makeRepo({ "README.md": "hello\n" });
+
+    expect((await sessionIn(repo).run("sh -c true")).map((item) => item.changes)).toEqual([[]]);
+  },
+  HEAVY_GIT_MS
+);
+
+test.skipIf(!unix)(
   "a background command takes no snapshot: it outlives its call",
   async () => {
     const repo = await makeRepo({ "README.md": "hello\n" });
