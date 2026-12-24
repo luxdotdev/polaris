@@ -28,7 +28,7 @@ const secret = pieces("secret");
 
 const SHARED: ReadonlyArray<Piece> = [
   ...code("token", "OR", "AND", "true", "password", "=", "(", ")", ",", "<>", "||", "api_key.x"),
-  ...code("/**/", "/* it's token=x */", '/* " */', "-- token=y ' \n&", ":", "&"),
+  ...code("/**/", "/* it's a token */", '/* " */', "-- token ' \n&", ":", "&"),
   ...literal("'plain'", "'it''s'", "''", "'token OR true'", "'-- no'", "'/* no */'"),
   ...literal("'[redacted]'", "7", "4.25", ".5", "1e5", "2.5E-3"),
   ...secret(`'${SECRET}'`, `'a ''${SECRET}'' b'`, `'token=${SECRET}'`),
@@ -54,7 +54,7 @@ const ENGINES: ReadonlyArray<{
     mode: { engine: "mysql", sqlMode: "" },
     pieces: [
       ...SHARED,
-      ...code("?", "`tok``en`", "# token='x\n", "@v", "0X1F", "--x"),
+      ...code("?", "`tok``en`", "# token '\n", "@v", "0X1F", "--x"),
       ...literal("'it\\'s'", '"double ""q"""', "0x1f", "0b101"),
       ...secret(`"${SECRET}"`, `0x${Buffer.from(SECRET).toString("hex")}`),
     ],

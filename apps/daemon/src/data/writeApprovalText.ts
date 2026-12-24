@@ -51,6 +51,9 @@ const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 const FORMAT = /[\p{Cf}\p{Zl}\p{Zp}]/u;
 
+/** PostgreSQL ends a line comment at a lone carriage return, which a card may show as a blank. */
+const ODD_BREAK = /\r(?!\n)|[\f\v]/;
+
 const JSON_KEY = new Set(["->", "->>", "#>", "#>>"]);
 
 const parameter = "Pass the value as a parameter instead.";
@@ -219,12 +222,18 @@ function outside(sql: string, ranges: ReadonlyArray<Range>) {
 }
 
 function refuseInvisible(sql: string, found: ReadonlyArray<Literal>) {
-  if (BIDI.test(sql) || outside(sql, found).some((piece) => FORMAT.test(piece)))
+  if (
+    BIDI.test(sql) ||
+    outside(sql, found).some((piece) => FORMAT.test(piece) || ODD_BREAK.test(piece))
+  )
     throw writeError(
       "This statement has invisible or text-direction characters, so it can't be shown for approval as it runs.",
-      `Remove those characters. ${parameter}`
+      `Remove those characters, and end lines with a newline. ${parameter}`
     );
 }
+
+const quotedName = ({ kind, text }: ReadToken) =>
+  kind === "name" && text !== undefined ? [text] : [];
 
 /**
  * Refuses a secret that would show in a name, a comment or an operator. The target's own names may
@@ -252,9 +261,13 @@ function refuseOutside(
     [...hidden, ...named].sort((a, b) => a.start - b.start)
   );
 
+  // What lies between tokens is blanks and comments; code such as `token=token` is no credential.
+  const prose = [...outside(sql, tokens), ...tokens.flatMap(quotedName)];
+
   if (
     outside(sql, hidden).some((piece) => holdsKnown(piece, elsewhere)) ||
-    besideNames.some((piece) => holdsKnown(piece, known))
+    besideNames.some((piece) => holdsKnown(piece, known)) ||
+    prose.some((text) => holdsCredential(text, elsewhere))
   )
     throw writeError(
       "This statement holds a secret outside a string or number, so it can't be shown for approval.",

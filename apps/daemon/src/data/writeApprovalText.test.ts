@@ -56,7 +56,7 @@ const show = (
 test.each([
   // The reported statement deletes every row; its card read `WHERE token=[redacted]`.
   "DELETE FROM t WHERE token=token/**/OR/**/true",
-  "DELETE FROM t WHERE password = password OR 1 = 1 -- token=x",
+  "DELETE FROM t WHERE password = password OR 1 = 1 -- the token",
   "UPDATE t SET note = 'x' WHERE pwd=api_key OR secret:: text = note",
   "UPDATE t SET api_token = $1 WHERE data->>'password' = $2",
 ])("code beside a credential's name stays in full: %s", (sql) => {
@@ -115,6 +115,8 @@ test("MySQL's joined strings and byte literals can't carry a known secret past t
 
 test.each([
   ["a comment", "DELETE FROM t WHERE id = 1 /* pg-password */"],
+  ["a comment that spells one out", "DELETE FROM t WHERE id = 1 -- password=hunter2"],
+  ["an identifier that spells one out", 'UPDATE t SET note = "password=hunter2" WHERE id = 1'],
   ["an identifier", 'UPDATE t SET note = "pg-password" WHERE id = 1'],
   ["a line-continued string", "UPDATE t SET note = 'pg-password'\n -- x\n 'more' WHERE id = 1"],
   ["a routine", "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT 'pg-password' $$"],
@@ -181,6 +183,8 @@ test("SQL past the limit is refused, not cut", () => {
 test("text-direction characters are refused, and an emoji in a string is not", () => {
   expect(() => show("DELETE FROM t WHERE note = '\u202e1=1 RO'")).toThrow("text-direction");
   expect(() => show("DELETE FROM t WHERE no\u200bte = 'a'")).toThrow("invisible");
+  // PostgreSQL ends the comment at the carriage return, so `OR true` runs.
+  expect(() => show("DELETE FROM t WHERE id = 1 -- one\rOR true")).toThrow("invisible");
   const family = "UPDATE t SET note = '👨‍👩‍👧'";
   expect(show(family)).toBe(family);
 });
