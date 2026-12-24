@@ -235,3 +235,27 @@ test("the takeover never decides a question, even when its line matches (V-531)"
       confirmedBy(feed, Option.getOrThrow(decodeLiveAnswer({ ...target, decision })))
     ).toBeNull();
 });
+
+test.each(["approve", "always"] as const)(
+  "a takeover may %s the command but not its description (V-542)",
+  (decision) => {
+    const request = Schema.decodeUnknownSync(ApprovalRequest)({
+      ...Schema.encodeSync(ApprovalRequest)(push),
+      title: "Run the tests",
+      detail: "bun test",
+    });
+
+    const feed = applyHostItem(
+      emptyHostFeed,
+      snapshot({
+        sessions: [summary(session({ id: "s1", state: "needs-you" }), [request])],
+      })
+    );
+
+    const answer = (line: string) =>
+      Option.getOrThrow(decodeLiveAnswer({ ...target, line, decision }));
+
+    expect(confirmedBy(feed, answer("Run the tests"))).toBeNull();
+    expect(confirmedBy(feed, answer("bun test"))).toEqual(request);
+  }
+);

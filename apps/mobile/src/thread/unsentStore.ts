@@ -27,23 +27,33 @@ export interface TextStore {
   readonly deleteItemAsync: (key: string) => Promise<void>;
 }
 
-const Kept = Schema.fromJsonString(
-  Schema.Struct({
-    /** The whole thread key: the store's own is a hash. */
-    thread: Schema.String,
-    text: Schema.String,
-    attachments: Schema.Array(Attachment),
-    command: Command,
-    commandId: CommandId,
-  })
-);
+const Kept = Schema.Struct({
+  /** The whole thread key: the store's own is a hash. */
+  thread: Schema.String,
+  text: Schema.String,
+  attachments: Schema.Array(Attachment),
+  command: Command,
+  commandId: CommandId,
+});
 
 /** A thread key is its Host and session, hashed apart. */
 const textKey = (key: string) => storeKey("polaris.thread.unsent", ...key.split("\u0000"));
 
-const decode = Schema.decodeUnknownOption(Kept);
+const Bucket = Schema.fromJsonString(Schema.Array(Kept));
 
-const encode = Schema.encodeSync(Kept);
+const decode = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Union([Schema.Array(Kept), Kept]))
+);
+
+const encode = Schema.encodeSync(Bucket);
+
+const read = async (store: TextStore, key: string) => {
+  const kept = Option.getOrNull(decode(await store.getItemAsync(textKey(key))));
+
+  if (kept === null) return [];
+
+  return "thread" in kept ? [kept] : kept;
+};
 
 /** `text` answers the phone's store, asked on each call; calls run one at a time, in order. */
 export const unsentStore = (text: () => Promise<TextStore>): UnsentStore => {
@@ -57,30 +67,36 @@ export const unsentStore = (text: () => Promise<TextStore>): UnsentStore => {
     return next;
   };
 
-  const read = async (store: TextStore, key: string): Promise<LostSend | null> => {
-    const kept = Option.getOrNull(decode(await store.getItemAsync(textKey(key))));
-
-    if (kept === null || kept.thread !== key) return null;
-    const { thread: _, ...sent } = kept;
-
-    return Handoff.LostSend(sent);
-  };
-
   return {
-    load: (key) => inTurn((store) => read(store, key), null),
+    load: (key) =>
+      inTurn(async (store) => {
+        const kept = (await read(store, key)).find(({ thread }) => thread === key);
+
+        if (kept === undefined) return null;
+        const { thread: _, ...sent } = kept;
+
+        return Handoff.LostSend(sent);
+      }, null),
     save: (key, { text: prompt, attachments, command, commandId }) =>
       inTurn(async (store) => {
-        await store.setItemAsync(
-          textKey(key),
-          encode({ thread: key, text: prompt, attachments, command, commandId })
-        );
+        const others = (await read(store, key)).filter(({ thread }) => thread !== key);
+        const kept = { thread: key, text: prompt, attachments, command, commandId };
+        await store.setItemAsync(textKey(key), encode([...others, kept]));
 
         return true;
       }, false),
     forget: (key, commandId) =>
       inTurn(async (store) => {
-        if ((await read(store, key))?.commandId === commandId)
-          await store.deleteItemAsync(textKey(key));
+        const records = await read(store, key);
+
+        const kept = records.filter(
+          (record) => record.thread !== key || record.commandId !== commandId
+        );
+
+        if (kept.length === records.length) return;
+
+        if (kept.length > 0) await store.setItemAsync(textKey(key), encode(kept));
+        else await store.deleteItemAsync(textKey(key));
       }, undefined),
   };
 };

@@ -30,6 +30,9 @@ const lineField = (part: "step" | "need", key: "line" | "session" | "harness"): 
       return { ...slice, [part]: Struct.omit(line, ["harness"]) };
     }
 
+    if (part === "need" && key === "line" && slice.need !== null && slice.need.line !== text)
+      return { ...slice, need: { ...slice.need, line: text, kind: "question" } };
+
     return { ...slice, [part]: { ...line, [key]: text } };
   },
 });

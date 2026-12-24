@@ -19,7 +19,7 @@ import {
   plainAlwaysAllowed,
 } from "@polaris/protocol";
 import {
-  commandLine,
+  liveRequest,
   type HostSlice,
   type LiveLine,
   type LiveNeed,
@@ -85,16 +85,9 @@ const tracked = (session: AgentSession): Tracked => ({
 });
 
 const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string): TrackedNeed => {
-  const line =
-    request.kind === "command"
-      ? commandLine(request.title, request.sessionId === displaySessionId ? [cwd] : [])
-      : request.title;
-
-  // Inline answers must carry the exact title; the question takeover opens the app.
-  const appOnly =
-    line !== request.title ||
-    // The takeover always shows Always here, so what can't take it is answered in the app.
-    !plainAlwaysAllowed(request);
+  const { line, whole } = liveRequest(request, request.sessionId === displaySessionId ? [cwd] : []);
+  // The takeover always shows Always here; other requests open the app.
+  const appOnly = !whole || !plainAlwaysAllowed(request);
 
   return {
     requestKind: request.kind,

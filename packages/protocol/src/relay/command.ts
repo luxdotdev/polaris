@@ -1,3 +1,6 @@
+import type { ApprovalRequest } from "../domain.ts";
+import { approvalText, fitsInlineLine } from "./push.ts";
+
 /**
  * A command as a short line (ENG-590): a leading `cd <the session's own directory> &&` goes, since
  * the command already runs there; what still doesn't fit is cut in the middle, keeping both ends.
@@ -40,3 +43,19 @@ export const commandLine = (
   dirs: ReadonlyArray<string>,
   points = LIVE_COMMAND_POINTS
 ): string => middleCut(withoutOwnCd(command.trim(), dirs), points);
+
+type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail">;
+
+/** The takeover can only answer for an unchanged line; the widget also measures the fit. */
+export const showsLiveRequest = (line: string, request: Asked): boolean =>
+  line === approvalText(request) &&
+  fitsInlineLine(line, LIVE_COMMAND_POINTS) &&
+  !line.endsWith("…");
+
+/** A takeover preview and whether the phone can answer the request from it. */
+export const liveRequest = (request: Asked, dirs: ReadonlyArray<string>) => {
+  const line =
+    request.kind === "command" ? commandLine(approvalText(request), dirs) : request.title;
+
+  return { line, whole: showsLiveRequest(line, request) };
+};

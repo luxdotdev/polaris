@@ -11,7 +11,7 @@ import {
   navigatedLeads,
 } from "@polaris/protocol";
 import {
-  commandLine,
+  liveRequest,
   encodeHostSlice,
   fitSlice,
   type HostSlice,
@@ -60,17 +60,13 @@ const needOf = ({
   request: ApprovalRequest;
   display: SessionEntry;
 }): LiveNeed => {
-  const line =
-    request.kind === "command"
-      ? commandLine(
-          request.title,
-          request.sessionId === display.session.id ? [display.session.cwd] : []
-        )
-      : request.title;
+  const { line, whole } = liveRequest(
+    request,
+    request.sessionId === display.session.id ? [display.session.cwd] : []
+  );
 
-  // Inline answers must carry the exact title; the question takeover opens the app.
   const appOnly =
-    line !== request.title ||
+    !whole ||
     request.kind === "question" ||
     request.kind === "secret" ||
     request.profileAttach !== undefined;

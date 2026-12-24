@@ -201,7 +201,9 @@ module `modules/polaris-live-activity` and `src/live/`.
 - **Answers.** Approve, Always here and Deny are `LiveAnswerIntent`s (`LiveActivityIntent`, Face ID
   first). iOS runs the module's copy in the app; it hands the answer to JS (`takeAnswers`), which
   sends it as a notification action's answer, with the same command id (`src/live/answer.ts`).
-  A question opens its agent session.
+  A command request shows the command, not its description. The takeover opens its agent
+  session when the request is a question, the text is shortened, or it does not fit. The app
+  checks the exact line against the Host’s request again before sending an answer (V-542).
 - **Looks.** The lock screen follows the app's theme (`Theme.swift`); the island is system black
   in Midnight's text colours. The celestials are generated: `bun scripts/liveCelestials.ts`.
 - **Checks.** `scripts/widgets.live.slow.test.ts` folds the app's slices with `LiveSlices.swift` and
@@ -365,10 +367,12 @@ opaquely; the Notification Service Extension opens it.
   doesn't open the app. The answer is a RespondToApproval with a command id per request, sent
   once the Host's connection is live, within a background task (about 30 s). The app first
   reads the request from its session and answers only when the notification showed that request
-  (`confirmRequest`, shared with the Live Activity; V-531), since any linked Host can seal a push
-  naming another's. Approve names the scope an Origin Approval needs (older Daemons deny a write
-  without it). On a mismatch, a secret or a question, or when the Host can't be
-  read, nothing is sent, for Deny too, and a notice opens the session.
+  in full (`confirmRequest`, shared with the Live Activity; V-531, V-542), since any linked Host
+  can seal a push naming another's. A command's body shows the command, not its description.
+  A shortened body or a command detail that doesn't fit a short single line has no approval
+  buttons. Approve names the scope an Origin Approval needs (older Daemons deny a write without
+  it). On a mismatch, a secret or a question, or when the Host can't be read, nothing is sent,
+  for Deny too, and a notice opens the session.
   `usePushLinks`
   (in `Shell`) opens what a tap points at: the constellation for one about a constellation
   (`constellationId` in `userInfo.polaris`), else the session.

@@ -14,7 +14,7 @@ import {
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
-import { MIN_FITTED_BODY_BYTES, type PushMessage, showsRequest } from "@polaris/protocol/relay";
+import { type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { hold, settleItem } from "./hold.ts";
 import { fitPush } from "./seal.ts";
 import {
@@ -295,7 +295,7 @@ describe("push plan", () => {
       category: "approval",
       title: "Claude Code needs you",
       subtitle: "studio · Fix the flaky test",
-      body: "Run bun test\nbun test apps/daemon",
+      body: "bun test apps/daemon",
       sentAt: 10,
     });
   });
@@ -491,7 +491,7 @@ const shownFor = (fields: Partial<ApprovalRequest>) => {
 
   if (message === undefined) throw new Error("a request pushes");
 
-  return { request, body: fitPush(message).body };
+  return { request, ...fitPush(message) };
 };
 
 const LONG = "x".repeat(700);
@@ -500,15 +500,12 @@ test.each<[string, Partial<ApprovalRequest>]>([
   ...(["command", "file-change", "tool", "grant", "app", "headed-input"] as const).map(
     (kind): [string, Partial<ApprovalRequest>] => [
       `a ${kind}`,
-      { kind, title: "Asks this", detail: "With this\nand that" },
+      { kind, title: "Asks this", detail: "With this and that" },
     ]
   ),
   ["a request with no detail", { title: "Edit a.ts", detail: null }],
   ["a command that is its own detail", { title: "git push", detail: "git push" }],
   ["a command of several lines", { title: "cat <<X\na\nX", detail: null }],
-  ["a detail past the body", { title: "Run it", detail: LONG }],
-  ["a title past the body", { title: LONG, detail: null }],
-  ["a detail cut again to fit the wake", { title: "执行", detail: "字".repeat(700) }],
   [
     "an attach, naming its process",
     {
@@ -525,15 +522,48 @@ test.each<[string, Partial<ApprovalRequest>]>([
   expect(showsRequest(body, request)).toBe(true);
 });
 
-test("a cut inside the title is no match, unless it is the body's own (V-531)", () => {
-  const { request, body } = shownFor({ title: LONG, detail: null });
+test.each<[string, Partial<ApprovalRequest>]>([
+  ["a long command", { kind: "command", title: "Run it", detail: LONG }],
+  ["a long title without detail", { title: LONG, detail: null }],
+  [
+    "a whole command that can't fit the wake",
+    { kind: "command", title: "执行", detail: "\u0000".repeat(600) },
+  ],
+])("a push cut by either limit has no approval buttons: %s (V-542, V-531)", (_, fields) => {
+  const { request, body, category } = shownFor(fields);
 
-  expect(showsRequest(`${body.slice(0, 300)}…`, request)).toBe(false);
-  expect(showsRequest("…", request)).toBe(false);
+  expect(body).toEndWith("…");
+  expect([null, "question"]).toContain(category);
+  expect(showsRequest(body, request)).toBe(false);
+});
+
+test("a command push shows the command, not a long description (V-542)", () => {
+  const { request, body, category } = shownFor({
+    kind: "command",
+    title: LONG,
+    detail: "bun test",
+  });
+
+  expect(body).toBe("bun test");
+  expect(category).toBe("approval");
+  expect(showsRequest(body, request)).toBe(true);
+});
+
+test("a multiline command preview opens the app even when it fits the wake (V-542)", () => {
+  const detail = "printf 'one\\n'\nprintf 'two\\n'";
+  const { request, body, category } = shownFor({ kind: "command", title: "Print lines", detail });
+
+  expect(body).toBe(detail);
+  expect([null, "question"]).toContain(category);
+  expect(showsRequest(body, request)).toBe(false);
 });
 
 test("a cut that hides what the real push shows is no match (V-531)", () => {
-  const { request, body } = shownFor({ title: "Run the tests", detail: "npm publish" });
+  const { request, body } = shownFor({
+    kind: "tool",
+    title: "Run the tests",
+    detail: "npm publish",
+  });
 
   expect(body).toBe("Run the tests\nnpm publish");
 
@@ -541,8 +571,7 @@ test("a cut that hides what the real push shows is no match (V-531)", () => {
     expect(showsRequest(forged, request)).toBe(false);
 });
 
-// The least a real push keeps of a body: every other field at its longest, in 3-byte characters.
-test("fitting a push leaves at least the body a phone accepts as cut (V-531)", () => {
+test("fitting a Needs You push removes its buttons if the body changes (V-531)", () => {
   const message: PushMessage = {
     v: 1,
     kind: "needs-you",
@@ -557,8 +586,8 @@ test("fitting a push leaves at least the body a phone accepts as cut (V-531)", (
     at: new Date(0).toISOString(),
   };
 
-  const { body } = fitPush(message);
+  const { body, category } = fitPush(message);
 
   expect(body.endsWith("…")).toBe(true);
-  expect(new TextEncoder().encode(body).byteLength).toBeGreaterThanOrEqual(MIN_FITTED_BODY_BYTES);
+  expect(category).toBeNull();
 });

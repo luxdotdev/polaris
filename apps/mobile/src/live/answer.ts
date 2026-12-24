@@ -4,6 +4,7 @@
  * answer once that Host's own feed confirms the request: any linked Host can seal a slice.
  */
 import { type ApprovalRequest, RequestId, SessionId } from "@polaris/protocol";
+import { showsLiveRequest } from "@polaris/protocol/relay";
 import { Option, Result, Schema } from "effect";
 import type { HostFeedState } from "../home/feed/fold.ts";
 import { decisionOf } from "../home/model/respond.ts";
@@ -42,8 +43,8 @@ export const confirmedBy = (feed: HostFeedState, answer: LiveAnswer): ApprovalRe
         confirmRequest(
           request,
           answer.decision,
-          (r) => r.title === answer.line,
-          // The takeover shows the title alone: no choices, nor the process an attach reads.
+          (r) => showsLiveRequest(answer.line, r),
+          // Choices and an attach’s process are reviewed in the app.
           (r) => r.kind === "question" || r.profileAttach !== undefined
         )
       )

@@ -18,6 +18,7 @@ import {
   NONCE_BYTES,
   RELAY_WIRE_VERSION,
   RelayOp,
+  secureRelayUrl,
   toBase64Url,
   verifyEd25519,
 } from "./wire.ts";
@@ -170,3 +171,20 @@ describe("relay wire", () => {
     expect(Option.isNone(decodeClientControl("not json"))).toBe(true);
   });
 });
+
+test.each([
+  "wss://user:password@relay.example/v1",
+  "wss://@relay.example/v1",
+  "wss://relay.example/ path",
+  "wss://relay.example/\tpath",
+  "wss://relay.example/\\path",
+  "ws://localhost/path\\",
+  "ws://user@127.0.0.1/v1",
+])("doesn't accept an ambiguous relay address (V-543): %j", (url) => {
+  expect(secureRelayUrl(url)).toBe(false);
+});
+
+test.each(["wss://relay.example/v1", "ws://localhost:8080/v1", "ws://[::1]/v1"])(
+  "accepts an unambiguous relay address: %s",
+  (url) => expect(secureRelayUrl(url)).toBe(true)
+);

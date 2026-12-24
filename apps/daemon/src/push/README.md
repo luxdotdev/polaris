@@ -111,5 +111,8 @@ socket; only Schedule trouble waits for it while it is down.
   own end-to-end session, never through the push path.
 - Every linked Host holds the device's push key, so one can seal a push naming another's request.
   The app therefore reads the request from the Host the push names and answers only when the body
-  it showed is that request's own (`needsYouBody` and `showsRequest` in `@polaris/protocol/relay`,
-  V-531). A secret and a question carry no buttons: only the app answers them.
+  it showed contains the whole request (`needsYouBody` and `showsRequest` in `@polaris/protocol/relay`,
+  V-531, V-542). A command's body shows the command instead of its description. If the body is
+  shortened before or during wake fitting, or the command detail does not fit a short single line,
+  the notification opens the app without approval buttons.
+  A secret and a question carry no buttons: only the app answers them.

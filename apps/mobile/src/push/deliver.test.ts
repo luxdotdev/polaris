@@ -244,6 +244,24 @@ describe("allowing a request from its notification", () => {
     }
   );
 
+  test.each(["approve", "always"] as const)(
+    "an older Daemon's cut command preview cannot %s (V-542)",
+    async (reply) => {
+      const title = "Run the tests ".repeat(48);
+
+      const request = Schema.decodeUnknownSync(ApprovalRequest)({
+        ...Schema.encodeSync(ApprovalRequest)(commandApproval("s1", "r1", title)),
+        detail: "bun test",
+      });
+
+      const { host, decisions } = daemon([request]);
+
+      expect(await sendAnswer([host], asked(reply, `${title.slice(0, 599)}…`))).toBe("settled");
+      expect(decisions).toEqual([]);
+      expect(await sendAnswer([host], asked(reply, "bun test"))).toBe("sent");
+    }
+  );
+
   const attach = Schema.decodeUnknownSync(ApprovalRequest)({
     ...Schema.encodeSync(ApprovalRequest)(
       commandApproval("s1", "r1", "Profile Node process 42 for 5 s", AT, "tool")

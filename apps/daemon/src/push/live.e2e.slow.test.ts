@@ -186,7 +186,7 @@ test("a registered activity gets this Host's sealed slice, and a new Needs You a
       expect(need.need).toMatchObject({
         requestId: "r1",
         session: session.title,
-        line: "Run bun test",
+        line: "bun test apps/daemon",
       });
       expect(need.seq).toBeGreaterThan(opened.seq);
     })

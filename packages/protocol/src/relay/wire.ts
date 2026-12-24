@@ -464,13 +464,19 @@ export const decodeDataFrame = (bytes: Uint8Array): Option.Option<DataFrame> => 
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/**
- * A relay URL any party may dial: wss://, or ws:// only to this machine (development and
- * tests). Control and push metadata travel outside Noise, so they need TLS (RX1-10).
- */
-export const secureRelayUrl = (url: string): boolean => {
-  if (!URL.canParse(url)) return false;
+/** Parse the relay address once, before passing its canonical href to another URL parser. */
+export const parseRelayUrl = (url: string): URL | null => {
+  if (/[\s\p{Cc}\\]/u.test(url) || !/^wss?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(url)) return null;
+
+  if (!URL.canParse(url)) return null;
   const parsed = new URL(url);
 
-  return parsed.protocol === "wss:" || (parsed.protocol === "ws:" && LOOPBACK.has(parsed.hostname));
+  if (parsed.username !== "" || parsed.password !== "") return null;
+
+  return parsed.protocol === "wss:" || (parsed.protocol === "ws:" && LOOPBACK.has(parsed.hostname))
+    ? parsed
+    : null;
 };
+
+/** A relay must use TLS (RX1-10), except for ws:// on loopback for development and tests. */
+export const secureRelayUrl = (url: string): boolean => parseRelayUrl(url) !== null;

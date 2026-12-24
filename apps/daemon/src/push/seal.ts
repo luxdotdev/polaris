@@ -56,7 +56,14 @@ const fitField = (message: PushMessage, field: "title" | "subtitle" | "body") =>
     else high = middle - 1;
   }
 
-  return { ...message, [field]: shorten(message[field], low) };
+  const shortened = shorten(message[field], low);
+
+  const category =
+    field === "body" && shortened !== message.body && message.kind === "needs-you"
+      ? null
+      : message.category;
+
+  return { ...message, [field]: shortened, category };
 };
 
 /** `message` with its body, then subtitle, then title shortened until its sealed wake fits. */

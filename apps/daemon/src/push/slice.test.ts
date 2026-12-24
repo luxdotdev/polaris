@@ -177,7 +177,8 @@ test.each(["snapshot", "live"])("colliding Approval IDs stay separate (%s)", (so
 
 test("stripping an own cd makes the command app-only; an unchanged command keeps inline actions", () => {
   const run = (title: string) =>
-    renderSlice(fold([snapshotWith([approval("r0", "command", title)])]), host).need;
+    renderSlice(fold([snapshotWith([approval("r0", "command", title, SESSION_ID, null)])]), host)
+      .need;
 
   expect(run("cd /repo/ && bun run backfill --dry-run=false")).toMatchObject({
     line: "bun run backfill --dry-run=false",
@@ -191,7 +192,7 @@ test("stripping an own cd makes the command app-only; an unchanged command keeps
 
 test("a middle-cut Subagent command offers only the in-app answer", () => {
   const title = `bun run backfill ${"--table=orders ".repeat(8)}--dry-run`;
-  const request = approval("r1", "command", title, CHILD_ID);
+  const request = approval("r1", "command", title, CHILD_ID, null);
   const { need } = renderSlice(fold([snapshotWith([request])]), host);
 
   expect(need).toMatchObject({ sessionId: CHILD_ID, session: session.title, kind: "question" });
@@ -348,3 +349,25 @@ test("Live Activity skips the navigated Lead's question alert but keeps its appr
   expect(renderSlice(released, host).need?.requestId).toBe("q");
   expect(opensNeed(new Set(), released)).toBe(true);
 });
+
+test.each([
+  ["bun test", "approval"],
+  ["bun test ".repeat(10), "question"],
+] as const)(
+  "a takeover uses the command, with answers only if whole (V-542): %s",
+  (detail, kind) => {
+    const request = Schema.decodeUnknownSync(ApprovalRequest)({
+      ...Schema.encodeSync(ApprovalRequest)(approval("r0")),
+      title: "Run the tests",
+      kind: "command",
+      detail,
+    });
+
+    const slice = renderSlice(fold([snapshotWith([request])]), host);
+
+    expect(slice.need?.kind).toBe(kind);
+    expect(slice.need?.line).toStartWith("bun test");
+
+    if (kind === "approval") expect(slice.need?.line).toBe(detail);
+  }
+);

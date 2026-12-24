@@ -11,6 +11,7 @@ import {
   decodeRelayControl,
   encodeControl,
   encodeDataFrame,
+  parseRelayUrl,
   type RelayAddress,
   type RelayLimits,
   RelayOp,
@@ -83,7 +84,11 @@ export class RelaySocket {
   /** Why the last attempt ended, for a session that gives up waiting. */
   lastError = "not connected yet";
 
-  constructor(private readonly options: RelaySocketOptions) {}
+  private readonly url: string | null;
+
+  constructor(private readonly options: RelaySocketOptions) {
+    this.url = parseRelayUrl(options.url)?.href ?? null;
+  }
 
   get isReady(): boolean {
     return this.ready;
@@ -233,7 +238,14 @@ export class RelaySocket {
   }
 
   private dial(): void {
-    const ws = new WebSocket(this.options.url);
+    if (this.url === null) {
+      this.lastError = "invalid relay URL";
+      this.notify();
+
+      return;
+    }
+
+    const ws = new WebSocket(this.url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
@@ -246,7 +258,7 @@ export class RelaySocket {
     };
 
     ws.onerror = () => {
-      this.lastError = `could not reach the relay at ${this.options.url}`;
+      this.lastError = `could not reach the relay at ${this.url}`;
     };
 
     ws.onclose = (event) => {
@@ -303,7 +315,7 @@ export class RelaySocket {
   private authenticate(ws: WebSocket, nonce: string, limits: RelayLimits): void {
     const bytes = Option.getOrNull(decodeNonce(nonce));
 
-    if (bytes === null) {
+    if (bytes === null || this.url === null) {
       ws.close();
 
       return;
@@ -314,7 +326,7 @@ export class RelaySocket {
       encodeControl({
         t: "auth",
         role: "device",
-        ...proveToRelay(this.options.identity, bytes, "device", this.options.url),
+        ...proveToRelay(this.options.identity, bytes, "device", this.url),
       })
     );
   }

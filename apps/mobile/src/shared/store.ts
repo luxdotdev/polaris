@@ -5,6 +5,7 @@
  */
 import { InviteHost, Person, SharedThing, ShareRole } from "@polaris/client/accounts";
 import { POLARIS_CLOUD_RELAY_URL } from "@polaris/protocol";
+import { parseRelayUrl } from "@polaris/protocol/relay";
 import { Option, Schema } from "effect";
 import type { Keychain } from "../accounts/store.ts";
 
@@ -16,21 +17,9 @@ export const SharedHostAddress = Schema.Struct({
 
 export type SharedHostAddress = typeof SharedHostAddress.Type;
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/**
- * The relay the owner's Host listens on: the Invite's, when it is wss:// (or ws:// on loopback),
- * else Polaris Cloud's. The Host's Noise key still pins it, so a wrong relay only fails to connect.
- */
-export const relayUrlOf = (host: SharedHostAddress): string => {
-  const named = host.relayUrl;
-
-  if (named == null || !URL.canParse(named)) return POLARIS_CLOUD_RELAY_URL;
-  const url = new URL(named);
-  const ok = url.protocol === "wss:" || (url.protocol === "ws:" && LOOPBACK.has(url.hostname));
-
-  return ok ? named : POLARIS_CLOUD_RELAY_URL;
-};
+/** The Invite's canonical relay URL, or Polaris Cloud's when it doesn't name a valid relay. */
+export const relayUrlOf = (host: SharedHostAddress): string =>
+  parseRelayUrl(host.relayUrl ?? "")?.href ?? POLARIS_CLOUD_RELAY_URL;
 
 export const AcceptedShare = Schema.Struct({
   /** This device's key for the Account the Invite came through. */

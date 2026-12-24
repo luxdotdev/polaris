@@ -25,7 +25,7 @@ import {
   type Turn,
   plainAlwaysAllowed,
 } from "@polaris/protocol";
-import { cutPushText, needsYouBody, type PushMessage } from "@polaris/protocol/relay";
+import { cutPushText, needsYouBody, type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { Match, Predicate } from "effect";
 
 /** How long a settle must hold before a finished Turn is pushed (ADR 0073). */
@@ -121,8 +121,8 @@ const tracked = (session: AgentSession): Tracked => ({
   ended: null,
 });
 
-const categoryOf = (request: ApprovalRequest) =>
-  request.kind === "question" || request.kind === "secret"
+const categoryOf = (request: ApprovalRequest, body: string) =>
+  !showsRequest(body, request) || request.kind === "question" || request.kind === "secret"
     ? "question"
     : plainAlwaysAllowed(request)
       ? "approval"
@@ -132,25 +132,29 @@ const needsYou = (
   session: Tracked,
   request: ApprovalRequest,
   context: PlanContext
-): PushMessage => ({
-  v: 1,
-  kind: "needs-you",
-  hostId: context.hostId,
-  hostName: context.hostName,
-  sessionId: request.sessionId,
-  requestId: request.id,
-  // A secret is typed in the app: `question` has no actions and opens it.
-  category: categoryOf(request),
-  title: cut(
-    request.kind === "secret"
-      ? `${session.harness} is asking for a secret`
-      : `${session.harness} needs you`,
-    120
-  ),
-  subtitle: cut(`${context.hostName} · ${session.title}`, 160),
-  body: needsYouBody(request),
-  at: new Date(context.now).toISOString(),
-});
+): PushMessage => {
+  const body = needsYouBody(request);
+
+  return {
+    v: 1,
+    kind: "needs-you",
+    hostId: context.hostId,
+    hostName: context.hostName,
+    sessionId: request.sessionId,
+    requestId: request.id,
+    // A secret is typed in the app: `question` has no actions and opens it.
+    category: categoryOf(request, body),
+    title: cut(
+      request.kind === "secret"
+        ? `${session.harness} is asking for a secret`
+        : `${session.harness} needs you`,
+      120
+    ),
+    subtitle: cut(`${context.hostName} · ${session.title}`, 160),
+    body,
+    at: new Date(context.now).toISOString(),
+  };
+};
 
 const turnEnded = (
   sessionId: string,

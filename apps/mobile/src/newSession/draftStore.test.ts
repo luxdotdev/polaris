@@ -52,15 +52,18 @@ test("a host whose id hashes like another's never reads or forgets its draft (V-
   expect(await store.load(MINE)).toBe("Rotate the signing key");
 });
 
-test("a draft an earlier app kept as text alone goes to the first place that reads it", async () => {
-  const { kept, store } = phone();
+test.each(["Fix the relay", "[]"])(
+  "legacy text goes to the first place that reads it: %s",
+  async (text) => {
+    const { kept, store } = phone();
 
-  kept.set(keyOf(MINE), "Fix the relay");
+    kept.set(keyOf(MINE), text);
 
-  expect(await store.load(MINE)).toBe("Fix the relay");
-  expect(await store.load(THEIRS)).toBeNull();
-  expect(await store.load(MINE)).toBe("Fix the relay");
-});
+    expect(await store.load(MINE)).toBe(text);
+    expect(await store.load(THEIRS)).toBeNull();
+    expect(await store.load(MINE)).toBe(text);
+  }
+);
 
 test("an emptied draft is forgotten, an earlier app's too", async () => {
   const { kept, store } = phone();
@@ -72,4 +75,14 @@ test("an emptied draft is forgotten, an earlier app's too", async () => {
   kept.set(keyOf(MINE), "Old text");
   await store.save(MINE, "");
   expect(kept.size).toBe(0);
+});
+
+test("saving in a colliding place keeps both places' drafts, including a tagged legacy draft (V-532)", async () => {
+  const { kept, store } = phone();
+  kept.set(keyOf(MINE), JSON.stringify({ ...MINE, text: "Mine" }));
+
+  await store.save(THEIRS, "Theirs");
+  expect(await Promise.all([store.load(MINE), store.load(THEIRS)])).toEqual(["Mine", "Theirs"]);
+  await store.save(MINE, "");
+  expect(await Promise.all([store.load(MINE), store.load(THEIRS)])).toEqual([null, "Theirs"]);
 });

@@ -167,7 +167,7 @@ export type Refusal = "settled" | "in-app";
 
 /**
  * The Host's own `request`, when it is the one the user was shown and `reply` can answer it
- * outside the app; the one check for notifications and the Live Activity. `inAppOnly` names what
+ * outside the app; `shows` requires the whole request text. `inAppOnly` names what
  * that surface leaves to the app besides a secret.
  */
 export const confirmRequest = (

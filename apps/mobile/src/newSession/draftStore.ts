@@ -1,6 +1,6 @@
 /**
  * New-session drafts in the phone's store, whose keys are short hashes of ids the Host picks. Each
- * record keeps its whole place, so another Host's draft is never read as this one's (V-532).
+ * bucket keeps each draft with its whole place, even when the hashes match (V-532).
  */
 import { Option, Schema } from "effect";
 import { storeKey } from "../runtime/storeKey.ts";
@@ -10,26 +10,32 @@ import type { Target } from "./model.ts";
 
 const PREFIX = "polaris.newSession.draft";
 
-const Kept = Schema.fromJsonString(
-  Schema.Struct({ hostId: Schema.String, workspaceId: Schema.String, text: Schema.String })
-);
+const Kept = Schema.Struct({
+  hostId: Schema.String,
+  workspaceId: Schema.String,
+  text: Schema.String,
+});
 
-const decode = Schema.decodeUnknownOption(Kept);
+const Records = Schema.NonEmptyArray(Kept);
 
-const encode = Schema.encodeSync(Kept);
+const Bucket = Schema.fromJsonString(Records);
+
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Records, Kept])));
+
+const encode = Schema.encodeSync(Bucket);
 
 const textKey = ({ hostId, workspaceId }: Target) => storeKey(PREFIX, hostId, workspaceId);
 
-/** The draft in `raw` if it is `target`'s. */
-const draftOf = (raw: string | null, target: Target): string | null => {
+const belongsTo = (target: Target, draft: typeof Kept.Type) =>
+  draft.hostId === target.hostId && draft.workspaceId === target.workspaceId;
+
+const read = (raw: string | null, target: Target) => {
   const kept = Option.getOrNull(decode(raw));
 
-  // Earlier apps kept the text alone: it is read as this place's, and kept with its ids from here on.
-  if (kept === null) return raw;
+  // Earlier apps kept the text alone: the first place to read it keeps it with its ids.
+  if (kept === null) return raw === null ? [] : [{ ...target, text: raw }];
 
-  return kept.hostId === target.hostId && kept.workspaceId === target.workspaceId
-    ? kept.text
-    : null;
+  return "hostId" in kept ? [kept] : kept;
 };
 
 /** `text` answers the phone's store, asked on each call; calls run one at a time, in order. */
@@ -44,31 +50,35 @@ export const draftStore = (text: () => Promise<TextStore>): DraftStore => {
     return next;
   };
 
-  const write = (store: TextStore, { hostId, workspaceId }: Target, draft: string) =>
-    store.setItemAsync(
-      textKey({ hostId, workspaceId }),
-      encode({ hostId, workspaceId, text: draft })
-    );
-
   return {
     load: (target) =>
       inTurn(async (store) => {
-        const raw = await store.getItemAsync(textKey(target));
-        const draft = draftOf(raw, target);
+        const key = textKey(target);
+        const raw = await store.getItemAsync(key);
+        const records = read(raw, target);
+        const draft = records.find((record) => belongsTo(target, record));
 
-        // A failed write leaves the old record as it was, to be read again.
-        if (draft !== null && draft === raw)
-          await write(store, target, draft).catch(() => undefined);
+        if (draft === undefined) return null;
 
-        return draft;
+        if (draft.text === raw)
+          await store.setItemAsync(key, encode([draft])).catch(() => undefined);
+
+        return draft.text;
       }),
     save: (target, draft) =>
       inTurn(async (store) => {
-        if (draft.trim() !== "") return write(store, target, draft);
+        const key = textKey(target);
 
-        // Another place's draft under the same hash stays.
-        if (draftOf(await store.getItemAsync(textKey(target)), target) !== null)
-          await store.deleteItemAsync(textKey(target));
+        const records = read(await store.getItemAsync(key), target).filter(
+          (record) => !belongsTo(target, record)
+        );
+
+        if (draft.trim() !== "") records.push({ ...target, text: draft });
+
+        const [first, ...rest] = records;
+
+        if (first === undefined) await store.deleteItemAsync(key);
+        else await store.setItemAsync(key, encode([first, ...rest]));
       }),
   };
 };

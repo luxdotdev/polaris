@@ -70,38 +70,30 @@ export const cutPushText = (text: string, max: number) =>
 
 type Asked = Pick<ApprovalRequest, "kind" | "title" | "detail">;
 
-/** What a request asks, whole. A Secret Request's reason may describe infrastructure: only its label leaves the Host. */
-const askedText = ({ kind, title, detail }: Asked) =>
-  kind === "secret" || detail === null || detail === title ? title : `${title}\n${detail}`;
+/** The command, not the Harness's description, is what an inline approval would run. */
+export const approvalText = ({ kind, title, detail }: Asked): string => {
+  if (kind === "secret" || detail === null || detail === title) return title;
+
+  return kind === "command" ? detail : `${title}\n${detail}`;
+};
 
 /** A Needs You push's body for `request`, before it is fitted to a wake. */
 export const needsYouBody = (request: Asked) =>
-  cutPushText(askedText(request), MAX_PUSH_BODY_CHARS);
+  cutPushText(approvalText(request), MAX_PUSH_BODY_CHARS);
 
-/**
- * Fitting a push to a wake never leaves a body of fewer bytes than this: the other fields, at their
- * longest, take under 1,500 of the 2,169 a wake's plaintext holds.
- */
-export const MIN_FITTED_BODY_BYTES = 600;
+/** A short single line can be offered for inline approval; a wrapped script belongs in the app. */
+export const fitsInlineLine = (line: string, max = 72): boolean =>
+  line.length > 0 && line.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(line);
 
-const jsonBytes = (text: string) => new TextEncoder().encode(JSON.stringify(text)).byteLength;
-
-/**
- * Whether `shown`, a notification's body, is what the Host's own push for `request` says (V-531).
- * A body cut again to fit a wake counts only with the whole title and as much text as fitting
- * leaves, so a forged "…" can't hide what a request does.
- */
-export const showsRequest = (shown: string, request: Asked): boolean => {
-  if (shown === needsYouBody(request)) return true;
-  const kept = shown.slice(0, -1);
-
-  return (
-    shown.endsWith("…") &&
-    kept.length >= request.title.length &&
-    jsonBytes(shown) >= MIN_FITTED_BODY_BYTES &&
-    askedText(request).startsWith(kept)
-  );
-};
+/** A cut body is only a preview, not a request the phone can answer (V-531, V-542). */
+export const showsRequest = (shown: string, request: Asked): boolean =>
+  shown !== "" &&
+  shown.length <= MAX_PUSH_BODY_CHARS &&
+  shown === approvalText(request) &&
+  (request.kind !== "command" ||
+    request.detail === null ||
+    request.detail === request.title ||
+    fitsInlineLine(shown));
 
 export const encodePushMessage = Schema.encodeSync(Schema.fromJsonString(PushMessage));
 
