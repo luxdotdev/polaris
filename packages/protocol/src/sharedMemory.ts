@@ -24,6 +24,66 @@ export const SHARED_MEMORY_LIMITS = {
 
 const text = (max: number) => Schema.String.check(Schema.isPattern(/\S/u), Schema.isMaxLength(max));
 
+/** Characters that show nothing or reorder what is shown: controls, invisible formatting and fillers, noncharacters. */
+const HIDDEN =
+  /(?![\t\n\r])[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\uFFF9-\uFFFB]/u;
+
+/** Scripts whose spelling uses joiners, or zero-width spaces between words. */
+const JOINING =
+  "[\\u0600-\\u061B\\u061D-\\u109F\\u1780-\\u18AF\\u1950-\\u1CFF\\uA800-\\uABFF\\uFB50-\\uFDCF\\uFDF0-\\uFDFF\\uFE70-\\uFEFC\\u{10A00}-\\u{11FFF}\\u{1E900}-\\u{1E95F}]";
+
+/** Where real writing needs a hidden character: each match is kept. */
+const WRITTEN = [
+  // One joiner or word break beside a letter of a joining script.
+  `(?<=${JOINING})[\\u200B-\\u200D]|(?<![\\u200B-\\u200D])[\\u200B-\\u200D](?=${JOINING})`,
+  // Emoji: joined sequences, presentation selectors, keycaps, and the three subdivision flags.
+  /(?<=\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D(?=\p{Extended_Pictographic})/u
+    .source,
+  /(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]|(?<=[0-9#*])\uFE0F(?=\u20E3)/u.source,
+  /(?<=\u{1F3F4})\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/u
+    .source,
+  // Mongolian selectors, a combining joiner before a mark, and Hangul jamo fillers.
+  /(?<=[\u1820-\u18AA])[\u180B-\u180F]|(?<=[\u1820-\u18AA][\u180B-\u180D\u180F])\u180E/u.source,
+  /(?<=[\p{L}\p{M}])(?<!\u034F)\u034F(?=(?!\u034F)\p{M})/u.source,
+  /(?<=[\u1100-\u115E\uA960-\uA97C])\u1160|\u115F(?=[\u1161-\u11A7\uD7B0-\uD7C6])|\u115F\u1160(?=[\u11A8-\u11FF\uD7CB-\uD7FB])/u
+    .source,
+].join("|");
+
+/** A glyph variant of the character before it: Han, CJK punctuation, mathematics, and a few scripts. */
+const VARIANT =
+  /(?<=\p{Script=Han})[\uFE00-\uFE02\u{E0100}-\u{E01EF}]|(?<=[\u1000-\u109F\u2200-\u22FF\u2A00-\u2AFF\u3001\u3002\uA840-\uA87F\uAA60-\uAA7F\uFF01-\uFF1F\u{10AC0}-\u{10AFF}\u{13000}-\u{1342F}])[\uFE00-\uFE06]/u;
+
+const HIDDEN_OR_WRITTEN = new RegExp(`(${WRITTEN})|(${VARIANT.source})|${HIDDEN.source}`, "gu");
+
+/** Enough for real names; more could spell out a hidden message, a byte at a time. */
+const MAX_VARIANTS = 32;
+
+const withoutHidden = (value: string) => {
+  let variants = 0;
+
+  return value.replace(HIDDEN_OR_WRITTEN, (_, written?: string, variant?: string) => {
+    if (variant !== undefined) return variants++ < MAX_VARIANTS ? variant : "";
+
+    return written ?? "";
+  });
+};
+
+/**
+ * `value` as a reader sees it: without hidden or direction-changing characters, except where a
+ * script or an emoji is written with them. Text it leaves unchanged is safe to save.
+ */
+export const visibleText = (value: string): string => {
+  const visible = withoutHidden(value);
+
+  // Removing one character can leave another without the neighbour that justified it.
+  return visible === value ? value : visibleText(visible);
+};
+
+const isVisible = Schema.makeFilter((value: string) => visibleText(value) === value, {
+  expected:
+    "without hidden or direction-changing characters (such as zero-width spaces, bidirectional controls or tag characters), which a person reviewing the lesson could not see",
+});
+
 export const LessonId = Schema.String.check(Schema.isPattern(/^L-[1-9]\d{0,15}$/u)).pipe(
   Schema.brand("LessonId")
 );
@@ -59,10 +119,10 @@ export const LessonProtection = Schema.Literals(["ordinary", "user-protected"]);
 export type LessonProtection = typeof LessonProtection.Type;
 
 export const LessonContent = Schema.Struct({
-  title: text(SHARED_MEMORY_LIMITS.title).annotate({
+  title: text(SHARED_MEMORY_LIMITS.title).check(isVisible).annotate({
     description: "Lesson title, at most 120 characters.",
   }),
-  body: text(SHARED_MEMORY_LIMITS.body).annotate({
+  body: text(SHARED_MEMORY_LIMITS.body).check(isVisible).annotate({
     description:
       "The durable lesson in Markdown, at most 2,000 characters. Omit secrets and transcript excerpts.",
   }),
@@ -74,7 +134,8 @@ export const LessonSummary = Schema.Struct({
   id: LessonId,
   revision: LessonRevision,
   scope: LessonScope,
-  title: LessonContent.fields.title,
+  // Not `LessonContent`'s check: a lesson saved before it must still load.
+  title: text(SHARED_MEMORY_LIMITS.title),
   sourceTurn: LessonSourceTurn,
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -84,7 +145,10 @@ export const LessonSummary = Schema.Struct({
 
 export type LessonSummary = typeof LessonSummary.Type;
 
-export const Lesson = Schema.Struct({ ...LessonSummary.fields, body: LessonContent.fields.body });
+export const Lesson = Schema.Struct({
+  ...LessonSummary.fields,
+  body: text(SHARED_MEMORY_LIMITS.body),
+});
 
 export type Lesson = typeof Lesson.Type;
 
