@@ -62,6 +62,7 @@ import {
 } from "./sessionGrantPolicy.ts";
 import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { resumeDue } from "../constellation/liveness/resume.ts";
+import { endedAssignment } from "./retryAssignment.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { subagentSendTurnId } from "../subagents/delivery/attribution.ts";
 import {
@@ -513,6 +514,8 @@ const make = Effect.gen(function* () {
         ? { ...input.reset, sessionId: command.sessionId }
         : undefined;
 
+    const retried = Predicate.isTagged(command, "Retry") ? command.sessionId : undefined;
+
     reset?.onSubmit();
 
     // The decider records this form; the reactor runs the command as the user typed it.
@@ -527,6 +530,10 @@ const make = Effect.gen(function* () {
 
       if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
         return refuseReset(commandId);
+
+      const ended = retried === undefined ? null : endedAssignment(model, retried, assigned);
+
+      if (ended !== null) return Effect.fail(new CommandRejected({ commandId, reason: ended }));
 
       const approvalRefusal = Predicate.isTagged(command, "RespondToApproval")
         ? approvalAuthority(model, command, ctx, input.memoryOwner)
@@ -568,7 +575,7 @@ const make = Effect.gen(function* () {
       .commit({
         commandId,
         internalReceipt: receiptNamespaceOf(input.starter, reset !== undefined),
-        readTurnAssignment: reset?.sessionId,
+        readTurnAssignment: reset?.sessionId ?? retried,
         recordRejection: reset === undefined && input.admit === undefined,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
         admitDelivery,
