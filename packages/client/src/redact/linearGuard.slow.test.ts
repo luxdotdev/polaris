@@ -5,9 +5,12 @@ import { expectLinear, REDACT_LINEAR_CASES, SHELL_LINEAR_CASES } from "./linear.
 import { key } from "./pairs.ts";
 import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
 
-// V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 2 MiB, linear work across all the
-// inputs takes a few seconds while a quadratic regex takes many minutes and hits the hang guard.
-const HANG_GUARD_MS = 120_000;
+// V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 2 MiB, linear work on one input takes
+// a few seconds while a quadratic regex takes many minutes and hits the hang guard.
+const HANG_GUARD_MS = 60_000;
+
+// All the inputs take 40 s on a Mac Studio, and a few times that on a busy CI runner.
+const ALL_CASES_MS = 600_000;
 
 const runner = fileURLToPath(new URL("./linearGuard.runner.testing.ts", import.meta.url));
 
@@ -41,9 +44,9 @@ test(
     const child = Bun.spawn([process.execPath, runner], {
       stdout: "pipe",
       stderr: "pipe",
-      timeout: HANG_GUARD_MS,
-      killSignal: "SIGKILL",
     });
+
+    const hangGuard = setTimeout(() => child.kill("SIGKILL"), HANG_GUARD_MS);
 
     let currentCase = "(startup)";
     let completed = 0;
@@ -51,10 +54,12 @@ test(
     const readingOut = readLines(child.stdout, (line) => {
       currentCase = line;
       completed++;
+      hangGuard.refresh();
     });
 
     const readingErr = new Response(child.stderr).text();
     const exitCode = await child.exited;
+    clearTimeout(hangGuard);
     const [, stderr] = await Promise.all([readingOut, readingErr]);
 
     expect(
@@ -63,7 +68,7 @@ test(
     ).toBe(0);
     expect(completed).toBe(REDACT_LINEAR_CASES.length + 2 * SHELL_LINEAR_CASES.length);
   },
-  HANG_GUARD_MS + 10_000
+  ALL_CASES_MS
 );
 
 const SCREEN_SIZE = 16 * 1024;

@@ -352,13 +352,19 @@ const legacyBashPrompts = async (program: string, rc: string) => {
       const pty = yield* interact(terminals, realpathSync(root));
       const announce = `accept;1;polaris-nonce=`;
       const first = yield* pty.waitForPrompt();
-      const start = pty.length();
-      yield* pty.send("cap one\r");
-      yield* pty.waitFor("CAP=<one>", start);
-      const second = yield* pty.waitFor(pty.mark("B"), start);
-      const replaced = pty.length();
-      yield* pty.send("trap ':' DEBUG\r");
-      const third = yield* pty.waitFor(pty.mark("B"), replaced);
+
+      // Bash may draw a prompt twice, so the next one is the first after the command's own output.
+      const ran = Effect.fnUntraced(function* (line: string, shown: string) {
+        const start = pty.length();
+        yield* pty.send(`${line}\r`);
+        const before = yield* pty.waitFor(shown, start);
+        const at = before.indexOf(shown);
+
+        return before.slice(0, at) + (yield* pty.waitFor(pty.mark("B"), start + at));
+      });
+
+      const second = yield* ran("cap one", "CAP=<one>");
+      const third = yield* ran("trap ':' DEBUG; cap two", "CAP=<two>");
 
       prompts.push(
         ...[first, second, third].map((output) => ({
