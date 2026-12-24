@@ -5,13 +5,19 @@ import {
   approvalDisplay,
   type ApprovalRequest,
 } from "@polaris/sdk";
-import { exact, fence, plain } from "./markdown.ts";
+import { exact, fence, plain, WRAPPED } from "./markdown.ts";
+
+/** Why it can't be approved here, if it can't: a request may not write our own mark for a break. */
+const noteOf = ({ text, title, note }: ApprovalDisplay) =>
+  note === null && `${title ?? ""}${text}`.includes(WRAPPED)
+    ? "This request holds the mark for a wrapped line."
+    : note;
 
 /** What a command asks comes before the agent's reason for it, as in the Desktop App. */
 const asked = ({ kind }: ApprovalRequest, { text, title }: ApprovalDisplay) => {
   if (title === null) return [exact(text)];
 
-  return kind === "command" ? [exact(text), plain(title)] : [`**${plain(title)}**`, exact(text)];
+  return kind === "command" ? [exact(text), plain(title)] : [exact(title), exact(text)];
 };
 
 /** The request as Markdown: all it says, then why it can't be approved here, if it can't. */
@@ -25,12 +31,11 @@ export const approvalMarkdown = (approval: ApprovalRequest): string => {
       ...(options.length === 0 ? [] : [options.map((option) => `- ${plain(option)}`).join("\n")]),
     ].join("\n\n");
   const display = approvalDisplay(approval);
+  const note = noteOf(display);
 
   return [
     ...asked(approval, display),
-    ...(display.note === null
-      ? []
-      : [`⚠ ${plain(`${display.note} Open it in Polaris to approve.`)}`]),
+    ...(note === null ? [] : [`⚠ ${plain(`${note} Open it in Polaris to approve.`)}`]),
   ].join("\n\n");
 };
 
@@ -47,7 +52,7 @@ export const approvalAnswers = (
 ): ReadonlyArray<ApprovalAnswer> => {
   if (approval.kind === "question") return ["answer"];
 
-  if (approvalDisplay(approval).note !== null) return shown ? ["deny"] : ["show", "deny"];
+  if (noteOf(approvalDisplay(approval)) !== null) return shown ? ["deny"] : ["show", "deny"];
 
   if (!shown) return ["show", "deny"];
 

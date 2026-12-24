@@ -46,6 +46,11 @@ describe("a request that isn't shown whole says so, and offers only Deny (V-564)
       note: "This request holds characters you can't see",
     },
     {
+      case: "a newline posing as a wrapped line",
+      changes: { commandText: "echo ok ↩\nrm -rf /srv" },
+      note: "This request holds the mark for a wrapped line",
+    },
+    {
       case: "a tool whose text leaves some of it out",
       changes: { kind: "tool", commandText: undefined, textExact: undefined },
       note: "Some of this request isn't shown",

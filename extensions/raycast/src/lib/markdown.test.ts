@@ -41,9 +41,22 @@ test("a fence takes more backtick runs than a call can take arguments", () => {
   expect(fence(text).length).toBe(text.length + "```text\n\n```".length);
 });
 
-test("exact text stays in a code block until a line is too long for one, then wraps line by line", () => {
+test("exact text breaks a line too long for the code block, and marks each break", () => {
   expect(exact("bun test\n  --watch")).toBe("```text\nbun test\n  --watch\n```");
-  expect(exact(`  echo  ${"x".repeat(60)}\n\n===; rm *`)).toBe(
-    [`> \u00A0 echo\u00A0 ${"x".repeat(60)}\\`, "> \u00A0\\", "> \\=\\=\\=; rm \\*"].join("\n")
+  expect(exact(`${"x".repeat(48)}; rm *\nls`)).toBe(
+    `\`\`\`text\n${"x".repeat(48)}↩\n; rm *\nls\n\`\`\``
   );
+  // Wide characters take two columns.
+  expect(exact(`${"界".repeat(24)}; rm`)).toBe(`\`\`\`text\n${"界".repeat(24)}↩\n; rm\n\`\`\``);
+});
+
+test.each([
+  ["plain", plain],
+  ["quote", quote],
+])("%s leaves no LaTeX delimiter for Raycast to render", (_, render) => {
+  const text = "(rm -rf) [x] $$y$$ \\(z\\) \\begin{math}w\\end{math}";
+  const out = render(text);
+
+  expect(out).not.toMatch(/\\[()[\]]|\$|\\begin/);
+  expect(Bun.markdown.html(out)).toContain(text);
 });
