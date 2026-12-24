@@ -291,10 +291,20 @@ test("disconnect before any Stop fences Archive until that attachment's owner ex
     Effect.gen(function* () {
       const harness = yield* start;
       harness.emit(HarnessEvent.Exited({ error: "event stream disconnected" }));
-      const detached = yield* waitFor((m) => m.sessions.get(child)?.session.state === "failed");
+
+      // A crash while Idle leaves the child Dormant, which alone would let it be archived.
+      const detached = yield* waitFor((m) => m.sessions.get(child)?.session.state === "dormant");
       expect(detached.sessions.get(child)?.session.subagent?.stopPending).toBe(true);
+      expect(detached.sessions.get(child)?.session.backgroundTasks).toEqual([]);
       expect(requests).toEqual({ commands: [], workers: [] });
-      expect(refusal(yield* Effect.result(dispatch(archive)))).toContain("not confirm");
+
+      for (const command of [archive, archiveChild])
+        expect(refusal(yield* Effect.result(dispatch(command)))).toContain("not confirm");
+
+      const fenced = yield* (yield* EventStore).model;
+      expect(fenced.sessions.get(child)?.session.subagent?.stopPending).toBe(true);
+      expect(fenced.sessions.get(child)?.session.state).toBe("dormant");
+      expect(fenced.sessions.get(parent)?.session.state).toBe("idle");
       yield* ownerExit.open;
       yield* waitFor((m) => m.sessions.get(child)?.session.subagent?.stopPending === false);
       yield* dispatch(archive);

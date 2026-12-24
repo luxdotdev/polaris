@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  BackgroundTask,
   Command,
   DomainEvent,
   TurnTrigger,
@@ -140,6 +141,33 @@ describe.each([
       }).pipe(Effect.provide(testLayer(drivers)))
     );
   });
+});
+
+test("a child whose Harness crashes while Idle still reports, and the parent hears its work is unconfirmed", async () => {
+  const driver = makeFakeDriver("codex");
+  const childDriver = makeFakeDriver("antigravity");
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const parent = yield* startParent(driver);
+      const neon = childEvents(parent.session, parent.turns[0]!, "neon", true);
+      yield* launchChild(neon, childDriver);
+      yield* respond(childDriver, neon, [assistant("Final finding")]);
+      const task = new BackgroundTask({ id: "watch", kind: "command", description: "Watch" });
+      childDriver.latest(neon.id)!.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [task] }));
+      yield* finish(childDriver, neon.id, neon.turn.id);
+      yield* waitFor((m) => m.sessions.get(neon.id)?.session.state === "idle");
+      childDriver.latest(neon.id)!.emit(HarnessEvent.Exited({ error: "stream disconnected" }));
+      yield* waitFor((m) => m.sessions.get(neon.id)?.session.state === "dormant");
+
+      yield* finish(driver, PARENT, parent.turns[0]!.id);
+      const report = yield* reportTurn();
+      expectReferences(report, [neon]);
+      expect(report.prompt).toContain("Final finding");
+      expect(report.prompt).toContain(
+        "The harness has not confirmed that prior work stopped for neon."
+      );
+    }).pipe(Effect.provide(testLayer([driver, childDriver])))
+  );
 });
 
 test("holds the batch to 32 reports and leaves the next receipt for another Turn", async () => {
