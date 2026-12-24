@@ -20,9 +20,9 @@ import {
   StopIcon,
 } from "@polaris/ui";
 import { useEffect, useState } from "react";
-import { Commands } from "../../../commands.ts";
 import { useCommands, useShellActions } from "../../../shell/hooks.ts";
 import { send } from "../../session/dispatch.ts";
+import { interruptTurn } from "../../session/model/intent.ts";
 import { type AgentEdit, stripCaption, stripTitle } from "../model/agent.ts";
 import { setFollow } from "../runtime/actions.ts";
 import { useEditor } from "../runtime/store.ts";
@@ -80,9 +80,9 @@ const FollowToggle = () => {
   );
 };
 
-/** Stop interrupts the Turn in flight, as Esc in its composer does. */
+/** Stop interrupts the Turn the strip shows, as Esc in its composer does. */
 const stop = (hostKey: string, edit: AgentEdit) =>
-  void send(hostKey, Commands.Interrupt({ sessionId: edit.sessionId }), "Couldn't stop");
+  void send(hostKey, interruptTurn(edit.sessionId, edit.turnId), "Couldn't stop");
 
 const More = ({ onOpen }: { readonly onOpen: () => void }) => (
   <DropdownMenu>

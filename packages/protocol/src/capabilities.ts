@@ -166,6 +166,11 @@ export const Capability = Schema.Literals([
   "harness.commands",
   /** `harness.availability` and `harness.watchAvailability`: each Harness's status on this Host. */
   "harness.availability",
+  /**
+   * The Client knows the Harness status `unsupported`. A Daemon answers a Client without it with
+   * `not-installed` instead (ENG-1787).
+   */
+  "harness.unsupported-status",
   /** `harness.spinnerVerbs`: Claude Code's `spinnerVerbs` setting on this Host. */
   "harness.spinner-verbs",
   "workspace.setup",
@@ -398,6 +403,8 @@ export const Capability = Schema.Literals([
   "review.walkthrough",
   /** `review.riskSummary` by `LatestAt`: a repository's newest summary at a head, incremental ones too. */
   "review.latest-summary",
+  /** `review.riskSummary` by `OfTurn`: one Turn's own summary, though others ended on its commit. */
+  "review.turn-summary",
   /** `session.acceptPlan` with a null `throughTurnId`: through the latest Turn. */
   "session.accept-latest",
 ]);

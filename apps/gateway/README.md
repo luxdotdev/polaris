@@ -104,6 +104,8 @@ The gateway asks every Host the person registered for its summary (`remoteAgent.
 once, waits at most 5 seconds for each, and shows the rest as Offline. Needs `read`, which the
 route always holds. Reading starts no Harness: without the `start` Grant the summary holds only
 the Harnesses and Models the Host already knows, which is none just after its Daemon started.
+No remote call runs a Harness's usage check (ENG-1290): Antigravity CLI and Muse Code, whose usage
+command is also their sign-in check, are ready only once the user's own Client has asked.
 
 ```
 2 hosts allow remote agents.

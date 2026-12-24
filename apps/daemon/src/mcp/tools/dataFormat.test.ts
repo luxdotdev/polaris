@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DataValueTags, QueryResult } from "@polaris/protocol";
+import { DataValueTags, QueryResult, scrubCredentials } from "@polaris/protocol";
 import { dataValue, queryView } from "./dataFormat.ts";
 
 test("an earlier duplicate credential key is masked when the last one already says [redacted] (V-294)", () => {
@@ -58,6 +58,13 @@ test("a credential column read under another name, in an aggregate, expression o
     ["SELECT * FROM (SELECT password v FROM users) s", "v"],
     ["SELECT row_to_json(u) FROM users u", "row_to_json"],
     ["SELECT to_jsonb(users.*) FROM users", "to_jsonb"],
+    ["SELECT email FROM users UNION ALL SELECT password FROM users", "email"],
+    ["SELECT x.p FROM (SELECT password/**/p FROM users) x", "p"],
+    ["SELECT id, CASE WHEN true THEN password END id FROM users", "id"],
+    ["SELECT /* , x, */ CASE WHEN true THEN password END x FROM users", "x"],
+    ["SELECT id, password||$$$$id FROM users", "id"],
+    ["SELECT u.record_out FROM users u", "record_out"],
+    ["SELECT 0 AS a, '' AS b FROM users WHERE 1=0 UNION ALL SELECT * FROM users", "b"],
     [`SELECT p FROM (SELECT 'x"' AS a, password AS p FROM users) s WHERE '"' = '"'`, "p"],
   ];
 
@@ -108,7 +115,9 @@ test("credential values in spaced =>, PHP-serialized, netrc and Dockerfile ENV t
     "ENV DB_PASSWORD S3CRET-val-123",
   ];
 
-  for (const cell of cells) expect(dataValue(cell, "note", []), cell).not.toContain("S3CRET");
+  // A database row reaches Data output after the shared scrub, which takes the arrow's `>` first.
+  for (const cell of [...cells, ...cells.map((text) => scrubCredentials(text))])
+    expect(dataValue(cell, "note", []), cell).not.toContain("S3CRET");
 
   for (const cell of ['"name" => "bob"', "ENV PATH /usr/bin", "x => y"])
     expect(dataValue(cell, "note", [])).toBe(cell);

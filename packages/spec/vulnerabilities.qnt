@@ -44,6 +44,8 @@ module vulnerabilities_model {
   const BUG_MERGE_KEEPS_ITS_SWEEP: bool
   /** An imported report confirms a fix: a scanner is another Harness than any fix's. */
   const BUG_IMPORT_CONFIRMS: bool
+  /** ENG-1639: a fixer's own Subagent, on another Harness, confirms its fix. */
+  const BUG_SAME_CHAIN_CONFIRMS: bool
   /** ADR 0146: a Lead dismisses a record no Sweep of its own Constellation found. */
   const BUG_LEAD_ANY_CONSTELLATION: bool
   /** ADR 0146: a Lead dismisses again what the user reopened. */
@@ -61,6 +63,9 @@ module vulnerabilities_model {
   /** ADR 0146 (V-412): a Loop's reports list only its own Constellation's Lead dismissals, not every one in its library. */
   const BUG_LOOP_LISTS_OWN_ONLY: bool
 
+  /** V-413: a Lead resumes a Constellation the user paused. */
+  const BUG_LEAD_RESUMES: bool
+
   type Runner = { harness: int, model: int }
 
   pure val OPUS: Runner = { harness: 0, model: 1 }
@@ -71,7 +76,11 @@ module vulnerabilities_model {
   pure val CODEX: Runner = { harness: 1, model: 0 }
   /** A scanner whose report is imported (`Sweep.source`): no Harness, no Model. */
   pure val SCANNER: Runner = { harness: -1, model: 0 }
-  pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX, SCANNER)
+  /** A Subagent of OPUS's session, on another Harness than its parent. */
+  pure val HELPER: Runner = { harness: 1, model: 3 }
+  pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX, HELPER, SCANNER)
+  /** `sameChain`: whether two runners' sessions act for one another; each acts for itself. */
+  pure def sameChain(a: Runner, b: Runner): bool = a == b or Set(a, b) == Set(OPUS, HELPER)
   pure val RECORDS = Set(1, 2)
   pure val SEVERITIES = Set(1, 2)
   /**
@@ -231,6 +240,9 @@ module vulnerabilities_model {
     closed: Set[int],
     /** V-399: a paused Constellation's seat is shut until Resume. */
     paused: Set[int],
+    /** V-413: the paused ones the user paused (`Constellation.pausedBy`), and a ghost: a Lead resumed one. */
+    pausedByUser: Set[int],
+    leadResumedUsers: bool,
     // Ghosts: every session that ever held each seat; each Lead dismissal, with what held then.
     formerLeads: Set[(int, int)],
     leadDismissals: Set[{
@@ -263,8 +275,8 @@ module vulnerabilities_model {
     /** `set_state { Complete | Archive }` (`ConstellationStateChanged`). */
     | Close(int)
     /** `set_state { Pause }` and `{ Resume }` (`ConstellationStateChanged`). */
-    | Pause(int)
-    | Resume(int)
+    | Pause({ by: str, constellation: int })
+    | Resume({ by: str, constellation: int })
 
   pure val blank: Record = {
     status: "none", credits: Map(), firstSweeps: Set(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0, confirmedBy: 0,
@@ -273,7 +285,8 @@ module vulnerabilities_model {
   pure val empty: View = {
     records: Map(1 -> blank, 2 -> blank), sweeps: [], last: Nothing,
     changes: Set(), confirmed: Set(), leftOpen: Set(), lateFind: false,
-    seats: Map(1 -> 10, 2 -> 11), closed: Set(), paused: Set(), formerLeads: Set((1, 10), (2, 11)), leadDismissals: Set(),
+    seats: Map(1 -> 10, 2 -> 11), closed: Set(), paused: Set(), pausedByUser: Set(), leadResumedUsers: false,
+    formerLeads: Set((1, 10), (2, 11)), leadDismissals: Set(),
   }
 
   pure def highest(a: int, b: int): int = if (a > b) a else b
@@ -305,6 +318,7 @@ module vulnerabilities_model {
     BUG_NO_FIX_NEEDED or standing(r).size() > 0,
     standing(r).forall(f => f.afterSweep < s.id),
     standing(r).forall(f => passes(f.runner, s.runner)),
+    BUG_SAME_RUNNER_CONFIRMS or BUG_SAME_CHAIN_CONFIRMS or standing(r).forall(f => not(sameChain(f.runner, s.runner))),
   }
   /** `checkFix` otherwise: why the Sweep leaves it Open. */
   pure def unverified(r: Record, s: Sweep): str =
@@ -312,7 +326,8 @@ module vulnerabilities_model {
     else if (standing(r).size() == 0) "no-fix"
     else if (standing(r).exists(f => f.afterSweep >= s.id)) "not-later"
     else if (standing(r).exists(f => f.runner == s.runner and f.runner.model > 0)) "same-harness-and-model"
-    else "unknown-model"
+    else if (standing(r).exists(f => not(independent(f.runner, s.runner)))) "unknown-model"
+    else "same-chain"
 
   /** `joinCredits`: a Sweep credited twice keeps the higher Severity. */
   pure def credit(credits: int -> int, sweep: int, given: int): int -> int =
@@ -506,13 +521,21 @@ module vulnerabilities_model {
   pure def close(v: View, c: int): View =
     if (v.closed.contains(c)) refused(v) else { ...v, closed: v.closed.union(Set(c)), last: Done }
 
-  pure def pause(v: View, c: int): View =
+  pure def pause(v: View, by: str, c: int): View =
     if (v.closed.contains(c) or v.paused.contains(c)) refused(v)
-    else { ...v, paused: v.paused.union(Set(c)), last: Done }
+    else {
+      ...v, paused: v.paused.union(Set(c)), last: Done,
+      pausedByUser: if (by == "user") v.pausedByUser.union(Set(c)) else v.pausedByUser,
+    }
 
-  pure def resume(v: View, c: int): View =
+  /** V-413 (`resume` in `engine/constellation.ts`): only the user resumes what the user paused. */
+  pure def resume(v: View, by: str, c: int): View =
     if (v.closed.contains(c) or not(v.paused.contains(c))) refused(v)
-    else { ...v, paused: v.paused.exclude(Set(c)), last: Done }
+    else if (by != "user" and v.pausedByUser.contains(c) and not(BUG_LEAD_RESUMES)) refused(v)
+    else {
+      ...v, paused: v.paused.exclude(Set(c)), pausedByUser: v.pausedByUser.exclude(Set(c)), last: Done,
+      leadResumedUsers: v.leadResumedUsers or (by != "user" and v.pausedByUser.contains(c)),
+    }
 
   /**
    * `mergeReopens`: records of one status merge freely. A Dismissed one merges with another
@@ -578,8 +601,8 @@ module vulnerabilities_model {
     | LeadDismiss(d) => leadDismiss(v, d.session, d.record)
     | HandOver(h) => handOver(v, h.constellation, h.successor)
     | Close(c) => close(v, c)
-    | Pause(c) => pause(v, c)
-    | Resume(c) => resume(v, c)
+    | Pause(p) => pause(v, p.by, p.constellation)
+    | Resume(r) => resume(v, r.by, r.constellation)
   }
 
   var view: View
@@ -608,8 +631,8 @@ module vulnerabilities_model {
       else if (kind == 16) HandOver({ constellation: constellation, successor: session })
       // Close, Pause and Resume share one slot (and `gone`'s draw), so the rest keep their weights.
       else if (gone == 0) Close(constellation)
-      else if (gone == 1) Pause(constellation)
-      else Resume(constellation)
+      else if (gone == 1) Pause({ by: by, constellation: constellation })
+      else Resume({ by: by, constellation: constellation })
     publish(e)
   }
 
@@ -619,7 +642,9 @@ module vulnerabilities_model {
   /** Fixed only by a Sweep later than every standing fix and independent of each. */
   val fixedIsConfirmed = view.confirmed.forall(c => and {
     c.fixes.size() > 0,
-    c.fixes.forall(f => f.afterSweep < c.sweep and independent(f.runner, c.runner)),
+    c.fixes.forall(f => and {
+      f.afterSweep < c.sweep, independent(f.runner, c.runner), not(sameChain(f.runner, c.runner)),
+    }),
   })
   /** Nothing but a Sweep's finish makes one Fixed: no merge does. */
   val fixedOnlyBySweep = view.changes.forall(c => c.now == "fixed" implies (c.by == "sweep" and c.was == "open"))
@@ -655,7 +680,11 @@ module vulnerabilities_model {
   /** An imported report never made one Fixed. */
   val importConfirmsNothing = view.confirmed.forall(c => not(imported(c.runner)))
 
+  /** V-413: a pause of the user's ends only by the user (or by closing the Constellation). */
+  val userPauseHolds = not(view.leadResumedUsers)
+
   val safety = all {
+    userPauseHolds,
     fixedIsConfirmed, fixedOnlyBySweep, onlyUserDismisses, dismissedStays, fixedReopensOnLaterFind,
     severityNeverDrops, fixedHasItsSweep, oneRunningEach, importConfirmsNothing,
     leadOnlyOwnRecords, userReopenIsFinal, leadIsSeated, leadNotByItsOwnSweeps,
@@ -670,6 +699,7 @@ module vulnerabilities_model {
   val witnessReopened = view.changes.exists(c => c.was == "dismissed")
   val witnessUnknownModel = view.leftOpen.contains("unknown-model")
   val witnessSameModel = view.leftOpen.contains("same-harness-and-model")
+  val witnessSameChain = view.leftOpen.contains("same-chain")
   val witnessLateFind = view.lateFind
   val witnessMerged = STANDING.exists(id => view.records.get(id).mergedInto > 0)
   val witnessMergeReopened = view.changes.exists(c => c.was != "open" and c.now == "open" and c.by != "sweep" and c.sweep > 0)
@@ -687,7 +717,7 @@ module vulnerabilities {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -927,6 +957,21 @@ module vulnerabilities {
     .then(publish(swept(CODEX, 1)))
     .expect(status(1) == "fixed" and safety)
 
+  /** ENG-1639: neither a worker nor its Subagent confirms the other's fix; an outside session does. */
+  run aSubagentNeverConfirmsItsParentsFixTest = recorded
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(HELPER))).then(publish(swept(HELPER, 1)))
+    .expect(status(1) == "open" and view.leftOpen == Set("same-chain") and witnessSameChain)
+    .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
+    .expect(status(1) == "fixed" and safety)
+
+  run aWorkerNeverConfirmsItsSubagentsFixTest = recorded
+    .then(publish(fixedBy(HELPER)))
+    .then(publish(Start(OPUS))).then(publish(swept(OPUS, 1)))
+    .expect(status(1) == "open" and view.leftOpen == Set("same-chain"))
+    .then(publish(Start(SONNET))).then(publish(swept(SONNET, 1)))
+    .expect(status(1) == "fixed" and safety)
+
   run noFixStaysOpenTest = recorded
     .then(publish(Start(CODEX)))
     .then(publish(swept(CODEX, 1)))
@@ -1058,10 +1103,19 @@ module vulnerabilities {
 
   /** V-399: a paused Constellation's Lead holds no seat until Resume. */
   run pausedSeatIsShutTest = ownAndTheirs
-    .then(publish(Pause(1)))
+    .then(publish(Pause({ by: "user", constellation: 1 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused)
-    .then(publish(Resume(1)))
+    .then(publish(Resume({ by: "user", constellation: 1 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "dismissed" and safety)
+
+  /** V-413: the Lead can't resume what the user paused, so its seat stays shut; it ends its own pause. */
+  run onlyTheUserResumesTheirPauseTest = ownAndTheirs
+    .then(publish(Pause({ by: "user", constellation: 1 })))
+    .then(publish(Resume({ by: "agent", constellation: 1 }))).expect(view.last == Refused and view.paused == Set(1))
+    .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused)
+    .then(publish(Resume({ by: "user", constellation: 1 }))).expect(view.paused == Set())
+    .then(publish(Pause({ by: "agent", constellation: 1 })))
+    .then(publish(Resume({ by: "agent", constellation: 1 }))).expect(view.paused == Set() and safety)
 
   /** ADR 0146: a former Lead, and the Lead of a closed Constellation, hold no seat. */
   run seatIsTheDaemonsTest = ownAndTheirs
@@ -1113,7 +1167,7 @@ module vulnerabilities_same_runner_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=true, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1127,12 +1181,46 @@ module vulnerabilities_same_runner_mutant {
     .expect(view.records.get(1).status == "fixed" and not(safety))
 }
 
+module vulnerabilities_same_chain_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=true, BUG_LEAD_RESUMES=false,
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
+  ).*
+
+  run aSubagentConfirmsItsParentsFixTest = init
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Finish({ runner: OPUS, gone: 0 })))
+    .then(publish(RecordFix({ runner: OPUS, record: 1 })))
+    .then(publish(Start(HELPER)))
+    .then(publish(Finish({ runner: HELPER, gone: 1 })))
+    .expect(view.records.get(1).status == "fixed" and not(safety))
+}
+
+/** V-413: a Lead resumes its Constellation while the user has it paused. */
+module vulnerabilities_lead_resumes_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=true,
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
+  ).*
+
+  run aLeadResumesTheUsersPauseTest = init
+    .then(publish(Pause({ by: "user", constellation: 1 })))
+    .then(publish(Resume({ by: "agent", constellation: 1 })))
+    .expect(view.paused == Set() and not(userPauseHolds) and not(safety))
+}
+
 /** No longer finding it is enough: Fixed with no fix recorded. */
 module vulnerabilities_no_fix_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=true, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1150,7 +1238,7 @@ module vulnerabilities_agent_dismisses_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=true, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1166,7 +1254,7 @@ module vulnerabilities_find_reopens_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=true,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1183,7 +1271,7 @@ module vulnerabilities_unknown_model_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=true, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1202,7 +1290,7 @@ module vulnerabilities_merge_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=true, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1221,7 +1309,7 @@ module vulnerabilities_last_credit_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=true, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1239,7 +1327,7 @@ module vulnerabilities_any_find_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=true,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1260,7 +1348,7 @@ module vulnerabilities_merge_sweep_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=true, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=true, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1285,7 +1373,7 @@ module vulnerabilities_import_confirms_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=true,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=true, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1304,7 +1392,7 @@ module vulnerabilities_lead_scope_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=true, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1322,7 +1410,7 @@ module vulnerabilities_lead_reopen_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=true, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1340,7 +1428,7 @@ module vulnerabilities_former_lead_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=true, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1354,7 +1442,7 @@ module vulnerabilities_former_lead_mutant {
   run pausedLeadDismissesTest = init
     .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
     .then(publish(Finish({ runner: OPUS, gone: 0 })))
-    .then(publish(Pause(1)))
+    .then(publish(Pause({ by: "user", constellation: 1 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 })))
     .expect(view.records.get(1).status == "dismissed" and not(leadIsSeated) and not(safety))
 }
@@ -1364,7 +1452,7 @@ module vulnerabilities_lead_own_sweep_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=true,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1380,7 +1468,7 @@ module vulnerabilities_lead_any_credit_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=true, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1408,7 +1496,7 @@ module vulnerabilities_lead_former_sweep_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=true, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1425,7 +1513,7 @@ module vulnerabilities_lead_other_loop_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=true, BUG_LOOP_LISTS_OWN_ONLY=false
   ).*
@@ -1444,7 +1532,7 @@ module vulnerabilities_loop_own_only_mutant {
   import vulnerabilities_model(
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
-    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false, BUG_SAME_CHAIN_CONFIRMS=false, BUG_LEAD_RESUMES=false,
     BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
     BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false, BUG_LEAD_OTHER_LOOP=false, BUG_LOOP_LISTS_OWN_ONLY=true
   ).*

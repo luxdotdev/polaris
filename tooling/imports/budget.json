@@ -2,13 +2,18 @@
   "daemon.serve": {
     "entry": "apps/daemon/src/transport/serve.ts",
     "bootstrap": "apps/daemon/src/main.ts",
-    "polaris": 758,
+    "polaris": 757,
     "dependencies": 295,
     "deferred": [
       {
         "from": "apps/daemon/src/telemetry/recentCrashes.ts",
         "to": "apps/daemon/src/telemetry/fatalSignature.ts",
         "why": "The fatal-error callback needs a synchronous require; startup only registers the callback."
+      },
+      {
+        "from": "apps/daemon/src/secrets/sessionFiles.ts",
+        "to": "apps/daemon/src/secrets/sessionRedaction.ts",
+        "why": "Redaction runs synchronously on each delta; it is loaded when the first Secret Request value goes live."
       }
     ]
   }

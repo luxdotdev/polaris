@@ -131,6 +131,13 @@ test("a Harness that isn't signed in is reported as such", async () => {
 
   expect(reason(refused)).toBe("needs-sign-in");
 
+  // Its platform has no build of it, so an install isn't the fix (ENG-1787).
+  const unsupported = await run(
+    suggest(request(root), backend).pipe(Stream.provide(availability("unsupported")))
+  );
+
+  expect(reason(unsupported)).toBe("harness-missing");
+
   const failing: MessageBackend = (harness) =>
     Effect.fail(new HarnessError({ harness, message: "401" }));
 

@@ -201,6 +201,9 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     ...patch,
   });
 
+export const sameChainField = (sameChain: Sweep["sameChain"]) =>
+  sameChain === undefined ? {} : { sameChain };
+
 export const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Sweep =>
   new Sweep({
     id: sweep.id,
@@ -218,6 +221,7 @@ export const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Swe
     startedAt: sweep.startedAt,
     endedAt: sweep.endedAt,
     pairing: sweep.pairing,
+    ...sameChainField(sweep.sameChain),
     ...(sweep.loopOrigin === undefined ? patch : { loopOrigin: sweep.loopOrigin, ...patch }),
   });
 
@@ -562,6 +566,10 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
               found: lists.found,
               noLongerFound: withoutFound(lists.noLongerFound, lists.found),
               fixed: withoutFound(lists.fixed, lists.found),
+              ...sameChainField(
+                sweep.sameChain &&
+                  withoutFound(renamed(sweep.sameChain, e.from, e.into), lists.found)
+              ),
             }),
       ];
     })
@@ -623,6 +631,7 @@ const finished = (
       [...new Set(e.noLongerFound.map((id) => standingId(book, id)))],
       sweep.found
     ),
+    ...sameChainField(e.sameChain?.map((id) => standingId(book, id))),
     endedAt: at,
   }));
 

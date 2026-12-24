@@ -149,15 +149,23 @@ export const queries = Effect.gen(function* () {
         sql: input.sql,
         params: input.params ?? [],
         limit,
+        redact: input.tool !== undefined,
       });
 
-      let rows = result.rows;
+      const { hidden } = result;
+
+      const shown =
+        hidden === undefined
+          ? result.rows
+          : result.rows.map((row) => row.map((cell, i) => (hidden[i] ? "[redacted]" : cell)));
+
+      let rows = shown;
 
       if (agentCap) {
         let used = JSON.stringify(result.columns).length + 256;
         rows = [];
 
-        for (const row of result.rows) {
+        for (const row of shown) {
           const size = JSON.stringify(row).length + 1;
 
           if (used + size > 16000) break;
@@ -186,6 +194,7 @@ export const queries = Effect.gen(function* () {
         returned: rows.length,
         truncated: result.truncated || rows.length < result.rows.length,
         elapsedMs,
+        ...(hidden === undefined ? undefined : { hidden }),
       };
     });
 
@@ -256,7 +265,7 @@ export const queries = Effect.gen(function* () {
 
     if ((input.sample ?? 0) === 0) return result.detail;
 
-    const sample = yield* query(
+    const { hidden: _hidden, ...sample } = yield* query(
       { ...input, sql: result.sampleSql, limit: input.sample ?? 0 },
       input.sample ?? 0,
       true,
@@ -288,7 +297,12 @@ export const queries = Effect.gen(function* () {
     query: (input) =>
       query(input).pipe(
         Effect.tap(annotateRead),
-        Effect.map((result) => new QueryResult(result))
+        Effect.map(({ hidden, ...result }) =>
+          Object.assign(
+            new QueryResult(result),
+            hidden === undefined ? undefined : { credentialsHidden: true }
+          )
+        )
       ),
     describe,
     queryStream,

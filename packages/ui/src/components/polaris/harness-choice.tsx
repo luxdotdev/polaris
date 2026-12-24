@@ -15,7 +15,7 @@ export interface HarnessChoiceHarness {
   readonly caption: ReactNode;
   /** From the Host's availability; anything but "ready" can't be chosen. */
   readonly status?: HarnessStatus;
-  /** Why it isn't ready, for "outdated", "needs-sign-in" or "unknown". */
+  /** Why it isn't ready, for "unsupported", "outdated", "needs-sign-in" or "unknown". */
   readonly detail?: ReactNode;
 }
 
@@ -91,13 +91,17 @@ function HarnessCard({ harness, selected }: HarnessCardProps) {
   const identity = harnessHue(harness.kind);
   const ready = harness.status === undefined || harness.status === "ready";
 
+  const reason =
+    harness.detail ??
+    (harness.status === "unsupported" ? "Not supported on this host" : harness.caption);
+
   return (
     <ChoiceCard
       value={harness.kind}
       hue={harness.kind}
       icon={<Dither hue={harness.kind} size={24} />}
       title={identity.name}
-      caption={ready ? harness.caption : (harness.detail ?? harness.caption)}
+      caption={ready ? harness.caption : reason}
       selected={selected}
       disabled={!ready}
     />

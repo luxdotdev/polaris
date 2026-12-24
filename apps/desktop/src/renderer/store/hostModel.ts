@@ -30,6 +30,7 @@ import type {
   ReviewCheckout,
   SessionNotification,
   Turn,
+  TurnId,
   Workspace,
   Worktree,
 } from "@polaris/protocol";
@@ -83,8 +84,8 @@ export interface SessionEntry {
   /** The latest resolutions this Client saw live, newest last; not in snapshots. */
   readonly resolved?: ReadonlyArray<ResolvedApproval>;
   readonly lastTurnPreview: string | null;
-  /** The latest Turn's id, seen live; snapshots don't carry it. */
-  readonly lastTurnId?: string | null;
+  /** The latest Turn's id; null until one is seen live on an older Daemon, whose snapshots lack it. */
+  readonly lastTurnId?: TurnId | null;
   /** The latest Turn the Harness didn't start itself, seen live; snapshots don't carry it. */
   readonly userTurn?: UserTurn | undefined;
   /** The latest Turn, seen live, is a Navigator's Watch Turn (ADR 0124); snapshots don't carry it. */
@@ -145,12 +146,13 @@ const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
   return next;
 };
 
-const entryOf = (summary: SessionEntry): SessionEntry => ({
+const entryOf = (summary: SessionEntry & { readonly latestTurnId?: TurnId }): SessionEntry => ({
   session: summary.session,
   pendingApprovals: summary.pendingApprovals,
   quietLead: summary.quietLead ?? false,
   lastTurnPreview: summary.lastTurnPreview,
   subagents: summary.subagents,
+  lastTurnId: summary.latestTurnId ?? null,
   unseenSince: summary.unseenSince ?? null,
 });
 

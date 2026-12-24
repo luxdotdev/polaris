@@ -86,3 +86,21 @@ own route, which drops the IP address.**
   Installation IDs can qualify over time but do not prove distinct people or Hosts.
 - The registry defaults to 250,000 active pins. At or above capacity it evicts one pin: the oldest never-confirmed pin first, then the least recently renewed pin without confirmed live Reports on three of the last 30 UTC days, then the least recently renewed protected pin. Capacity alone never refuses admission. Evicted senders re-register with the same Installation ID and retry queued Reports. The compact Redis namespace landed before activation and needed no migration.
 - Sybil attacks on registration are an accepted residual risk: proof-of-work and rate limits bound registration abuse, and the `/stats` eligibility gate and floor keep unqualified or below-floor activity from appearing on its own. No further registration hardening is planned.
+
+## Amendment, 2026-12-24: what a crash frame can still carry, and resumable proof-of-work (ENG-1643)
+
+**Crash frames are checked by shape, not against a list of real files.** The route must accept
+every released build, so it can't compare a frame with one build's sources. A frame's file must now
+start with `src/` or `out/`, end in a JavaScript or TypeScript extension and be at most 120
+characters (it was 240, with any ending; the longest path in a release is 78). Someone who writes
+their own sender can still spell text in names that fit: up to 64 frames a crash, each with one
+such file name, a function name of up to 120 identifier characters, a line and a column. Those
+strings stay in the crash dataset, which expires after 30 days, and never reach Linear, where only
+the Crash Signature hash goes. A Polaris build sends only its own source paths and function names
+(V-134).
+
+**A raised proof-of-work resumes where it stopped.** A solve has two minutes, then waits a day. It
+used to start again from zero, so a slow Host could fail the same search every day and never
+register (V-150). The Host now saves the next nonce to try for each target, at most every 10
+seconds and when the time runs out, in the file that already held the solved proof. That file stays
+on the Host and is cleared when consent is withdrawn.

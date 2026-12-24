@@ -191,3 +191,13 @@ test("two clicks on a slow Host open the Send once", async () => {
   expect(modes).toEqual(["requests"]);
   expect(Object.keys(requestsView(DATA_AT).drafts)).toHaveLength(1);
 });
+
+test("a row with nothing to show opens to its buttons alone, no hairline over them", () => {
+  const { screen } = mount(`${reply("ok")}\n\n${traceLine(TRACE)}`, logged().api);
+  const divided = () => screen.getByTestId("polaris-tool-foot").classList.contains("border-t");
+
+  expect(divided()).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show raw" }));
+  expect(divided()).toBe(true);
+});

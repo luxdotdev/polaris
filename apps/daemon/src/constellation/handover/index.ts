@@ -214,7 +214,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
           const header = yield* renderLocalText(to, shield, (allow) =>
             [
               ...(graph.graph.navigatorSessionId == null ? [] : [NAVIGATED_LEAD_QUESTIONS]),
-              handoverHeader(graph, to, summary, model.sessions, allow),
+              handoverHeader(graph, to, summary, model.sessions, allow, model.constellations),
             ].join("\n\n")
           );
 

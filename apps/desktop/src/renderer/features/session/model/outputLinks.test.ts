@@ -56,6 +56,74 @@ describe("paths, as tools print them", () => {
     expect(links(text)).toEqual([]);
   });
 
+  test.each([
+    [
+      "git status",
+      "\tmodified:   README.md\n\tnew file:   docs/release notes.md\n\tCHANGELOG.md",
+      [
+        "README.md → README.md",
+        "docs/release notes.md → docs/release notes.md",
+        "CHANGELOG.md → CHANGELOG.md",
+      ],
+    ],
+    [
+      "git status --short",
+      ' M package.json\nMM src/a.ts\n?? "my notes.md"\nA  b.ts',
+      [
+        "package.json → package.json",
+        "src/a.ts → src/a.ts",
+        "my notes.md → my notes.md",
+        "b.ts → b.ts",
+      ],
+    ],
+    [
+      "git diff --stat",
+      " README.md     | 4 ++--\n docs/my file.md | 12 +",
+      ["README.md → README.md", "docs/my file.md → docs/my file.md"],
+    ],
+    [
+      "git diff --name-status and a commit",
+      "M\tturbo.json\n create mode 100644 index.ts",
+      ["turbo.json → turbo.json", "index.ts → index.ts"],
+    ],
+    [
+      "a diff's header with a space",
+      "--- a/my file.ts\t\n+++ b/my file.ts\t",
+      ["my file.ts → my file.ts", "my file.ts → my file.ts"],
+    ],
+    [
+      "a stack frame under a folder with a space",
+      "    at run (/Users/ada/My Project/src/b.ts:3:14)",
+      ["/Users/ada/My Project/src/b.ts:3:14 → /Users/ada/My Project/src/b.ts|3|14"],
+    ],
+    [
+      "quotes",
+      `can't open '/a/My Project/b.ts' or "~/My Notes/c d.md"`,
+      ["/a/My Project/b.ts → /a/My Project/b.ts", "~/My Notes/c d.md → ~/My Notes/c d.md"],
+    ],
+    [
+      "tsc",
+      "/a/My Project/b.ts(12,5): error TS2322",
+      ["/a/My Project/b.ts(12,5) → /a/My Project/b.ts|12|5"],
+    ],
+  ])("%s marks out a bare filename or one with spaces", (_, text, expected) => {
+    expect(links(text)).toEqual(expected);
+  });
+
+  test.each([
+    ["a quoted sentence", '"see src/a.ts and lib/b.ts"', ["src/a.ts", "lib/b.ts"]],
+    ["two quoted paths", '"/x/a.ts and /x/b.ts"', ["/x/a.ts", "/x/b.ts"]],
+    ["a quoted command", '"/usr/bin/node src/a.ts"', ["src/a.ts"]],
+    ["ls", "README.md\nindex.ts  package.json", []],
+    ["prose", "Edit my file.ts, then README.md (see index.ts)", []],
+    ["a deleted file", "\tdeleted:    README.md\n D b.ts", []],
+    ["a binary git names", " M logo.png", []],
+  ])("%s isn't one path", (_, text, expected) => {
+    expect(
+      outputRuns(text, false).flatMap((run) => (run.kind === "file" ? [run.path] : []))
+    ).toEqual(expected);
+  });
+
   test("a drive and backslashes are a path only on a Windows Host", () => {
     const text = "C:\\repo\\src\\a.ts:7 and src\\b.ts(2,1)";
 
@@ -64,6 +132,9 @@ describe("paths, as tools print them", () => {
       "src\\b.ts(2,1) → src\\b.ts|2|1",
     ]);
     expect(links(text, false)).toEqual([]);
+    expect(links('"C:\\My Repo\\a.ts:7"', true)).toEqual([
+      "C:\\My Repo\\a.ts:7 → C:\\My Repo\\a.ts|7",
+    ]);
   });
 
   test("a network share never links: opening it would sign in to another machine", () => {
@@ -120,6 +191,9 @@ test.each([
   ["dots", "a.".repeat(50_000)],
   ["parents", "../".repeat(50_000)],
   ["letters", "a".repeat(150_000)],
+  ["words", "a b ".repeat(40_000)],
+  ["open quotes", "\"' (`".repeat(30_000)],
+  ["short lines of spaces", `${" a".repeat(490)}\n`.repeat(150)],
   ["brackets after a URL", `https://a.dev/${")".repeat(100_000)}`],
 ])("a hostile line of %s is read in linear time, else this test times out", (_, text) => {
   const runs = outputRuns(text, true);

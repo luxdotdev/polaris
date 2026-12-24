@@ -3,6 +3,7 @@
  * the commit alone binds the caller to a Lead seat, whatever the call says.
  */
 import { describe, expect, test } from "bun:test";
+import { leadDismissalLines } from "../constellation/loop/format.ts";
 import { leadDismissalsIn } from "../constellation/loop/leadDismissals.ts";
 import { stated } from "../mcp/tools/outcomes.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -414,7 +415,7 @@ test("the Constellation's completion lists a Lead dismissal made outside any Loo
       const completed = stated(
         new ConstellationResult({ summary: "", next: "", revision: 1, sequence: null }),
         SetConstellationStateAction.cases.Complete.make({}),
-        entries
+        leadDismissalLines(entries)
       );
 
       expect(completed.summary).toContain(

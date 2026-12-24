@@ -16,7 +16,7 @@ import { mayDispatchKind } from "../features/session/deviceGrants.ts";
 import { runInBackground, send } from "../features/session/dispatch.ts";
 import { foregroundCommands } from "../features/session/model/running.ts";
 import { toggleOutput } from "../features/session/index.ts";
-import { interruptCommand } from "../features/session/model/intent.ts";
+import { interruptCommand, type ShownTurn } from "../features/session/model/intent.ts";
 import type { ContextKey, ContextValue } from "../../shared/keymap.ts";
 import type { CommandHandlers, ContextPart } from "../routes/commands.ts";
 import type { Navigation } from "../routes/navigation.ts";
@@ -134,9 +134,12 @@ export const shellCommands = ({
     }
   };
 
-  const lastTurn = (hostKey: string, entry: SessionEntry) =>
-    app().sessions[sessionKey(hostKey, entry.session.id)]?.turns.at(-1)?.turn.status ??
-    (entry.session.state === "working" ? "working" : null);
+  /** The latest Turn; before the session's own feed lands, as the Host's list knows it. */
+  const lastTurn = (hostKey: string, entry: SessionEntry): ShownTurn | null =>
+    app().sessions[sessionKey(hostKey, entry.session.id)]?.turns.at(-1)?.turn ??
+    (entry.session.state === "working"
+      ? { id: entry.lastTurnId ?? null, status: "working" }
+      : null);
 
   const interrupt = () => {
     const s = selected();

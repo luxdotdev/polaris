@@ -1,9 +1,13 @@
 /** A Constellation's Lead dismissals for its completion (ADR 0146), from every stored record. */
 import { type Constellation, type ConstellationId, libraryLeadDismissals } from "@polaris/protocol";
+import { Effect } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { resolveVulnerability } from "../../store/vulnerabilities.ts";
 import { loopLibraryIds } from "../../vulnerabilities/books.ts";
-import type { ListedDismissal } from "./format.ts";
+import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
+import type { EventStore } from "../../store/EventStore.ts";
+import { withWorkerText } from "../statusPrivacy.ts";
+import { leadDismissalLines, type ListedDismissal } from "./format.ts";
 
 /**
  * Every record of its Workspace that `id`'s Lead dismissed, in or outside a count Loop, and every
@@ -31,3 +35,18 @@ export const completedDismissals = (model: ReadModel, graph: Constellation) =>
   graph.state === "completed" || graph.state === "archived"
     ? leadDismissalsIn(graph.id)(model)
     : undefined;
+
+/** The completion's lines for `binding`'s tool result; another Constellation's name as it may read it. */
+export const completionDismissals = (
+  store: EventStore["Service"],
+  binding: ConstellationBinding,
+  id: ConstellationId
+) =>
+  withWorkerText(store, binding, (allow) =>
+    Effect.map(store.model, (model) =>
+      leadDismissalLines(leadDismissalsIn(id)(model), "", {
+        constellations: model.constellations,
+        allow,
+      })
+    )
+  );

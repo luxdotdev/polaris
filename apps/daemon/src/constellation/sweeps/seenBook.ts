@@ -18,6 +18,7 @@ import {
   patchSweep,
   patchVulnerability,
   resolveVulnerability,
+  sameChainField,
   type VulnerabilityBook,
   type VulnerabilityEvent,
 } from "../../store/vulnerabilities.ts";
@@ -156,6 +157,7 @@ const seenSweep = (sweep: Sweep, shown: ReadonlySet<VulnerabilityId>): Sweep => 
     found: kept(sweep.found),
     noLongerFound: kept(sweep.noLongerFound),
     fixed: kept(sweep.fixed),
+    ...sameChainField(sweep.sameChain && kept(sweep.sameChain)),
   });
 };
 

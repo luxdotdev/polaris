@@ -65,7 +65,8 @@ const planAuthor = { by: Schema.optionalKey(role) };
 /** Field sets shared with DomainEvent so persisted and streamed events use one codec. */
 export const constellationEventFields = {
   ConstellationStarted: { ...graph, constellation: Schema.suspend(() => Constellation) },
-  ConstellationStateChanged: { ...graph, state: ConstellationState },
+  /** `by`: who paused it, on a pause only (ENG-1640); absent on older events. */
+  ConstellationStateChanged: { ...graph, state: ConstellationState, by: Schema.optionalKey(role) },
   LeadHandoverRequested: {
     ...graph,
     requestId: Schema.String,

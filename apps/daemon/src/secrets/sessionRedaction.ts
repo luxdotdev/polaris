@@ -2,30 +2,27 @@
  * Redaction of live Secret Request values in Turn text: each secret raw, JSON-escaped, and in
  * every encoded form the Send Log masker covers (percent, JSON, HTML, base64), then decoded runs.
  */
-import { base64Forms, enumeratedForms, secretPatterns } from "../requests/secretForms.ts";
+import {
+  base64Forms,
+  encodedForms,
+  enumeratedForms,
+  MIN_SUBSTRING_LENGTH,
+  patternsOf,
+  secretPatterns,
+} from "../requests/secretForms.ts";
+import { withParts } from "../requests/secretParts.ts";
 import { maskDecoded } from "../requests/decodedRuns.ts";
+import { byteText } from "./byteLists.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 import { redactViews } from "./textViews.ts";
-
-/**
- * Shorter secrets would match inside ordinary words and hashes, so they are masked only as whole
- * tokens (not touching a letter or digit; an escape like `\n` or `%0A` before one is a boundary).
- */
-export const MIN_SUBSTRING_LENGTH = 6;
 
 /** Decoded base64 and percent runs are searched for a short secret, as a whole token, from this length. */
 const MIN_DECODED_LENGTH = 4;
 
 const WORD = "[A-Za-z0-9]";
 
+/** A short secret starts after no letter or digit; an escape like `\n` or `%0A` is a boundary too. */
 const BEFORE = `(?:(?<=\\\\[nrtbf])|(?<=%[0-9A-Fa-f]{2})|(?<!${WORD}))`;
-
-/** A secret's UTF-8 bytes in hex, as `xxd -p` and `od -x`-like tools print them. */
-const hexForms = (secret: string) => {
-  const hex = Buffer.from(secret, "utf8").toString("hex");
-
-  return [hex, hex.toUpperCase()];
-};
 
 /** One secret's pattern: the Send Log's encodings plus the JSON-escaped forms Turn text carries. */
 const sourceOf = (secret: string) =>
@@ -52,20 +49,24 @@ const formsOf = (secret: string) => [
   ...quotedForms(secret),
   ...base64Forms(secret),
   ...enumeratedForms(secret),
-  ...(secret.length >= MIN_SUBSTRING_LENGTH ? hexForms(secret) : []),
+  ...encodedForms(secret),
 ];
 
 /** Redaction for `secrets`, or null when there are none. */
 export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction | null => {
-  const unique = [...new Set(secrets.filter((secret) => secret !== ""))].sort(
+  const unique = withParts(secrets.filter((secret) => secret !== "")).toSorted(
     (a, b) => b.length - a.length
   );
 
   if (unique.length === 0) return null;
 
   const sources = unique.map(boundedSourceOf);
+
   // The marker comes first so a secret inside an earlier marker is left alone.
-  const pattern = new RegExp([escapeRegExp(REDACTED), ...sources].join("|"), "g");
+  const patterns = patternsOf(sources).map(
+    ({ source }) => new RegExp(`${escapeRegExp(REDACTED)}|${source}`, "g")
+  );
+
   const long = unique.filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH);
 
   const holders = unique
@@ -76,18 +77,21 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
 
   const longHolders = long.map((secret) => new RegExp(sourceOf(secret)));
 
-  const plain = { pattern: new RegExp(sources.join("|"), "g"), holdsSecret };
+  const plain = { patterns: patternsOf(sources), holdsSecret };
 
   const compact = {
-    pattern: new RegExp(
-      [...long.map(sourceOf), ...long.flatMap(hexForms).map(escapeRegExp)].join("|") || "(?!)",
-      "g"
-    ),
+    patterns: patternsOf(long.map(sourceOf)),
+    literals: long.flatMap(encodedForms),
+    bytes: long.map(byteText),
     holdsSecret: (decoded: string) => longHolders.some((holder) => holder.test(decoded)),
   };
 
   const once = (text: string) =>
-    maskDecoded(text.replace(pattern, REDACTED), holdsSecret, REDACTED);
+    maskDecoded(
+      patterns.reduce((out, pattern) => out.replace(pattern, REDACTED), text),
+      holdsSecret,
+      REDACTED
+    );
 
   const text = (input: string) => {
     let current = input;
@@ -102,5 +106,9 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
     return redactViews(current, plain, compact, REDACTED);
   };
 
-  return { text, forms: [...new Set(unique.flatMap(formsOf))] };
+  return {
+    text,
+    forms: [...new Set(unique.flatMap(formsOf))],
+    literals: [...textForms(unique), ...unique.map(byteText)],
+  };
 };

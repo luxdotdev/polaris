@@ -101,7 +101,7 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (
           steerPrompt = digestPrompt(
             graph,
             audit,
-            yield* digestLines(graph, protect),
+            yield* digestLines(graph, protect, model.constellations),
             true,
             yield* digestName(graph, protect)
           );
@@ -129,7 +129,7 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (
         const prompt = digestPrompt(
           graph,
           audit,
-          yield* digestLines(graph, protect),
+          yield* digestLines(graph, protect, model.constellations),
           false,
           yield* digestName(graph, protect)
         );

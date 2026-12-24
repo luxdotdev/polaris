@@ -1,5 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { hostSettings } from "../settings/index.ts";
 import { integrationScripts, SHELL_NONCE_ENV } from "./integrationScripts.ts";
@@ -145,6 +153,19 @@ export const prepareShellIntegration = (stateDir: string | null): string | null 
   } catch {
     // Unwritable or unsafe state must not stop a shell from opening normally.
     return null;
+  }
+};
+
+/** True when an earlier Daemon version left a folder beside `current`. */
+export const hasStaleIntegration = (current: string | null): boolean => {
+  if (current === null) return false;
+
+  try {
+    return readdirSync(dirname(current)).some(
+      (name) => name.startsWith("shell-integration-") && name !== basename(current)
+    );
+  } catch {
+    return false;
   }
 };
 

@@ -159,7 +159,7 @@ test.each([
   { ...crash, frames: [{ ...frame, file: "/Users/private.ts" }] },
   { ...crash, frames: [{ ...frame, file: "src/../private.ts" }] },
   { ...crash, frames: [{ ...frame, fn: "user full name" }] },
-  { ...crash, frames: [{ ...frame, file: "s".repeat(201) }] },
+  { ...crash, frames: [{ ...frame, file: `src/${"s".repeat(114)}.ts` }] },
   { ...crash, frames: [{ ...frame, fn: "f".repeat(121) }] },
   { ...crash, frames: [{ ...frame, file: "src/a:b.ts" }] },
   { ...crash, frames: [{ ...frame, package: "external" }] },

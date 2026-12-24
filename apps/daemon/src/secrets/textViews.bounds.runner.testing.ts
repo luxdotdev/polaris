@@ -15,11 +15,21 @@ const UNITS = {
   "quote splice": "'\\''",
   ampersand: "&",
   "html entity start": "&#",
+  "html entity": "&amp;",
+  "escaped quote splice": "'\\\\''",
+  "escape cut short": "'\\u00",
+  "percent layers": "%25",
   percent: "%",
   "percent escape": "%41",
   bar: "|",
   "dump line of bars": "00000000 |",
+  "byte list": "115, ",
+  "byte list with colons": "115:107:(95);",
+  "hex byte list": "0x73, 0x6b,\n",
+  "numbers and spaces": "1               ",
+  "quoted dump line": "> 00000000: 7365 6372 6574  secret\n",
   "dump line": "00000000: 7365 6372 6574  secret\n",
+  "coloured dump line": "\u001b[32m00000000:\u001b[0m 7365 6372 6574  secret\n",
   escape: "\u001b",
   "csi start": "\u001b[",
   "osc start": "\u001b]",
@@ -31,23 +41,30 @@ const UNITS = {
   letter: "s",
 };
 
-const VIEWS = {
-  live: (text: string) => live.text(text),
-  send: (text: string) => send.text(text),
-  stream: (text: string) => {
-    const stream = streamRedactor(() => live);
+const VIEWS = new Map([
+  ["live", (text: string) => void live.text(text)],
+  ["send", (text: string) => void send.truncatedBody(text)],
+  [
+    "stream",
+    (text: string) => {
+      const stream = streamRedactor(() => live);
 
-    for (let at = 0; at < text.length; at += 4096) stream.push(["s"], text.slice(at, at + 4096));
-  },
-};
+      for (let at = 0; at < text.length; at += 4096) stream.push(["s"], text.slice(at, at + 4096));
+    },
+  ],
+]);
 
 const size = 1024 * 1024;
 
+const view = process.argv[2] ?? "";
+
+const run = VIEWS.get(view);
+
+if (run === undefined) throw new Error(`No redaction view named ${view}`);
+
 for (const [name, unit] of Object.entries(UNITS)) {
-  for (const [view, run] of Object.entries(VIEWS)) {
-    console.log(`${name}: ${view}`);
-    run(unit.repeat(Math.ceil(size / unit.length)).slice(0, size));
-  }
+  console.log(`${name}: ${view}`);
+  run(unit.repeat(Math.ceil(size / unit.length)).slice(0, size));
 }
 
-console.log("All redaction views finished");
+console.log(`All inputs finished: ${view}`);

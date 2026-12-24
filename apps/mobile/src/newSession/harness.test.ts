@@ -11,7 +11,7 @@ import { defaultHarness, harnessOptions, notReadyHarnesses, shortlist } from "./
 const availability = (
   harness: string,
   status: HarnessStatus,
-  more: Partial<Pick<HarnessAvailability, "version" | "minVersion" | "signInArgv">> = {}
+  more: Partial<Pick<HarnessAvailability, "version" | "minVersion" | "signInArgv" | "detail">> = {}
 ) =>
   HarnessAvailability.make({
     harness,
@@ -20,7 +20,7 @@ const availability = (
     minVersion: more.minVersion ?? "1.0.0",
     olderThanTested: null,
     signInKind: null,
-    detail: null,
+    detail: more.detail ?? null,
     signInArgv: more.signInArgv ?? null,
   });
 
@@ -173,6 +173,21 @@ describe("notReadyHarnesses", () => {
       ]);
     }
   );
+
+  test("one with no build for the host says so and offers nothing to install (ENG-1787)", () => {
+    const detail = "Muse Code isn't supported on Windows hosts.";
+
+    expect(
+      notReadyHarnesses(report(availability("muse", "unsupported", { detail })), "Demo host")
+    ).toEqual([
+      {
+        kind: "muse",
+        reason: "Muse Code · not supported on this host",
+        remedy: detail,
+        docsUrl: null,
+      },
+    ]);
+  });
 
   test("a ready harness has no reason to show", () => {
     expect(notReadyHarnesses(report(availability("claude", "ready")), "Vega Studio")).toEqual([]);

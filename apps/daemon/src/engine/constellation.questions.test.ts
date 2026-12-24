@@ -3,7 +3,9 @@ import {
   AnswerAction,
   Claim,
   ConstellationEvent,
+  ConstellationNotification,
   ConstellationQuestion,
+  NotificationItem,
   QuestionDraft,
   ReviewAction,
   SessionId,
@@ -24,6 +26,7 @@ import {
   ctx,
   dispatched,
   draft,
+  foldDecision,
   report,
 } from "./constellation.testing.ts";
 import { decideConstellation } from "./constellation.ts";
@@ -223,5 +226,71 @@ describe("a question asked without an id (ENG-1234)", () => {
       "q4",
       "q5",
     ]);
+  });
+});
+
+describe("a question id from before the 128-character limit (ENG-1779)", () => {
+  const long = (tail: string) => `${"legacy-".repeat(30)}${tail}`;
+
+  /** The questions under `ids`, as an older Daemon's log holds them: this one refuses the ids. */
+  const asked = (...ids: ReadonlyArray<string>) =>
+    ids.reduce((record, id) => {
+      const revision = record.graph.revision + 1;
+
+      return foldConstellation(
+        record,
+        ConstellationEvent.cases.NotificationQueued.make({
+          constellationId: CID,
+          revision,
+          notification: new ConstellationNotification({
+            id: `n-${revision}`,
+            queuedAt: AT,
+            item: NotificationItem.cases.Question.make({
+              attemptId: record.graph.attempts[0]!.id,
+              question: ConstellationQuestion.make(
+                Struct.assign(toUser, { id, to: "lead" as const })
+              ),
+            }),
+          }),
+        }),
+        AT
+      )!;
+    }, dispatched());
+
+  const answerAs = (record: ConstellationRecord, questionId: string) =>
+    decideConstellation(
+      record,
+      C.Answer.make({
+        constellationId: CID,
+        action: AnswerAction.cases.Question.make({
+          attemptId: record.graph.attempts[0]!.id,
+          questionId,
+          text: "Light",
+        }),
+      }),
+      ctx({ binding: { kind: "session", sessionId: LEAD } })
+    );
+
+  const shownIn = (record: ConstellationRecord) =>
+    /Question ("[^"]+")/.exec(statusOutline(record))![1]!;
+
+  test("is answered by the id status shows, quoted or not", () => {
+    const record = asked(long("one"));
+    const shown = shownIn(record);
+
+    expect(shown.length).toBeLessThan(long("one").length);
+
+    for (const copied of [shown, shown.slice(1, -1), long("one")]) {
+      const decision = answerAs(record, copied);
+
+      expect(decision.rejection).toBeNull();
+      expect(foldDecision(record, decision.events).graph.openQuestions).toEqual([]);
+    }
+  });
+
+  test("is refused when two open questions show the same id", () => {
+    const record = asked(long("one"), long("two"));
+
+    expect(answerAs(record, shownIn(record)).rejection?.findings[0]?.code).toBe("E-QUESTION");
   });
 });

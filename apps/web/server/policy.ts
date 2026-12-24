@@ -3,7 +3,10 @@ import { origin } from "./config.ts";
 
 const entry = /<(?:script|link)\b[^>]*?\b(?:src|href)="(\/assets\/[\w.-]+\.(?:js|css))"[^>]*>/g;
 
-/** One script and its stylesheet, no lazy code outside the integrity check. */
+/**
+ * Pins the one entry script and its stylesheet. Workers, their chunks and wasm load from this origin
+ * unpinned (`worker-src 'self'`), so the origin's static assets are trusted code (ADR 0149).
+ */
 export const pinAssets = (html: string, read: (path: string) => Uint8Array) => {
   let scripts = 0;
 

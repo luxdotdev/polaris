@@ -221,7 +221,9 @@ test("a worktree reused by another Constellation's Attempt in review is kept", a
     })
   );
 
-  expect(reasons(results)).toEqual(["Attempt A of Other is still live in the worktree"]);
+  expect(reasons(results)).toEqual([
+    `Attempt A of Constellation ${OTHER} is still live in the worktree`,
+  ]);
   expect(existsSync(tree)).toBe(true);
 });
 

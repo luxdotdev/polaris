@@ -103,7 +103,8 @@ export const announcesShellAccept = (payload: string): boolean =>
  * 1. Bind the introducer in every keymap to one function. Never bind anything shorter.
  * 2. Read the following characters without echo, one at a time, stopping at the first
  *    character outside the body alphabet or when the whole request would pass the length cap.
- *    Unless that character is `_`, drop the request.
+ *    Unless that character is `_`, drop the request. After a stray control byte zsh and Bash
+ *    also read on to the `_` or a pause, so the rest is never typed on the line (V-170).
  * 3. Decode strictly, as {@link decodeShellAcceptRequest} does: any other version, flag, length,
  *    encoding or nonce drops the request. Compare the nonce with the shell's own copy.
  * 4. Compare the expected text with the characters immediately before the cursor in the line

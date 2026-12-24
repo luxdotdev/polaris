@@ -67,6 +67,8 @@ interface Crash {
   readonly establishedHosts: number;
   /** Distinct version, process and tag combinations reported per day. */
   readonly combinations?: number;
+  /** Rows of registration days, most Hosts first. */
+  readonly registeredDays?: number;
 }
 
 const DAYS = ["2026-12-14", DAY];
@@ -83,6 +85,21 @@ function fakeAxiom(crashes: ReadonlyArray<Crash>) {
     const until = /_time < datetime\((\d{4}-\d{2}-\d{2})/.exec(apl)?.[1] ?? "";
     const days = DAYS.filter((day) => day >= from && day < until);
     const seen = (day: string) => `${day}T01:00:00Z`;
+
+    if (apl.includes("make_set(key)")) {
+      return table(
+        ["key", "registered", "hosts"],
+        matching
+          .flatMap(({ signature, registeredDays = 1 }) =>
+            Array.from({ length: registeredDays }, (_, i) => [
+              `${signature}|stable|0.14.0`,
+              20_000 + i,
+              1,
+            ])
+          )
+          .slice(0, limit)
+      );
+    }
 
     if (apl.includes("processKind")) {
       return table(
@@ -214,5 +231,23 @@ test("V-488: a signature alone at the row cap keeps its counts and the top rows 
   expect(second?.days.map((d) => [d.breakdowns.length, d.truncated])).toEqual([
     [1, false],
     [1, false],
+  ]);
+});
+
+test("V-487: each signature carries the days its established Hosts registered, even past the row cap", async () => {
+  const busy = sig(9_006);
+  const calm = sig(9_007);
+
+  const source = fakeAxiom([
+    { signature: busy, establishedHosts: 9, registeredDays: 6_000 },
+    { signature: calm, establishedHosts: 4, registeredDays: 2 },
+  ]);
+
+  const [first, second] = await source.summaries(request);
+
+  expect(first?.registrations).toHaveLength(TRUNCATED_LIMIT);
+  expect(second?.registrations).toEqual([
+    { appVersion: "0.14.0", channel: "stable", day: 20_000 },
+    { appVersion: "0.14.0", channel: "stable", day: 20_001 },
   ]);
 });

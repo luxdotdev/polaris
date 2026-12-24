@@ -46,8 +46,10 @@ interface Snap {
   readonly partitions: Readonly<Record<SessionKey, PartitionSnap>>;
   readonly forgottenNamesLeaked: boolean;
   readonly unusedRetiredStillOpen: boolean;
-  /** Hosts whose proxy rule differs from the answer to their latest request. */
+  /** Hosts whose latest answered setup didn't give its partition that answer. */
   readonly namesOffAnswer: ReadonlyArray<RemoteHost>;
+  /** Hosts whose proxy rule isn't exactly the names its partitions send to it. */
+  readonly ruleOffRoutes: ReadonlyArray<RemoteHost>;
 }
 
 interface Gate {
@@ -69,6 +71,8 @@ interface RetiredProxy {
 
 interface Answer {
   readonly ask: number;
+  /** The setup it answered; null for a Host removed since. */
+  readonly by: Asking | null;
   readonly names: ReadonlyArray<string>;
 }
 
@@ -171,7 +175,7 @@ const createApp = (): HostAddressApp => {
   const state: HostAddressState = {
     sessions,
     hostNamesConfig: { h1: ["alpha.test"], h2: ["beta.test"] },
-    answered: { h1: { ask: 0, names: [] }, h2: { ask: 0, names: [] } },
+    answered: { h1: { ask: 0, by: null, names: [] }, h2: { ask: 0, by: null, names: [] } },
     requested: { p1: { host: null, epoch: 0 }, p2: { host: null, epoch: 0 } },
     nextAsk: 0,
     lastApplied: { p1: null, p2: null },
@@ -230,7 +234,7 @@ const createApp = (): HostAddressApp => {
         state.requested[by.session].epoch === by.epoch &&
         ask > state.answered[hostKey].ask
       )
-        state.answered[hostKey] = { ask, names: snap };
+        state.answered[hostKey] = { ask, by, names: snap };
 
       return snap;
     },
@@ -293,7 +297,7 @@ const runForget = async (app: HostAddressApp, hostKey: HostKey): Promise<Reply> 
   for (const sk of SESSIONS) if (app.requested[sk].host === hostKey) request(app, sk, null);
 
   // Answers to requests made before the Host was removed count for nothing.
-  if (hostKey !== "local") app.answered[hostKey] = { ask: ++app.nextAsk, names: [] };
+  if (hostKey !== "local") app.answered[hostKey] = { ask: ++app.nextAsk, by: null, names: [] };
 
   await app.ha.forget(hostKey);
 
@@ -413,10 +417,31 @@ const hasRetiredLoginLeak = (
 
 const namesOffAnswer = (app: HostAddressApp): ReadonlyArray<RemoteHost> =>
   REMOTE_HOSTS.filter((hk) => {
-    const rule = app.proxyRules[hk];
-    const expected = new Set(app.answered[hk].names);
+    const { by, names } = app.answered[hk];
 
-    return rule !== undefined && NAMES.some((name) => rule(name) !== expected.has(name));
+    // A partition that moved on, or whose Host is gone, no longer has that answer.
+    if (by === null || app.requested[by.session].epoch !== by.epoch) return false;
+    const route = app.appliedRoute[by.session];
+
+    return route?.kind !== "remote" || route.names.join() !== names.join();
+  });
+
+const ruleOffRoutes = (app: HostAddressApp): ReadonlyArray<RemoteHost> =>
+  REMOTE_HOSTS.filter((hk) => {
+    const rule = app.proxyRules[hk];
+    const port = app.activeProxyOf[hk]?.port;
+
+    if (rule === undefined || port === undefined) return false;
+
+    const routed = new Set(
+      SESSIONS.flatMap((sk) => {
+        const route = app.appliedRoute[sk];
+
+        return route?.kind === "remote" && route.proxyPort === port ? route.names : [];
+      })
+    );
+
+    return NAMES.some((name) => rule(name) !== routed.has(name));
   });
 
 const hasCertOffRoute = (app: HostAddressApp, sk: SessionKey): boolean => {
@@ -501,6 +526,7 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
       forgottenNamesLeaked,
       unusedRetiredStillOpen: hasUnusedRetiredOpen(app),
       namesOffAnswer: namesOffAnswer(app),
+      ruleOffRoutes: ruleOffRoutes(app),
     };
   },
   close: async (app) => {
@@ -574,6 +600,11 @@ export default test<Act, undefined, { ha: typeof hostAddressHost }>({
       snap.namesOffAnswer.length === 0,
       "host-names-match-latest-request",
       `${snap.namesOffAnswer.join(", ")} kept names its latest request didn't answer`
+    );
+    assert(
+      snap.ruleOffRoutes.length === 0,
+      "proxy-rule-matches-partition-routes",
+      `${snap.ruleOffRoutes.join(", ")}'s proxy treats a name unlike the partitions that send it`
     );
     assert(
       !snap.forgottenNamesLeaked,

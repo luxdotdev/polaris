@@ -10,10 +10,13 @@ import { addedNullable } from "./models.ts";
 
 /**
  * `not-installed`, `outdated` (below the catalogue's `minVersion`),
- * `needs-sign-in`, `ready`, or `unknown` when the Harness couldn't say.
+ * `needs-sign-in`, `ready`, or `unknown` when the Harness couldn't say. `unsupported`: the
+ * Harness has no build for this Host's platform, so installing it isn't a fix. Only a Client that
+ * announces `harness.unsupported-status` gets it; the others get `not-installed` (ENG-1787).
  */
 export const HarnessStatus = Schema.Literals([
   "not-installed",
+  "unsupported",
   "outdated",
   "needs-sign-in",
   "ready",

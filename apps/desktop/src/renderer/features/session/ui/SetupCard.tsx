@@ -2,6 +2,7 @@ import type { WorktreeSetupRun } from "@polaris/protocol";
 import { CheckIcon, cn, PixelFailedIcon } from "@polaris/ui";
 import { Match } from "effect";
 import { WELL } from "./items.tsx";
+import { OutputText } from "./OutputText.tsx";
 
 export const SetupCard = ({ setup }: { readonly setup: WorktreeSetupRun }) => {
   const failed = setup.status === "failed";
@@ -44,7 +45,7 @@ export const SetupCard = ({ setup }: { readonly setup: WorktreeSetupRun }) => {
         </span>
         {setup.output === "" ? null : (
           <pre className="text-code-inline bg-surface-sunken rounded-row max-h-64 overflow-auto p-2">
-            {setup.output}
+            <OutputText text={setup.output} cwd={setup.cwd} />
           </pre>
         )}
         {failed ? (

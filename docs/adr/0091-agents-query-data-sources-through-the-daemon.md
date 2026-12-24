@@ -134,3 +134,15 @@ Implementation and limits: [Data README, Writes](../../apps/daemon/src/data/READ
 - F12: complete Bytes keys bind as bytes; unsupported or display-only keys fail with a reason.
 - F13: write semaphores are per target and retain no idle entries.
 - F14: recovery marks running writes unknown; default denial names the write.
+
+## Read redaction (ENG-1643)
+
+A result column's name is whatever the statement gave it, so an agent's read is judged by where the
+value came from. The Daemon decides inside the read's own transaction, before rows leave the data
+layer, and fails closed: a column with no known origin is hidden once the statement can carry a
+credential to it. Statements over tables without credential columns are unaffected.
+
+- PostgreSQL uses the origins in RowDescription, and `pg_locks` for the tables behind views and functions.
+- Bun's MySQL driver gives a table alias but no original column name, and SQLite's gives neither, so
+  both use the server's own token rules with the catalog's column lists.
+- Only agents' reads are redacted this way; the user's own Data reads show what the database returns.

@@ -1,8 +1,19 @@
-import { ResourceError, ResourceRpcs } from "@polaris/protocol";
-import { Effect } from "effect";
+import { type CommandId, ResourceError, ResourceRpcs } from "@polaris/protocol";
+import { Effect, Match } from "effect";
 import type { Rpc } from "effect/rpc";
+import { agentCommandId } from "../store/receipts.ts";
+import { type Actor, actorOf } from "../transport/actor.ts";
 import { lacksUserAccess } from "../userAccess/index.ts";
 import { HostResources } from "./service.ts";
+
+/** The one id an agent picks here that commits: its events carry it to every Client (ENG-1779). */
+const committedId = (actor: Actor, commandId: CommandId) =>
+  Match.value(actor).pipe(
+    Match.when({ kind: "user" }, () => commandId),
+    Match.when({ kind: "agentSession" }, ({ sessionId }) => agentCommandId(sessionId, commandId)),
+    Match.when({ kind: "agentUnattributed" }, () => agentCommandId(null, commandId)),
+    Match.exhaustive
+  );
 
 export const ResourceRpcsLive = ResourceRpcs.toLayer(
   Effect.gen(function* () {
@@ -29,7 +40,7 @@ export const ResourceRpcsLive = ResourceRpcs.toLayer(
           ? Effect.fail(
               new ResourceError({ message: "Only the user releases another process's lease" })
             )
-          : resources.release(commandId, leaseId),
+          : resources.release(committedId(actorOf(client), commandId), leaseId),
       "host.workers.setCap": ({ commandId, cap }) => resources.setWorkerCap(commandId, cap),
       "host.resources.acquire": (request, { client }) =>
         Effect.gen(function* () {

@@ -24,8 +24,8 @@ interface FakeSetup {
     readonly entered: PromiseWithResolvers<void>;
     readonly gate: PromiseWithResolvers<void>;
   } | null;
-  /** What the Host's `names` answers next. */
-  names: ReadonlyArray<string>;
+  /** What the Host's `names` answers next; null when it can't say. */
+  names: ReadonlyArray<string> | null;
 }
 
 /** Host addresses whose partition setup fails while `failing` holds, recording each route. */
@@ -287,6 +287,47 @@ describe("a remote Host's hosts-file loopback names", () => {
 
     expect(routes.map((r) => (r.kind === "remote" ? r.names : null))).toEqual([[], ["myapp.test"]]);
     expect(hostNameChecks.map((check) => check("myapp.test"))).toEqual([false, true]);
+  });
+});
+
+describe("names that leave the Host's answer while a partition still sends them there (V-247)", () => {
+  /** An older partition set up with `myapp.test`, then a newer one after the answer changed. */
+  const olderThenNewer = async (later: FakeSetup["names"]) => {
+    const made = setup(false, ["myapp.test"]);
+    const older = fakeSession();
+    const newer = fakeSession();
+
+    await made.hostAddresses.configureBrowserSession("rpi", older);
+    made.state.names = later;
+    await made.hostAddresses.configureBrowserSession("rpi", newer);
+    const port = portOf(made.routes[0]);
+    const secret = made.hostAddresses.proxyLogin(older, await login(port))?.password ?? "";
+
+    return { ...made, older, newer, port, secret };
+  };
+
+  test("the proxy still opens them on the Host, so no certificate passes for the public name", async () => {
+    const { hostNameChecks, opened, port, secret } = await olderThenNewer([]);
+
+    await connectTo(port, secret, "myapp.test:443");
+
+    expect(hostNameChecks.map((check) => check("myapp.test"))).toEqual([true, false]);
+    expect(opened).toEqual(["myapp.test"]);
+  });
+
+  test("they load directly again once no partition sends them", async () => {
+    const { hostAddresses, older, opened, port, secret } = await olderThenNewer([]);
+
+    await hostAddresses.configureBrowserSession("other", older);
+    await connectTo(port, secret, "myapp.test:443");
+
+    expect(opened).toEqual([]);
+  });
+
+  test("a Host that can't answer leaves the names it last gave", async () => {
+    const { routes } = await olderThenNewer(null);
+
+    expect(routes[1]).toMatchObject({ names: ["myapp.test"] });
   });
 });
 

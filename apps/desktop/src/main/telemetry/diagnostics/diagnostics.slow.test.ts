@@ -89,7 +89,10 @@ const memoryIdentity = (userData: string, now: () => number) => {
 
 const testFetch: InternetFetch = (url, init) => globalThis.fetch(url, init);
 
-const fakeIngest = () => {
+const fakeIngest = ({
+  minBits,
+  now = () => 0,
+}: { readonly minBits?: number; readonly now?: () => number } = {}) => {
   const registerPath = new URL(TELEMETRY_REGISTER_URL).pathname;
   const crashPath = new URL(TELEMETRY_CRASH_UPLOAD_URL).pathname;
   const profilePath = new URL(TELEMETRY_PROFILE_UPLOAD_URL).pathname;
@@ -122,7 +125,14 @@ const fakeIngest = () => {
   const handleRegister = (rawBody: string): Response => {
     const reg = decodeReg(rawBody);
 
-    if (!verifyIdentity(reg)) return new Response(null, { status: 422 });
+    // A raised target is only compared: solving one for real takes seconds to a minute.
+    if (minBits !== undefined && reg.pow.difficultyBits < minBits)
+      return new Response(null, {
+        status: 428,
+        headers: { "Telemetry-PoW-Bits": String(minBits) },
+      });
+
+    if (minBits === undefined && !verifyIdentity(reg)) return new Response(null, { status: 422 });
     keys.set(reg.installationId, reg);
 
     return new Response(null, { status: 204 });
@@ -152,6 +162,9 @@ const fakeIngest = () => {
     if (!verifySignatures(profileSigningBytes(req), pinned, req.signatures)) {
       return Response.json({ code: "bad_signature" }, { status: 401 });
     }
+
+    if (req.expiresAtUnixSeconds * 1_000 <= now())
+      return Response.json({ code: "expired" }, { status: 400 });
 
     const key = `${req.identity.installationId}/${req.profileId}`;
 
@@ -358,6 +371,81 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
     rmSync(userDataDir, { recursive: true, force: true });
   }
 });
+
+test.each(["crash", "profile"] as const)(
+  "a Diagnostics-only install registers with the shared raised proof to send a %s",
+  async (kind) => {
+    const userDataDir = mkdtempSync(join(tmpdir(), "polaris-desktop-diag-"));
+    let now = START;
+    const server = fakeIngest({ minBits: 18, now: () => now });
+    const identity = memoryIdentity(userDataDir, () => START);
+    const { installationId } = await identity.getOrCreate();
+    identity.registration?.saveRegistration(
+      { installationId, pow: { nonce: 1, difficultyBits: 18 } },
+      START
+    );
+
+    const diag = createDesktopDiagnostics(
+      {
+        userDataDir,
+        identity,
+        appVersion: "0.14.0",
+        channel: STABLE_BUILD.channel,
+        now: () => now,
+        request: async (url, init) => {
+          const response = await testFetch(url, init);
+
+          // Solving the raised proof outlasts an upload request's two minutes.
+          if (url === server.registrationUrl) now += 3 * 60_000;
+
+          return response;
+        },
+        registrationUrl: server.registrationUrl,
+        crashUrl: server.crashUrl,
+        profileUrl: server.profileUrl,
+        captureProfile: async () => ({
+          startTime: 0,
+          endTime: 1,
+          samples: [1],
+          timeDeltas: [1],
+          nodes: [
+            {
+              id: 1,
+              callFrame: {
+                functionName: "(root)",
+                scriptId: "0",
+                url: "",
+                lineNumber: -1,
+                columnNumber: -1,
+              },
+            },
+          ],
+        }),
+      },
+      resolveDesktopTelemetryConsent(
+        { ...DISMISSED, explicit: true, usageMetrics: false, cpuProfiles: true },
+        {},
+        STABLE_BUILD
+      )
+    );
+
+    try {
+      if (kind === "crash") {
+        diag.recordMainError("uncaughtException", new Error("boom"));
+        expect(await diag.flushCrashes()).toBe(1);
+        expect(server.crashes).toHaveLength(1);
+      } else {
+        const breach = { metric: "workspace-switch", observedMs: 220 } as const;
+        expect((await diag.reportBudgetBreach(breach)).status).toBe("uploaded");
+        expect(server.uploads).toHaveLength(1);
+      }
+    } finally {
+      diag.dispose();
+      await server.close();
+      rmSync(userDataDir, { recursive: true, force: true });
+    }
+  }
+);
 
 function raiseDesktopPolarisCrash(): Error {
   return new Error(`secret desktop path ${homedir()}/private-repo/.env token=sk_desktop`);

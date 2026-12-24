@@ -1,11 +1,13 @@
-/** Credentials in fixed forms: userinfo, XML elements, Bearer tokens, SQL, calls and tuples. */
+/** Credentials in fixed forms: userinfo, XML elements and their attributes, Bearer tokens, SQL, calls and tuples. */
 import { sensitive } from "./keys.ts";
 import {
   closeOf,
   credential,
   endOf,
+  isQuote,
   lineEnd,
   marker,
+  nextQuote,
   type Range,
   recent,
   spaces,
@@ -16,8 +18,8 @@ import {
 export const userinfo =
   /(?<![\w.:/@-])(?:\/\/[^\s/?#@:]{0,256}:|[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w-]+(?:\.[\w-]+)*(?::\d|\/)))/;
 
-// `<password>`, `<wsse:Password Type="…">`, `<password value="…"/>`: the match ends after the name.
-export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=(?<xattrs>\s[^<>]{0,1024})?>)/;
+// `<password>`, `<wsse:Password Type="…">`, `<input value="…">`: the match ends after the name.
+export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=[\s>]|\\+[nrt])/;
 
 export const sql = /\b(?:PASSWORD|IDENTIFIED[^\S\r\n]+BY)(?=[^\S\r\n])/;
 
@@ -53,63 +55,236 @@ const elementEnd = (text: string, name: string, offset: number): number => {
   return first < 0 ? lineEnd(text, offset) : first;
 };
 
-const valueAttribute = /(?:^|\s)value\s*=/i;
+const hasCloser = (text: string, name: string, from: number, to: number): boolean =>
+  [...text.slice(from, Math.min(to, from + 1024)).matchAll(closingTag)].some(
+    (closer) => closer[1]?.toLowerCase() === name.toLowerCase()
+  );
 
-const nameAttribute = /(?:^|\s)(?:name|key)\s*=\s*(?:"([^"]{1,128})"|'([^']{1,128})')/i;
-
-/** `name="password"` or `key='token'` among the attributes: its `value` sibling is the secret. */
-export const namesSecret = (attributes: string): boolean => {
-  const named = nameAttribute.exec(attributes);
-
-  return named !== null && sensitive(named[1] ?? named[2] ?? "");
+type Attribute = {
+  /** Lowercase and without its namespace prefix: `value` for `x:Value`. */
+  readonly local: string;
+  readonly name: string;
+  /** The value with its quotes. */
+  readonly start: number;
+  readonly end: number;
+  /** The value without its quotes, or the start of a long one. */
+  readonly text: string;
 };
 
-// `<param name="password">x</param>`: an element named by its attribute, with no `value` beside it.
-const namedByAttribute = (attributes: string): boolean => {
-  if (valueAttribute.test(attributes)) return false;
-  const named = nameAttribute.exec(attributes);
-
-  return named !== null && sensitive(named[1] ?? named[2] ?? "");
+type Tag = {
+  readonly attributes: ReadonlyArray<Attribute>;
+  /** Where the tag's `>` is; undefined when the text is not a whole tag. */
+  readonly close: number | undefined;
 };
 
-const attributeAssignment = /[\w:.-]\s*=/;
+// What a tag may hold outside its quoted values, which bounds the work a stray `<` costs.
+const MAX_MARKUP = 1024;
 
-const gluedValue = /[^\s)\]>,;:.({|'"`\\]/y;
+const markup = /[^<>=]{0,1024}/y;
 
-// `resume <session id>, 40 rows` is text: no attribute, no closer, and nothing glued to its `>`.
-const isPlaceholder = (text: string, name: string, attrs: string, content: number): boolean => {
-  if (/^\s*\/?$/.test(attrs) || attributeAssignment.test(attrs)) return false;
+const nameCharacter = /[\w.:-]/;
 
-  if (endOf(gluedValue, text, content) > content) return false;
+// The name that ends at `stop`, but for blanks, and starts no earlier than `from`.
+const attributeName = (text: string, from: number, stop: number): string => {
+  let end = stop;
 
-  return [...text.slice(content, content + 1024).matchAll(closingTag)].every(
-    (closer) => closer[1]?.toLowerCase() !== name.toLowerCase()
+  while (end > from && /\s/.test(text[end - 1] ?? "")) end--;
+  let start = end;
+
+  while (start > from && nameCharacter.test(text[start - 1] ?? "")) start--;
+  const name = text.slice(start, end);
+
+  // `\nvalue=` in escaped text: the `n` belongs to the escape, not the name.
+  return text[start - 1] === "\\" ? name.replace(/^[nrt]/, "") : name;
+};
+
+const attributeNames = new Map<string, boolean>();
+
+// Markup repeats a few attribute names, and `sensitive` costs more than the scan around it.
+const isSensitiveAttribute = (name: string): boolean => {
+  const known = attributeNames.get(name);
+
+  if (known !== undefined) return known;
+
+  if (attributeNames.size >= 512) attributeNames.clear();
+  const found = sensitive(name);
+
+  if (name.length <= 64) attributeNames.set(name, found);
+
+  return found;
+};
+
+const attributeGap = /\s{0,1024}/y;
+
+const attributeQuote = /\\{0,7}["']/y;
+
+// In escaped text, a `\n` before a blank or more markup ends the value like a real line break.
+const bareValue = /(?:[^\s<>\\]|\\(?!\\{0,8}[nrt](?:[\s\\<>/]|$))){0,1024}/y;
+
+type Value = Pick<Attribute, "start" | "end" | "text"> & {
+  /** Where the tag goes on. */
+  readonly next: number;
+  /** What it takes from `MAX_MARKUP`: a quoted value is found by its closing quote, not read. */
+  readonly cost: number;
+};
+
+// A quote that never closes, or closes past the element's own closing tag: the value ends with the tag.
+const cutValue = (text: string, start: number, open: number): Value => {
+  const close = text.slice(open, open + MAX_MARKUP).indexOf(">");
+  const next = close < 0 ? lineEnd(text, open) : open + close;
+
+  return {
+    start,
+    end: lineEnd(text, next),
+    text: text.slice(open, next).slice(0, 128),
+    next,
+    cost: 0,
+  };
+};
+
+const attributeValue = (text: string, element: string, start: number): Value => {
+  const open = endOf(attributeQuote, text, start);
+
+  if (open === start) {
+    const word = endOf(bareValue, text, start);
+    const end = text[word - 1] === "/" && text[word] === ">" ? word - 1 : word;
+
+    return { start, end, text: text.slice(start, end), next: end, cost: end - start };
+  }
+
+  const quote = text.slice(start, open);
+  const close = nextQuote(text, quote, open);
+
+  if (close < 0) return cutValue(text, start, open);
+  const inner = text.slice(open, close);
+  const bracket = inner.slice(0, MAX_MARKUP).indexOf(">");
+
+  if (bracket >= 0 && hasCloser(text, element, open + bracket, close)) {
+    return cutValue(text, start, open);
+  }
+
+  const end = close + quote.length;
+
+  return { start, end, text: inner.slice(0, 128), next: end, cost: 0 };
+};
+
+/** Read a tag from after its name to the `>` that closes it, past any `>` inside a quoted value. */
+const scanTag = (text: string, element: string, offset: number): Tag => {
+  const attributes: Attribute[] = [];
+
+  for (let at = offset, left = MAX_MARKUP; left > 0;) {
+    const stop = endOf(markup, text, at);
+
+    if (text[stop] === ">") return { attributes, close: stop };
+
+    if (text[stop] !== "=") break;
+    const name = attributeName(text, at, stop);
+    left -= stop + 1 - at;
+    at = stop + 1;
+
+    if (name === "") continue;
+    const { next, cost, ...value } = attributeValue(text, element, endOf(attributeGap, text, at));
+    const local = name.slice(name.lastIndexOf(":") + 1).toLowerCase();
+
+    attributes.push({ name, local, ...value });
+    left -= cost;
+    at = next;
+  }
+
+  return { attributes, close: undefined };
+};
+
+// `key={item.token}` is code: it names a variable, not a credential.
+const namesSecret = ({ text }: Attribute): boolean => !text.startsWith("{") && sensitive(text);
+
+// `name="password"` or `key="token"`, wherever it stands: the `value` or the content is the secret.
+const isSecretName = (attribute: Attribute): boolean =>
+  (attribute.local === "name" || attribute.local === "key") && namesSecret(attribute);
+
+// `<input type="password">` and `id="password"` name the `value` only; content under them is a label.
+const namesValue = (attribute: Attribute): boolean =>
+  isSecretName(attribute) ||
+  (attribute.local === "id" && namesSecret(attribute)) ||
+  (attribute.local === "type" && /^password$/i.test(attribute.text));
+
+const attributeRange = (text: string, { start, end, text: inner }: Attribute, inTag: boolean) => {
+  // An empty value holds nothing, and a bracketed one (`{password}`) is the key rule's.
+  if (inner === "" || (/[{[]/.test(text[start] ?? "") && !inner.startsWith(marker))) return;
+
+  if (inTag && inner === marker) return { start, end, keep: true, whole: true };
+  const escaped = text[end - 2] === "\\" && text[start] !== "\\";
+
+  // The key rule reads `\"` as an escape and XML does not: whichever ends later.
+  return credential(
+    text,
+    start,
+    escaped && isQuote(text[start]) ? Math.max(end, closeOf(text, start, false)) : end
   );
 };
 
-/** A sensitive element's content; self-closing or with a `value` attribute, its attributes too. */
-export const xmlCredential = (
+const gluedValue = /[^\s)\]>,;:.({|'"`\\]/y;
+
+const emptyTag = /\s*\/?(?=>)/y;
+
+// `resume <session id>, 40 rows` is text: no attribute, no closer, and nothing glued to its `>`.
+const isPlaceholder = (text: string, name: string, tag: Tag, offset: number, close: number) => {
+  if (tag.attributes.length > 0 || endOf(emptyTag, text, offset) === close) return false;
+
+  if (endOf(gluedValue, text, close + 1) > close + 1) return false;
+
+  return !hasCloser(text, name, close + 1, text.length);
+};
+
+// A sensitive element's content; self-closing or with a `value` attribute, its attributes too.
+const contentRange = (
   text: string,
   name: string,
-  attributes: string | undefined,
-  offset: number
+  tag: Tag,
+  offset: number,
+  close: number
 ): Range | undefined => {
-  const attrs = attributes ?? "";
-  const content = offset + attrs.length + 1;
-  const selfClosing = attrs.endsWith("/");
+  const hasValue = tag.attributes.some(({ local }) => local === "value");
+  const selfClosing = text[close - 1] === "/";
+  const named = !selfClosing && !hasValue && tag.attributes.some(isSecretName);
 
-  if (!sensitive(name) && (selfClosing || !namedByAttribute(attrs))) return;
+  if (!sensitive(name) && !named) return;
 
-  if (isPlaceholder(text, name, attrs, content)) return;
+  if (isPlaceholder(text, name, tag, offset, close)) return;
 
-  if (selfClosing) return credential(text, offset + 1, content - 2);
-  const end = elementEnd(text, name, content);
+  if (selfClosing) return credential(text, offset + 1, close - 1);
+  const end = elementEnd(text, name, close + 1);
 
-  // The attributes are kept here; the caller scans them like any other text.
-  if (!valueAttribute.test(attrs)) return credential(text, content, end);
+  if (!hasValue) {
+    const content = credential(text, close + 1, end);
+
+    return content === undefined ? undefined : { ...content, after: close };
+  }
 
   // Both hold a value: hide to the end of the closing tag's line, which a second pass leaves alone.
-  return credential(text, offset + 1, end > content ? lineEnd(text, end) : content - 1);
+  return credential(text, offset + 1, end > close + 1 ? lineEnd(text, end) : close);
+};
+
+/**
+ * Every credential of the element named `name` whose attributes start at `offset`, in text order: its
+ * sensitive attributes, a `value` that a sibling names, and its content. `whole` is false when the
+ * text is not a whole tag.
+ */
+export const elementCredentials = (text: string, name: string, offset: number) => {
+  if (text[offset] === ">" && !sensitive(name)) return { ranges: [], whole: true };
+  const tag = scanTag(text, name, offset);
+  const named = tag.attributes.some(namesValue);
+
+  const content =
+    tag.close === undefined ? undefined : contentRange(text, name, tag, offset, tag.close);
+
+  const ranges = tag.attributes
+    .filter(({ local, name: key }) => isSensitiveAttribute(key) || (named && local === "value"))
+    .map((attribute) => attributeRange(text, attribute, tag.close !== undefined));
+
+  return {
+    ranges: [...ranges, content].filter((range) => range !== undefined),
+    whole: tag.close !== undefined,
+  };
 };
 
 const opensValue = /[\r\n"'`\\:=([{,>][^\S\r\n]{0,16}$/;
@@ -147,6 +322,9 @@ const wholeValue = (text: string, index: number, start: number, end: number): bo
 
 const bearerToken = /[A-Za-z0-9+/_.~-]+=*/y;
 
+// The same with text after an `=`: `abc=defghi` is one token (V-500).
+const bearerWord = /[A-Za-z0-9+/_.~-][A-Za-z0-9+/_.~=-]*/y;
+
 // A padded token (`dXNlcjpwYXNz=`) is not a key: only a sensitive name, `=` and a value.
 const keyAhead = (text: string, start: number, end: number): boolean => {
   if (text[end - 1] !== "=" || !/\S/.test(text[end] ?? " ")) return false;
@@ -164,7 +342,7 @@ export const bearerKey = (text: string, offset: number) => {
 
 export const bearerCredential = (text: string, match: RegExpExecArray, offset: number) => {
   const start = endOf(spaces, text, offset);
-  const end = endOf(bearerToken, text, start);
+  const end = endOf(bearerWord, text, start);
 
   if (text.startsWith(marker, start)) return credential(text, start, valueEnd(text, start, "word"));
 

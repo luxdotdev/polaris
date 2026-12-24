@@ -123,8 +123,8 @@ describe("probeHarness", () => {
     const report = await probe("muse", host.env, "win32");
 
     expect(report).toMatchObject({
-      status: "not-installed",
-      detail: "Muse Code isn't supported on Windows Hosts.",
+      status: "unsupported",
+      detail: "Muse Code isn't supported on Windows hosts.",
       signInArgv: null,
     });
     expect(host.calls()).toEqual([]);

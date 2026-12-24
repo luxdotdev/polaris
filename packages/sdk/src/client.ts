@@ -18,6 +18,7 @@ import {
   RequestId,
   SessionId,
   SessionPlacement,
+  TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Duration, Effect, Match, Predicate, type Scope, Stream } from "effect";
@@ -88,6 +89,11 @@ export interface SendTurnOptions {
   readonly commandId?: string;
 }
 
+export interface InterruptOptions {
+  /** The Turn your view shows: refused (`CommandRejected`) when another is in flight by then. */
+  readonly turnId?: string;
+}
+
 /** Errors any call on a Host can fail with, besides the RPC's own. */
 export type HostError = ConnectError | UnknownHost;
 
@@ -125,7 +131,12 @@ export interface Polaris {
     requestId: string,
     response: ApprovalResponse
   ) => Effect.Effect<void, DispatchError>;
-  readonly interrupt: (hostId: string, sessionId: string) => Effect.Effect<void, DispatchError>;
+  /** Stops the Turn in flight; with `turnId`, only if that is the one. */
+  readonly interrupt: (
+    hostId: string,
+    sessionId: string,
+    options?: InterruptOptions
+  ) => Effect.Effect<void, DispatchError>;
   /** Continues a Turn the Daemon interrupted when it restarted. */
   readonly continue: (hostId: string, sessionId: string) => Effect.Effect<void, DispatchError>;
   /** Starts an Agent Session; resolves with its id once the Daemon recorded it. */
@@ -345,8 +356,14 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
           decision: decisionOf(response),
         })
       ),
-    interrupt: (hostId, sessionId) =>
-      onSession(hostId, sessionId, (id) => Command.cases.Interrupt.make({ sessionId: id })),
+    interrupt: (hostId, sessionId, options) =>
+      onSession(hostId, sessionId, (id) =>
+        Command.cases.Interrupt.make(
+          options?.turnId === undefined
+            ? { sessionId: id }
+            : { sessionId: id, turnId: TurnId.make(options.turnId) }
+        )
+      ),
     continue: (hostId, sessionId) =>
       onSession(hostId, sessionId, (id) => Command.cases.Continue.make({ sessionId: id })),
     startSession: (hostId, input) => {

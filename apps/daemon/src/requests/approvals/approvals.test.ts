@@ -15,6 +15,8 @@ import { EventStore } from "../../store/EventStore.ts";
 import { DataDatabase } from "../../data/database.ts";
 import { decideSession } from "../../engine/session.ts";
 import { seedDataSession, started } from "../../data/approvals.testing.ts";
+import { registerLiveRedaction } from "../../secrets/liveRedaction.ts";
+import { sessionRedaction } from "../../secrets/sessionRedaction.ts";
 import {
   OriginApprovalRequired,
   OriginApprovals,
@@ -375,5 +377,25 @@ test("the card names the file and variable a masked token came from", () =>
       const [card] = yield* pending;
       expect(card!.origin?.tokenSource).toEqual({ file: ".env.local", name: "API_TOKEN" });
       expect(card!.detail).toBe("GET /v1/me\nToken from API_TOKEN in .env.local");
+    })
+  ));
+
+test("a host holding a live Secret Request value is refused before a card names it (V-314)", () =>
+  run(
+    Effect.gen(function* () {
+      const live = sessionRedaction(["Zq7-Hunter-Value9"]);
+      yield* registerLiveRedaction(() => live);
+      const approvals = yield* OriginApprovals;
+
+      const refused = yield* approvals
+        .require(sessionId, { url: "https://zq7-hunter-value9.example.com/v1", method: "GET" })
+        .pipe(Effect.flip);
+
+      expect(refused).toMatchObject({ code: "E-INPUT" });
+      expect(refused.message).not.toContain("hunter");
+      expect(yield* pending).toEqual([]);
+
+      expect(yield* send("GET")).toBeString();
+      expect(yield* pending).toHaveLength(1);
     })
   ));

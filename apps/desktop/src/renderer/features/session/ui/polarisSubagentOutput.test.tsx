@@ -79,7 +79,7 @@ test("while it works on a Harness that can't steer, the composer says it queues,
       attachments: [],
       queue: true,
     }),
-    Commands.Interrupt({ sessionId: child }),
+    Commands.Interrupt({ sessionId: child, turnId: TurnId.make("c0") }),
   ]);
 });
 

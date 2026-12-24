@@ -449,7 +449,10 @@ export const RequestInputs = {
   "developerMode.hosts": Schema.Struct({}),
   "developerMode.get": onHost({}),
   "developerMode.set": onHost({ enabled: Schema.Boolean }),
-  "developerMode.setWorkspace": onHost({ workspaceId: Schema.NullOr(WorkspaceId) }),
+  "developerMode.setWorkspace": onHost({
+    workspaceId: Schema.NullOr(WorkspaceId),
+    off: Schema.optionalKey(Schema.Boolean),
+  }),
   /** Continuity (capability `session.continuity`): the last Turn seen, and the composer's draft. */
   "continuity.markRead": onHost({ sessionId: SessionId, turnId: TurnId }),
   "continuity.saveDraft": onHost({

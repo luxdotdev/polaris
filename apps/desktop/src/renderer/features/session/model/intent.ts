@@ -158,9 +158,19 @@ export const queuedCommand = (sessionId: SessionId, draft: Draft): Command | nul
   return Commands.SendTurn({ sessionId, prompt, attachments: draft.attachments });
 };
 
-/** Esc while Working interrupts the Turn in flight; otherwise it does nothing. */
-export const interruptCommand = (sessionId: SessionId, lastTurn: TurnStatus | null) =>
-  lastTurn === "working" ? Commands.Interrupt({ sessionId }) : null;
+/** The latest Turn as it shows; `id` is null while only the session's Working state is known. */
+export interface ShownTurn {
+  readonly id: TurnId | null;
+  readonly status: TurnStatus;
+}
+
+/** Interrupts `turnId` alone: the Host refuses if another Turn is in flight by then (ENG-1685). */
+export const interruptTurn = (sessionId: SessionId, turnId: TurnId | null) =>
+  Commands.Interrupt(turnId === null ? { sessionId } : { sessionId, turnId });
+
+/** Esc while Working interrupts the Turn on screen; otherwise it does nothing. */
+export const interruptCommand = (sessionId: SessionId, shown: ShownTurn | null) =>
+  shown?.status === "working" ? interruptTurn(sessionId, shown.id) : null;
 
 export const continueCommand = (sessionId: SessionId) => Commands.Continue({ sessionId });
 
