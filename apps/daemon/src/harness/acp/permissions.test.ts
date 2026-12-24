@@ -263,6 +263,9 @@ test.each([
   [FX, { title: "MCP: Polaris-Browser / CALL" }],
   [CURSOR, { title: "Invoke MCP tool" }],
   [COPILOT, { name: "call" }],
+  [COPILOT, { kind: "read", name: "browser_call" }],
+  [COPILOT, { name: "tool_use" }],
+  [COPILOT, { kind: "fetch", name: "tool_use", rawInput: { url: "https://example.test" } }],
 ] as const)("%s limits an ambiguous Browser request %j to one use", (harness, fields) => {
   const policy = permissionPolicy(
     harness,
@@ -275,6 +278,28 @@ test.each([
 
   expect(picked(policy.resolve(remember))).toBe("once");
   expect(policy.once).toBeNull();
+});
+
+test.each([
+  ["execute", { rawInput: { command: "bun test" } }],
+  ["edit", { content: [{ type: "diff", path: "/w/a.ts", oldText: "a", newText: "b" }] }],
+  ["read", { locations: [{ path: "/w/a.ts" }] }],
+] as const)("Copilot's own %s tool keeps its remembered Allow", (kind, fields) => {
+  const policy = permissionPolicy(
+    COPILOT,
+    "supervised",
+    {
+      sessionId: "s",
+      options: [ONCE, ALWAYS],
+      toolCall: { toolCallId: "c", name: "tool", kind, ...fields },
+    },
+    undefined,
+    INJECTED,
+    new BrowserApprovals()
+  );
+
+  expect(picked(policy.resolve(remember))).toBe("always");
+  expect(picked(policy.once)).toBe(kind === "read" ? "once" : undefined);
 });
 
 test("a distinct native tool keeps its remembered Allow", () => {
