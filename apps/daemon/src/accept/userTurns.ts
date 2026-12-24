@@ -1,6 +1,6 @@
 /**
- * An accept counts in user Turns (`Turn.userTurnNumber`): a Turn the Harness started by itself
- * continues the user Turn before it, and is committed with it.
+ * An accept counts in user Turns (`Turn.userTurnNumber`): a continuation is committed with
+ * the user Turn before it, even if Polaris took a separate checkpoint.
  */
 import { harnessTriggered, type Timestamp, type Turn } from "@polaris/protocol";
 import { userTurnNumber } from "../store/userTurns.ts";

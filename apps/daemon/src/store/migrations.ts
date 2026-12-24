@@ -12,7 +12,7 @@ import { SqliteMigrator } from "@effect/sql-sqlite-bun";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { backfillTurnFields } from "./turnFields.backfill.ts";
-import { backfillUserTurns } from "./userTurns.backfill.ts";
+import { backfillUserTurns, rebuildUserTurnNumbers } from "./userTurns.backfill.ts";
 import { addProvisionalSubagentReceipts, createSubagentReports } from "./subagentReports.ts";
 import { createSchedulesTable } from "../schedules/rows.ts";
 
@@ -335,6 +335,7 @@ export const migrations = SqliteMigrator.fromRecord({
   "0016_provisional_subagent_receipts": addProvisionalSubagentReceipts,
   "0017_pending_approvals_by_session": pendingApprovalsBySession,
   "0018_schedules": Effect.flatMap(SqlClient.SqlClient, createSchedulesTable),
+  "0019_user_turn_numbering": rebuildUserTurnNumbers,
 });
 
 export const MigrationsLayer = SqliteMigrator.layer({ loader: migrations });

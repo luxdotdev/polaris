@@ -6,14 +6,13 @@ import type { CurrentUserTurn, DomainEvent, Turn, TurnId } from "@polaris/protoc
 import { Predicate } from "effect";
 
 /**
- * The user Turn after a new Turn starts: a Turn the Harness started stays in the current one;
- * any other opens the next (the user's, or Polaris's for a Constellation), as does the first.
+ * A continuation stays in the current user Turn. The first Turn always opens a group.
  */
 export const userTurnAfter = (
   current: CurrentUserTurn | null,
-  turn: { readonly id: TurnId; readonly startedAt: string; readonly harnessStarted: boolean }
+  turn: { readonly id: TurnId; readonly startedAt: string; readonly continued: boolean }
 ): CurrentUserTurn =>
-  current !== null && turn.harnessStarted
+  current !== null && turn.continued
     ? current
     : { turnId: turn.id, number: (current?.number ?? 0) + 1, startedAt: turn.startedAt };
 

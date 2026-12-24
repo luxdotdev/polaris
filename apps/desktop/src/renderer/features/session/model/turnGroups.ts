@@ -1,19 +1,12 @@
 /**
  * Turns as the Desktop App shows them (owner, 2026-10-19): a Turn runs from one user
  * message to the next, so a Turn the Harness started itself (background tasks reported)
- * folds into the Turn before it. The Daemon's Turns, checkpoints and events are unchanged;
- * only the UI groups them. A Harness-started Turn with no Turn before it stands alone.
+ * folds into the Turn before it, as do Subagent reports and idle compaction. A continuation
+ * with no Turn before it stands alone. Grouping does not change checkpoints.
  */
-import {
-  harnessTriggered,
-  type Turn,
-  type TurnId,
-  type TurnItem,
-  TurnTrigger,
-} from "@polaris/protocol";
+import { continuesUserTurn, type TurnId, type TurnItem } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { TurnView } from "../../../store/sessionModel.ts";
-import { isIdleCompaction } from "./idleCompaction.ts";
 import { completedItemView, turnOutput } from "./items.ts";
 
 /** One Turn as the UI shows it: the user's Turn, then each Turn the Harness started after it. */
@@ -32,13 +25,7 @@ export interface TurnSpan {
   readonly last: TurnId;
 }
 
-/** Polaris delivered Subagent reports at the Turn boundary (ADR 0143): it folds like a Harness's. */
-const subagentsReported = (turn: Turn) =>
-  turn.trigger != null && TurnTrigger.guards.SubagentsReported(turn.trigger);
-
-/** A Turn the Harness began on its own (`harnessTriggered`), Subagent reports', or idle compaction's. */
-export const harnessStarted = (turn: Turn): boolean =>
-  harnessTriggered(turn.trigger) || subagentsReported(turn) || isIdleCompaction(turn);
+export { continuesUserTurn as harnessStarted };
 
 /** Whether two groups hold the same Turn views, in order: a cached row or tick still stands. */
 export const sameViews = (a: ReadonlyArray<TurnView>, b: ReadonlyArray<TurnView>) =>
@@ -61,7 +48,7 @@ export const groupTurns = (views: ReadonlyArray<TurnView>): ReadonlyArray<TurnGr
   for (const view of views) {
     const open = groups.at(-1);
 
-    if (open !== undefined && harnessStarted(view.turn)) open.views.push(view);
+    if (open !== undefined && continuesUserTurn(view.turn)) open.views.push(view);
     else {
       const number = view.turn.userTurnNumber ?? base + groups.length + 1;
 
@@ -81,7 +68,7 @@ export const groupTurns = (views: ReadonlyArray<TurnView>): ReadonlyArray<TurnGr
 export const continuesOlder = (views: ReadonlyArray<TurnView>): boolean => {
   const first = views[0]?.turn;
 
-  return first !== undefined && first.index > 0 && harnessStarted(first);
+  return first !== undefined && first.index > 0 && continuesUserTurn(first);
 };
 
 /** The group a Turn is in, by any of its Turns' ids. */

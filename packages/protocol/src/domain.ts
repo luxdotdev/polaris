@@ -353,7 +353,7 @@ export class Turn extends Schema.Class<Turn>("Turn")({
   trigger: optionalNullable(TurnTrigger),
   /**
    * One-based number of the user Turn it belongs to (capability `session.user-turns`): a Turn
-   * with a `trigger` keeps the number of the Turn before it, and a session's first Turn is 1.
+   * that `continuesUserTurn` keeps the number before it, and a session's first Turn is 1.
    */
   userTurnNumber: optionalNullable(Schema.Int),
   /**

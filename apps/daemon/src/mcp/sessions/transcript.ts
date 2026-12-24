@@ -1,5 +1,5 @@
 /** A session's recent Turns as compact text for another agent to read (`read_worker`). */
-import { harnessTriggered, placeItem, type Turn, type TurnItem } from "@polaris/protocol";
+import { continuesUserTurn, placeItem, type Turn, type TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
 import { userTurnNumber } from "../../store/userTurns.ts";
 
@@ -58,7 +58,7 @@ export type Numbering = "user" | "every";
 
 const heading = (turn: Turn, numbering: Numbering) => {
   if (numbering === "every") return `## Turn ${turn.index + 1}`;
-  const continued = harnessTriggered(turn.trigger) && turn.index > 0 ? " (continued)" : "";
+  const continued = continuesUserTurn(turn) && turn.index > 0 ? " (continued)" : "";
 
   return `## Turn ${userTurnNumber(turn)}${continued}`;
 };
