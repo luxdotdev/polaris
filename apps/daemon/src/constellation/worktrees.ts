@@ -257,15 +257,17 @@ const reservePlacement = Effect.fnUntraced(function* (
   calculated: PreparedWorktree,
   absent: boolean
 ) {
+  // Only this Task's own placement passes its flags on: another's stays the other's to clean (V-12).
   const same = (yield* storage.placements).filter(
     (p) =>
-      samePath(p.prepared.worktree, calculated.worktree) && p.prepared.branch === calculated.branch
+      p.prepared.branch === calculated.branch &&
+      samePath(p.prepared.worktree, calculated.worktree) &&
+      !otherTask(request, p.request)
   );
 
   // A removed placement's record ends with it (V-9), unless Polaris makes its worktree again here.
   const previous =
-    same.find((p) => !p.removed) ??
-    (absent ? same.find((p) => p.prepared.managed && !otherTask(request, p.request)) : undefined);
+    same.find((p) => !p.removed) ?? (absent ? same.find((p) => p.prepared.managed) : undefined);
 
   const prepared =
     previous === undefined
