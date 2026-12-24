@@ -321,13 +321,15 @@ describe("two sessions in one checkout", () => {
   });
 
   it("paths with spaces, quotes and other alphabets are matched", async () => {
+    // Windows allows no double quote in a file name.
+    const pear = process.platform === "win32" ? "a 'pear' tree/über.ts" : 'a "pear" tree/über.ts';
     const { mine, theirs } = await two();
-    await mine.create('a "pear" tree/über.ts', "mine\n");
+    await mine.create(pear, "mine\n");
     await theirs.create("梅 plum.ts", "theirs\n");
     await mine.end();
 
     expect(await mine.panel()).toMatchObject({
-      files: { 'a "pear" tree/über.ts': ["+mine"] },
+      files: { [pear]: ["+mine"] },
       others: { "梅 plum.ts": ["Water the plums"] },
     });
   });
