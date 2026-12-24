@@ -194,7 +194,6 @@ const REFUSED: ReadonlyArray<readonly [string, Record<string, Schema.Json>, stri
     { sandbox: { type: "readOnly", networkAccess: true } },
     "with network access",
   ],
-  ["a readOnly without networkAccess", { sandbox: { type: "readOnly" } }, "with network access"],
 ];
 
 const ROLES = [
@@ -226,13 +225,11 @@ for (const [role, kind, thread, reason, options] of cases)
   );
 
 /** What Codex says of the active profile, given the one Polaris asked for (ENG-1770, V-501). */
-const OTHER_PROFILES: ReadonlyArray<readonly [string, (asked: string) => Schema.Json | undefined]> =
-  [
-    ["no active profile", () => undefined],
-    ["a null active profile", () => null],
-    ["another active profile", () => ({ id: "users_own", extends: null })],
-    ["its profile extending another", (asked) => ({ id: asked, extends: "users_own" })],
-  ];
+const OTHER_PROFILES: ReadonlyArray<readonly [string, (asked: string) => Schema.Json]> = [
+  ["a null active profile", () => null],
+  ["another active profile", () => ({ id: "users_own", extends: null })],
+  ["its profile extending another", (asked) => ({ id: asked, extends: "users_own" })],
+];
 
 for (const resumeCursor of [undefined, THREAD])
   for (const [kind, active] of OTHER_PROFILES)
@@ -244,12 +241,11 @@ for (const resumeCursor of [undefined, THREAD])
             return scripted(() => {})(request, conn);
 
           const { config } = Schema.decodeUnknownSync(StartedConfig)(request.params);
-          const profile = active(config.default_permissions);
 
           return conn.reply({
             thread: { id: THREAD },
             sandbox: READ_ONLY_SANDBOX,
-            ...(profile === undefined ? undefined : { activePermissionProfile: profile }),
+            activePermissionProfile: active(config.default_permissions),
           });
         };
 
@@ -262,6 +258,24 @@ for (const resumeCursor of [undefined, THREAD])
         expect(failure).toContain("permission profile");
       }
     );
+
+for (const resumeCursor of [undefined, THREAD])
+  posixTest("the permission profile's Windows form is unverified (ENG-296)")(
+    `a read-only thread ${resumeCursor === undefined ? "starts" : "resumes"} on an older Codex that reports neither network access nor a profile (V-501)`,
+    async () => {
+      const older: Handler = (request, conn) =>
+        request.method === "thread/start" || request.method === "thread/resume"
+          ? conn.reply({ thread: { id: THREAD }, sandbox: { type: "readOnly" } })
+          : scripted(() => {})(request, conn);
+
+      const failure = await withSession(older, () => Effect.void, {
+        readOnly: true,
+        ...(resumeCursor === undefined ? undefined : { resumeCursor }),
+      }).then(() => null, String);
+
+      expect(failure).toBeNull();
+    }
+  );
 
 test("a read-only thread doesn't start when Codex can't say which MCP servers it would run", async () => {
   const silent: Handler = (request, conn) =>

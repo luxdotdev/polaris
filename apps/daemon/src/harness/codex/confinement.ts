@@ -84,8 +84,9 @@ const CHECK_CONFIG =
   "Check the Codex config of this checkout and of this user for permission overrides.";
 
 /**
- * Why a started thread isn't held as `asked`, or null; what Codex doesn't say counts as a
- * difference. A thread still loaded elsewhere keeps the profile it had, so it differs too.
+ * Why a started thread isn't held as `asked`, or null. Codex must name its sandbox; an older one
+ * that leaves out network access or the active profile passes, but a null profile is a report of
+ * none. A thread still loaded elsewhere keeps the profile it had, so it differs too.
  */
 export const confinementRefusal = (
   asked: Pick<ThreadSandboxing, "role" | "config">,
@@ -100,11 +101,10 @@ export const confinementRefusal = (
   if (sandbox.type !== READ_ONLY)
     return `Codex started ${thread} with a ${sandbox.type} sandbox, so it was closed. ${CHECK_CONFIG}`;
 
-  if (sandbox.networkAccess !== false)
-    return `Codex started ${thread} with network access, or didn't say it has none, so it was closed. ${CHECK_CONFIG}`;
+  if (sandbox.networkAccess !== undefined && sandbox.networkAccess !== false)
+    return `Codex started ${thread} with network access, so it was closed. ${CHECK_CONFIG}`;
 
-  if (active === undefined)
-    return `Codex didn't say which permission profile ${thread} has, so it was closed. Update Codex and try again.`;
+  if (active === undefined) return null;
 
   return active?.id === asked.config.default_permissions && (active.extends ?? null) === null
     ? null
