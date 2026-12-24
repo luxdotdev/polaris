@@ -151,14 +151,69 @@ export const DataValue = Schema.Union([
 
 export type DataValue = typeof DataValue.Type;
 
+const [QUOTE, BACKSLASH] = [0x22, 0x5c];
+
+/** For each index, where a string whose text has reached it closes; -1 when it never does. */
+const closings = (text: string) => {
+  const ends = new Int32Array(text.length + 2).fill(-1);
+
+  for (let i = text.length - 1; i >= 0; i--) {
+    const code = text.charCodeAt(i);
+    ends[i] = code === QUOTE ? i : ends[i + (code === BACKSLASH ? 2 : 1)]!;
+  }
+
+  return ends;
+};
+
+/**
+ * Replaces each quoted string, quotes included, for which `replace` gives a text and how far it
+ * reaches. A string may open at any quote, an escaped one too, as a regular expression would try;
+ * strings that share an end are asked about once, so a run of escaped quotes stays linear (V-524).
+ */
+export const replaceJsonStrings = (
+  text: string,
+  replace: (
+    quoted: string,
+    end: number,
+    stringAt: (start: number) => string | undefined
+  ) => { readonly text: string; readonly end: number } | undefined
+): string => {
+  if (!text.includes('"')) return text;
+  const ends = closings(text);
+  const asked = new Set<number>();
+  let out = "";
+  let done = 0;
+
+  const stringAt = (start: number) => {
+    const close = text.charCodeAt(start) === QUOTE ? ends[start + 1]! : -1;
+
+    return close === -1 ? undefined : text.slice(start, close + 1);
+  };
+
+  for (let at = text.indexOf('"'); at !== -1; at = text.indexOf('"', at + 1)) {
+    const close = ends[at + 1]!;
+
+    if (at < done || close === -1 || asked.has(close)) continue;
+    asked.add(close);
+    const found = replace(text.slice(at, close + 1), close + 1, stringAt);
+
+    if (found === undefined) continue;
+    out += text.slice(done, at) + found.text;
+    done = found.end;
+  }
+
+  return out + text.slice(done);
+};
+
 /** Decode only string tokens: parsing the whole document rounds database numeric lexemes. */
 const scrubJsonText = (text: string, known: ReadonlyArray<Redacted.Redacted<string>>): string =>
-  text.replace(/"(?:\\.|[^"\\])*"/g, (token) =>
-    Option.match(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))(token), {
+  replaceJsonStrings(text, (token, end) => ({
+    end,
+    text: Option.match(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))(token), {
       onNone: () => scrubCredentials(token, known),
       onSome: (value) => JSON.stringify(scrubCredentials(value, known)),
-    })
-  );
+    }),
+  }));
 
 /** Apply known credentials to every string value, regardless of the column name. */
 export const scrubDataValue = (

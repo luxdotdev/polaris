@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Array as Arrays, Match, Schema, Predicate, Redacted } from "effect";
 import {
   DataValueTags,
+  replaceJsonStrings,
   scrubCredentials,
   scrubDataValue,
   SchemaTree,
@@ -85,6 +86,27 @@ const isSensitive = (key: string, known: Known) => {
 const jsonText = (text: string, known: Known) =>
   maskJsonCredentials(text, (key) => isSensitive(key, known));
 
+const SEPARATOR = /\s*:\s*/y;
+
+/** `"key": "value"` pairs under a credential key, masked in text that may be cut or invalid JSON. */
+const maskPairs = (text: string) =>
+  replaceJsonStrings(text, (key, end, stringAt) => {
+    SEPARATOR.lastIndex = end;
+    const separator = SEPARATOR.exec(text)?.[0];
+    const value = separator === undefined ? undefined : stringAt(end + separator.length);
+
+    if (value === undefined) return undefined;
+
+    const masked = credentialHead(
+      Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key)
+    );
+
+    return {
+      text: `${key}${separator}${masked ? '"[redacted]"' : value}`,
+      end: end + separator!.length + value.length,
+    };
+  });
+
 type DataCell = Schema.Json;
 
 export const dataValue = (
@@ -102,17 +124,7 @@ export const dataValue = (
       Match.tag("BigInt", "Numeric", (v) => clip(safeDataText(v.value, known))),
       Match.tag("Timestamp", (v) => clip(safeDataText(v.iso, known))),
       Match.tag("Truncated", (v) => clip(safeDataText(v.preview, known))),
-      Match.tag("Json", (v) =>
-        clip(
-          safeDataText(jsonText(v.text, known), known).replace(
-            /("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g,
-            (entry, key: string, separator: string) =>
-              credentialHead(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key))
-                ? `${key}${separator}"[redacted]"`
-                : entry
-          )
-        )
-      ),
+      Match.tag("Json", (v) => clip(maskPairs(safeDataText(jsonText(v.text, known), known)))),
       Match.exhaustive
     );
 

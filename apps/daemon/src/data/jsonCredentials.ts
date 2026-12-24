@@ -1,4 +1,5 @@
 /** Values under credential keys in a JSON document, masked whatever their type (ENG-1446). */
+import { replaceJsonStrings } from "@polaris/protocol";
 import { Array as Arrays, Option, Predicate, Schema } from "effect";
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
@@ -27,8 +28,7 @@ const masked = (value: Schema.Json, isKey: (key: string) => boolean): Schema.Jso
   );
 };
 
-/** A key with a string or bare value, for text that isn't valid JSON. */
-const KEYED = /("(?:\\.|[^"\\])*")\s*:/gs;
+const COLON = /\s*:/y;
 
 const parseString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
 
@@ -44,8 +44,21 @@ const decodedKey = (quoted: string) =>
       )
   );
 
-const keyed = (text: string, isKey: (key: string) => boolean) =>
-  [...text.matchAll(KEYED)].some((match) => isKey(decodedKey(match[1]!)));
+/** Whether a `"key"` before a colon is a credential's, for text that isn't valid JSON too. */
+const keyed = (text: string, isKey: (key: string) => boolean) => {
+  let found = false;
+
+  replaceJsonStrings(text, (quoted, end) => {
+    COLON.lastIndex = end;
+
+    if (found || !COLON.test(text)) return undefined;
+    found = isKey(decodedKey(quoted));
+
+    return { text: quoted, end };
+  });
+
+  return found;
+};
 
 /**
  * `text` with every value under a key `isKey` accepts replaced by `"[redacted]"`. Text with such a
