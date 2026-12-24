@@ -358,7 +358,7 @@ const flatClaim = {
   ],
   notDone: [],
   followups: [],
-  questions: [{ id: "q", to: "lead", text: "Which base?", blocking: false }],
+  questions: [{ id: "q1", to: "lead", text: "Which base?", blocking: false }],
   outsideArea: [],
   decisions: [],
   summary: "Done.",
@@ -497,7 +497,7 @@ test("answer resolves the short Task and handover resolves the requested model",
   const fake = fakeCommands();
   const tools = constellationTools(leadBinding, fake.commands);
   await invoke(tools, "answer", {
-    action: FriendlyAnswer.cases.Question.make({ task: "A1", questionId: "q", text: "Use main" }),
+    action: FriendlyAnswer.cases.Question.make({ task: "A1", questionId: "q1", text: "Use main" }),
   });
   await invoke(tools, "set_state", {
     action: SetConstellationStateAction.cases.HandOver.make({
@@ -508,7 +508,7 @@ test("answer resolves the short Task and handover resolves the requested model",
   });
   expect(fake.references).toEqual(["attempt:A1", "model:Sol"]);
   expect(fake.calls[0]?.command).toMatchObject({
-    action: { attemptId: "attempt-A1", questionId: "q", text: "Use main" },
+    action: { attemptId: "attempt-A1", questionId: "q1", text: "Use main" },
   });
   expect(fake.calls[1]?.command).toMatchObject({ action: { selection: { model: "model-Sol" } } });
 });

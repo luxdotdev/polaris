@@ -7,6 +7,7 @@ import type { ProtectTransfer } from "../../store/EventStore.ts";
 import { type LeadNames, loopNotificationLine } from "../loop/format.ts";
 import { loopNotificationSources } from "../taskSources.ts";
 import { constellationName } from "../statusPrivacy.ts";
+import { plainQuestionId } from "../plan.ts";
 import { notificationLine } from "./format.ts";
 
 export const PRIVATE_RESULT_WITHHELD =
@@ -99,14 +100,22 @@ export const notificationSources = (
     return author === undefined ? undefined : [author.sessionId];
   };
 
+  /** An older question's id is text its worker chose (V-81). */
+  const idHasText = (id: string) => !plainQuestionId(id);
+
   return Match.value(notification.item).pipe(
-    Match.tag("QuestionAnswered", (i) =>
-      i.text.trim() === "" ? [] : record.operatorSources.get(notification.id)
-    ),
+    Match.tag("QuestionAnswered", (i) => {
+      const asker = fromWorker(i.attemptId, idHasText(i.questionId));
+      const teller = i.text.trim() === "" ? [] : record.operatorSources.get(notification.id);
+
+      return asker === undefined || teller === undefined ? undefined : [...asker, ...teller];
+    }),
     Match.tag("OperatorMessage", (i) =>
       i.text.trim() === "" ? [] : record.operatorSources.get(i.messageId)
     ),
-    Match.tag("Question", (i) => fromWorker(i.attemptId, i.question.text.trim() !== "")),
+    Match.tag("Question", (i) =>
+      fromWorker(i.attemptId, i.question.text.trim() !== "" || idHasText(i.question.id))
+    ),
     Match.tag("Blocked", (i) => fromWorker(i.attemptId, i.reason.trim() !== "")),
     Match.tag("Proposal", (i) => fromWorker(i.attemptId, record.proposals.has(i.proposalId))),
     Match.tag("Settled", (i) => {

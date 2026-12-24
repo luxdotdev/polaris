@@ -51,7 +51,7 @@ const message = (text: string) =>
 const answer = (text: string) =>
   C.Answer.make({
     constellationId: CID,
-    action: AnswerAction.cases.Question.make({ attemptId, questionId: "base", text }),
+    action: AnswerAction.cases.Question.make({ attemptId, questionId: "q1", text }),
   });
 
 const asked = apply(dispatched(), ask("Which base?"), ctx({ binding: worker }));

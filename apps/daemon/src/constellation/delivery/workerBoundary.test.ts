@@ -45,7 +45,7 @@ const ask = C.WorkerAsk.make({
   constellationId: CID,
   attemptId,
   question: new ConstellationQuestion({
-    id: "base",
+    id: "q1",
     to: "lead",
     text: "Which base should I use?",
     blocking: true,
@@ -56,7 +56,7 @@ const answer = C.Answer.make({
   constellationId: CID,
   action: AnswerAction.cases.Question.make({
     attemptId,
-    questionId: "base",
+    questionId: "q1",
     text: "Use the integration branch instead.",
   }),
 });
@@ -347,7 +347,7 @@ test("an open worker question returns in the Lead's next digest after a Daemon r
         yield* awaitDelivery(asked.sequence);
         const snapshot = (yield* store.model).constellations.get(CID)!;
         expect(snapshot.graph.pendingNotifications).toEqual([]);
-        expect(snapshot.graph.openQuestions.map((q) => q.question.id)).toEqual(["base"]);
+        expect(snapshot.graph.openQuestions.map((q) => q.question.id)).toEqual(["q1"]);
         expect(snapshot.digests).toHaveLength(1);
         expect(before.turns).toEqual([]);
         const cut = (yield* store.model).sessions.get(LEAD)!.turns.at(-1)!;
@@ -377,7 +377,7 @@ test("an open worker question returns in the Lead's next digest after a Daemon r
           notifications.map((n) =>
             Predicate.isTagged(n.item, "Question") ? n.item.question.id : null
           )
-        ).toEqual(["base"]);
+        ).toEqual(["q1"]);
 
         // The continued Turn is the old one; the question should arrive in a new digest.
         yield* signal(LEAD, { type: "turn.continue" });
@@ -393,13 +393,13 @@ test("an open worker question returns in the Lead's next digest after a Daemon r
           received[0]?.id
         );
         expect(received[0]?.prompt).toContain(
-          "A asks lead (questionId base, blocking): Which base should I use?"
+          "A asks lead (questionId q1, blocking): Which base should I use?"
         );
         expect(
           (yield* store.model).constellations
             .get(CID)!
             .graph.openQuestions.map((q) => q.question.id)
-        ).toEqual(["base"]);
+        ).toEqual(["q1"]);
         const page = yield* readLogbook(store, lead, { constellationId: CID, taskId: A });
         expect(page.entries.filter((e) => Predicate.isTagged(e, "Question"))).toHaveLength(1);
         yield* graphs.command(lead, CommandId.make("answer-after-restart"), answer);

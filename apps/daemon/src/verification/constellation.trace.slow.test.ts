@@ -123,7 +123,7 @@ test("complete committed trace includes questions, send-back, recovery, delivery
       constellationId: CID,
       attemptId: draft().id,
       question: new ConstellationQuestion({
-        id: "q",
+        id: "q1",
         to: "user",
         text: "Which base?",
         blocking: true,
@@ -136,7 +136,7 @@ test("complete committed trace includes questions, send-back, recovery, delivery
       constellationId: CID,
       action: AnswerAction.cases.Question.make({
         attemptId: draft().id,
-        questionId: "q",
+        questionId: "q1",
         text: "main",
       }),
     })
