@@ -296,6 +296,96 @@ test("a SQLite read with unavailable source columns hides even plain agent resul
     })
   ));
 
+const CATALOG_READS = [
+  {
+    sql: `SELECT id, c.email, l.total FROM read_catalog c JOIN read_labels l USING (id)`,
+    row: [7, "a@example.test", 40],
+  },
+  {
+    sql: `SELECT id, c.email, l.total FROM read_catalog c NATURAL JOIN read_labels l`,
+    row: [7, "a@example.test", 40],
+  },
+  {
+    sql: `SELECT c.id + 1 AS next_id, 'x' AS label, 1 AS one, length(email) AS size,
+        coalesce(name, '') AS item_name, coalesce(recovery_code, '') AS internal_name,
+        length(recovery_code) AS internal_size, l.total * 2 AS doubled
+      FROM read_catalog c JOIN read_labels l ON c.id = l.id`,
+    row: [8, "x", 1, 14, "", "[redacted]", "[redacted]", 80],
+  },
+  {
+    sql: `SELECT count(*) > 0 AS has_rows, count(DISTINCT email) AS addresses,
+        min(email) AS first_address, max(email) AS last_address,
+        count(DISTINCT recovery_code) AS internal_count, min(recovery_code) AS internal_min
+      FROM read_catalog`,
+    row: [1, 1, "a@example.test", "a@example.test", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT date(created_at) AS day, strftime('%Y-%m', created_at) AS month,
+        date(recovery_code) AS internal_day, strftime('%Y-%m', recovery_code) AS internal_month
+      FROM read_catalog`,
+    row: ["2026-01-02", "2026-01", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT CASE WHEN id > 0 THEN 'yes' ELSE 'no' END AS enabled,
+        CASE WHEN id BETWEEN 1 AND 9 AND email LIKE '%@example.test' THEN CAST(id AS TEXT) END AS display,
+        CASE WHEN recovery_code IS NOT NULL THEN 'yes' ELSE 'no' END AS internal_enabled,
+        CAST(recovery_code AS TEXT) AS internal_display
+      FROM read_catalog`,
+    row: ["yes", "7", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT row_number() OVER (ORDER BY id) AS position, max(id) OVER () AS last_id,
+        row_number() OVER (PARTITION BY recovery_code ORDER BY id) AS internal_position
+      FROM read_catalog`,
+    row: [1, 7, "[redacted]"],
+  },
+  {
+    sql: `SELECT (SELECT count(*) FROM read_labels l WHERE l.id = c.id) AS matches,
+        EXISTS (SELECT 1 FROM read_labels l WHERE l.id = c.id) AS has_label,
+        (SELECT count(*) FROM read_labels l WHERE l.id = c.id AND c.recovery_code IS NOT NULL) AS internal_matches,
+        EXISTS (SELECT 1 FROM read_labels l WHERE l.id = c.id AND c.recovery_code IS NOT NULL) AS internal_label
+      FROM read_catalog c`,
+    row: [1, 1, "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT rowid AS row_key, email, recovery_code AS internal_value FROM read_catalog`,
+    row: [1, "a@example.test", "[redacted]"],
+  },
+  {
+    sql: `SELECT name, type FROM pragma_table_info('read_catalog') WHERE name = 'email'`,
+    row: ["email", "TEXT"],
+  },
+];
+
+test("SQLite agent reads show proved expressions and metadata in a mixed-sensitivity catalog (ENG-1643)", () =>
+  withApp((queries, file) =>
+    Effect.gen(function* () {
+      {
+        using db = new Database(file);
+        db.exec(`CREATE TABLE read_catalog(id INTEGER, email TEXT, name TEXT, created_at TEXT, recovery_code TEXT);
+          INSERT INTO read_catalog VALUES (7, 'a@example.test', NULL, '2026-01-02', '2026-02-08');
+          CREATE TABLE read_labels(id INTEGER, total INTEGER);
+          INSERT INTO read_labels VALUES (7, 40);`);
+      }
+
+      for (const { sql, row } of CATALOG_READS) {
+        const result = yield* queries.query({ ...agent, sql });
+        expect(result, sql).toMatchObject({ rows: [row], credentialsHidden: true });
+      }
+
+      const plan = yield* queries.query({
+        ...agent,
+        sql: "EXPLAIN QUERY PLAN SELECT email FROM read_catalog WHERE id = 7",
+      });
+
+      expect(plan.credentialsHidden).toBe(true);
+      expect(plan.rows).toEqual([
+        [expect.any(Number), 0, expect.any(Number), expect.stringContaining("read_catalog")],
+      ]);
+      expect(plan.hiddenNote).toBeUndefined();
+    })
+  ));
+
 test("an agent's read hides a credential behind a union, an alias or a view; the user's own doesn't (V-310)", () =>
   withApp((queries, file) =>
     Effect.gen(function* () {
@@ -334,7 +424,7 @@ test("an agent's read hides a credential behind a union, an alias or a view; the
 
       const computed = yield* queries.query({
         ...agent,
-        sql: "SELECT id, length(email) AS size FROM users",
+        sql: "SELECT id, unicode(email) AS first_code FROM users",
       });
 
       expect(computed.rows).toEqual([[1, "[redacted]"]]);

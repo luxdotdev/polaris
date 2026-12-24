@@ -117,14 +117,15 @@ lists the tables it touched. PostgreSQL: the locks it holds (`pg_locks`), which 
 functions, and each result column's origin (table OID and attribute number). MySQL and SQLite: the
 tables and views the statement names, since neither driver gives a column's original name.
 On MySQL and SQLite, as soon as the read can reach a credential, a result is shown only if
-`readOrigins.ts` traces its position and name to a listed, safe column. It follows references
-within each SELECT's own sources, including derived tables, CTEs and readable views. A wildcard
-uses the catalog's column order. A set operation needs a safe origin at that position in every
-arm. Unmodeled expressions and sources are hidden; the result asks for direct column references.
-A short list of built-ins with traced inputs and `count(*)` still show. If the result width disagrees,
-every column is hidden. Reads that
-cannot reach a credential are unchanged. When the tables can't be listed, MySQL and SQLite
-hide everything, and PostgreSQL shows only a plain column of a table (not of a view) under its own name.
+`readOrigins.ts` proves its position, name and inputs. It follows listed columns through derived tables,
+CTEs and readable views. A wildcard uses catalog order; a set operation needs a proof in every arm.
+For an expression, `readExpression.ts` checks every reference and accepts only modeled literals,
+operators, syntax and built-ins. A scalar subquery must also prove its own inputs and predicates.
+`USING` and `NATURAL` joins prove a merged column on both sides; an unqualified `*` over a merged join
+is not expanded. Unmodeled projections stay hidden, and a width mismatch hides all columns.
+SQLite query plans and modeled table-info metadata don't read row values. Reads that cannot reach a
+credential are unchanged. If tables can't be listed, MySQL and SQLite hide data columns, and PostgreSQL
+shows only a plain column of a table (not of a view) under its own name.
 
 A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
 hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a
@@ -230,9 +231,10 @@ constraints, policies, rules and expression indexes cannot call user functions e
 with triggers is **not previewed**. Its card says "Not previewed: this table has triggers", shows
 SQL and scrubbed parameters, and offers "Run without preview". MySQL checks the tables reached
 through trigger chains too: every inspected table must use InnoDB and stay in the approved
-database. MySQL omits triggers from the catalog when the login cannot see them. The Daemon requires
-proof of a direct `TRIGGER` grant on each inspected table; grants through roles are not inferred.
-Routine calls and uninspectable dependencies fail closed (at most 100 tables).
+database. MySQL omits triggers from the catalog when the login cannot see them. If the Daemon can't
+prove a direct `TRIGGER` grant or can't read the grants, it skips the dry run and explains why on the
+card. An approval that was based on a preview cannot run without one. Visible trigger bodies are still
+checked; routine calls and invalid dependencies fail closed (at most 100 tables).
 
 A safe preview runs in a writable transaction and rolls back before opening a card through the
 Session machine. The card shows scrubbed parameters and up to 20 before/after rows in a 16,000

@@ -171,6 +171,30 @@ test("SQLite's own identifier rules decide what a name is (V-310)", () => {
   ]);
 });
 
+test("SQLite never proves a quoted name by treating it as a string", () => {
+  const sql = 'SELECT "unresolved" AS label FROM users';
+
+  expect(hiddenColumns(sql, columns("label"), { engine: "sqlite" }, CATALOG)).toEqual([true]);
+});
+
+test("SQLite row identity inherits the visibility of its integer primary key", () => {
+  const catalog = {
+    relations: [
+      {
+        name: "users",
+        columns: columns("password"),
+        rowid: true,
+        rowidKey: "password",
+        rowidLabel: "password",
+      },
+    ],
+  };
+
+  expect(
+    hiddenColumns("SELECT rowid AS id FROM users", columns("id"), { engine: "sqlite" }, catalog)
+  ).toEqual([true]);
+});
+
 test("a statement that can't be split into tokens hides every column", () => {
   expect(hidden("SELECT 'open FROM orders", "status")).toEqual([true]);
 });

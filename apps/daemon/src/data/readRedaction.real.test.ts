@@ -37,6 +37,8 @@ const ENGINE_SETUP = {
   ],
   mysql: [
     ...SETUP,
+    "CREATE TABLE rr_catalog (id int PRIMARY KEY, email varchar(50), name varchar(30), created_at date, recovery_code varchar(30))",
+    "INSERT INTO rr_catalog VALUES (1, 'a@example.test', NULL, '2026-01-02', '2026-02-08')",
     `CREATE FUNCTION rr_reads() RETURNS varchar(50) DETERMINISTIC READS SQL DATA
       SQL SECURITY INVOKER RETURN (SELECT password FROM rr_users LIMIT 1)`,
     `CREATE FUNCTION rr_unmarked() RETURNS varchar(50) DETERMINISTIC NO SQL
@@ -74,6 +76,7 @@ const ENGINE_DROP = {
     (name) => `DROP MATERIALIZED VIEW IF EXISTS ${name}`
   ),
   mysql: [
+    "DROP TABLE IF EXISTS rr_catalog",
     "DROP PROCEDURE IF EXISTS rr_copies",
     ...["rr_unmarked", "rr_nested", "rr_by_view", "rr_by_procedure", "rr_paid"].map(
       (name) => `DROP FUNCTION IF EXISTS ${name}`
@@ -246,6 +249,75 @@ const MYSQL_VISIBLE: typeof VISIBLE = [
   ["SELECT 'literal' AS label, IF(NOW() IS NULL, 'no', 'yes') AS clock", [["literal", "yes"]]],
 ];
 
+const MYSQL_COMPAT: ReadonlyArray<{
+  sql: string;
+  hidden: boolean[];
+  row: DataValue[];
+}> = [
+  {
+    sql: "SELECT id, c.email, o.total FROM rr_catalog c JOIN rr_orders o USING (id)",
+    hidden: [false, false, false],
+    row: [1, "a@example.test", 40],
+  },
+  {
+    sql: "SELECT id, c.email, o.total FROM rr_catalog c NATURAL JOIN rr_orders o",
+    hidden: [false, false, false],
+    row: [1, "a@example.test", 40],
+  },
+  {
+    sql: `SELECT CAST(c.id + 1 AS CHAR) AS next_id, CAST(o.total * 2 AS CHAR) AS doubled,
+        'x' AS label, coalesce(name, '') AS item_name, CAST(length(email) AS CHAR) AS size,
+        coalesce(recovery_code, '') AS internal_name, CAST(length(recovery_code) AS CHAR) AS internal_size
+      FROM rr_catalog c JOIN rr_orders o ON c.id = o.id`,
+    hidden: [false, false, false, false, false, true, true],
+    row: ["2", "80", "x", "", "14", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT CAST(count(*) > 0 AS CHAR) AS has_rows, CAST(count(DISTINCT email) AS CHAR) AS addresses,
+        min(email) AS first_address, max(email) AS last_address,
+        CAST(count(DISTINCT recovery_code) AS CHAR) AS internal_count, max(recovery_code) AS internal_max
+      FROM rr_catalog`,
+    hidden: [false, false, false, false, true, true],
+    row: ["1", "1", "a@example.test", "a@example.test", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT date(created_at) AS published_day, date_format(created_at, '%Y-%m') AS published_month,
+        CASE WHEN NOW() IS NOT NULL THEN 'yes' ELSE 'no' END AS clock,
+        date(recovery_code) AS internal_day, date_format(recovery_code, '%Y-%m') AS internal_month
+      FROM rr_catalog`,
+    hidden: [false, false, false, true, true],
+    row: ["2026-01-02", "2026-01", "yes", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT CASE WHEN id > 0 THEN 'yes' ELSE 'no' END AS enabled,
+        CASE WHEN id IN (1, 2) THEN upper(email) END AS display,
+        CASE WHEN recovery_code IS NOT NULL THEN 'yes' ELSE 'no' END AS internal_enabled,
+        CAST(recovery_code AS CHAR) AS internal_display
+      FROM rr_catalog`,
+    hidden: [false, false, true, true],
+    row: ["yes", "A@EXAMPLE.TEST", "[redacted]", "[redacted]"],
+  },
+  {
+    sql: `SELECT CAST(row_number() OVER (ORDER BY id) AS CHAR) AS ordinal,
+        CAST(max(id) OVER () AS CHAR) AS last_id,
+        CAST(row_number() OVER (ORDER BY recovery_code) AS CHAR) AS internal_ordinal
+      FROM rr_catalog`,
+    hidden: [false, false, true],
+    row: ["1", "1", "[redacted]"],
+  },
+  {
+    sql: `SELECT CAST((SELECT count(*) FROM rr_orders o WHERE o.id = c.id) AS CHAR) AS matches,
+        CAST(EXISTS (SELECT 1 FROM rr_orders o WHERE o.id = c.id) AS CHAR) AS has_order,
+        CAST((SELECT count(*) FROM rr_orders o JOIN rr_catalog j ON j.id = o.id
+          AND j.email IS NOT NULL WHERE o.id = c.id) AS CHAR) AS listed_matches,
+        CAST((SELECT count(*) FROM rr_orders o JOIN rr_catalog j ON j.id = o.id
+          AND j.recovery_code IS NOT NULL WHERE o.id = c.id) AS CHAR) AS internal_matches
+      FROM rr_catalog c`,
+    hidden: [false, false, false, true],
+    row: ["1", "1", "1", "[redacted]"],
+  },
+];
+
 for (const engine of ["postgres", "mysql"] as const) {
   const url = process.env[engine === "postgres" ? "POLARIS_TEST_PG_URL" : "POLARIS_TEST_MYSQL_URL"];
 
@@ -281,8 +353,8 @@ for (const engine of ["postgres", "mysql"] as const) {
       });
 
       /** The rows with their hidden columns masked, as the queries service masks them. */
-      const read = async (sql: string, explain = false) => {
-        const { rows, columns, hidden, hiddenNote } = await executeRead(
+      const read = async (sql: string, expectedHidden?: ReadonlyArray<boolean>) => {
+        const { rows, columns, hidden } = await executeRead(
           pools,
           { source, connection, sql, limit: 200, redact: true },
           new AbortController().signal
@@ -290,7 +362,7 @@ for (const engine of ["postgres", "mysql"] as const) {
 
         expect(hidden?.length, sql).toBe(columns.length);
 
-        if (explain) expect(hiddenNote).toContain("Select the columns you need directly");
+        if (expectedHidden !== undefined) expect(hidden, sql).toEqual(expectedHidden);
 
         return rows.map((row) =>
           row.map((cell, i) =>
@@ -319,10 +391,9 @@ for (const engine of ["postgres", "mysql"] as const) {
         ])
           expect(await read(sql), sql).toEqual(rows);
 
-        if (engine === "mysql") {
-          const sql = "SELECT id, length(email) AS size FROM rr_users";
-          expect(await read(sql, true)).toEqual([[1, "[redacted]"]]);
-        }
+        if (engine === "mysql")
+          for (const { sql, hidden, row } of MYSQL_COMPAT)
+            expect(await read(sql, hidden), sql).toEqual([row]);
       } finally {
         for (const statement of [...ENGINE_DROP[engine], ...DROP]) await admin.unsafe(statement);
         await pools.close();

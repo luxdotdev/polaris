@@ -14,7 +14,11 @@ export interface ReadToken {
   /** word: unquoted, a keyword or a name; name: quoted. */
   readonly kind: "word" | "name" | "literal" | "symbol";
   readonly clause: Clause;
+  readonly start: number;
+  readonly end: number;
 }
+
+type Span = Pick<ReadToken, "start" | "end">;
 
 type Lexeme = Omit<ReadToken, "clause">;
 
@@ -51,7 +55,7 @@ const literalText = (raw: string) => {
   return inner.replace(/\\(.)/gs, "$1").toLowerCase();
 };
 
-const serverLiteral = (raw: string, mode: LexicalMode): Lexeme => {
+const serverLiteral = (raw: string, mode: LexicalMode): Omit<Lexeme, keyof Span> => {
   const quote = raw[0]!;
 
   const text =
@@ -67,7 +71,8 @@ const serverLexemes = (sql: string, mode: LexicalMode): Lexeme[] => {
 
   for (let i = 0; i < sql.length;) {
     const { end, token, identifier } = tokenAt(sql, i, mode);
-    const raw = sql.slice(i, end);
+    const start = i;
+    const raw = sql.slice(start, end);
     i = end;
 
     if (token === undefined) continue;
@@ -77,9 +82,11 @@ const serverLexemes = (sql: string, mode: LexicalMode): Lexeme[] => {
         lower: identifier.toLowerCase(),
         text: token === "literal" ? identifier : raw,
         kind: token === "literal" ? "name" : "word",
+        start,
+        end,
       });
-    else if (token === "literal") lexemes.push(serverLiteral(raw, mode));
-    else lexemes.push({ lower: raw.toLowerCase(), kind: "symbol" });
+    else if (token === "literal") lexemes.push({ ...serverLiteral(raw, mode), start, end });
+    else lexemes.push({ lower: raw.toLowerCase(), kind: "symbol", start, end });
   }
 
   // `U&"p\\0061ss"` spells a name in escapes; the read guard refuses it too.
@@ -90,21 +97,29 @@ const serverLexemes = (sql: string, mode: LexicalMode): Lexeme[] => {
 };
 
 const sqliteLexemes = (sql: string): Lexeme[] =>
-  sqliteTokens(sql).map(({ text }) => {
+  sqliteTokens(sql).map(({ text, start }) => {
+    const end = start + text.length;
+
     if (text.startsWith("'")) {
       const value = text.slice(1, -1).replaceAll("''", "'");
 
-      return { lower: value.toLowerCase(), text: value, kind: "literal" };
+      return { lower: value.toLowerCase(), text: value, kind: "literal", start, end };
     }
 
     if (/^["`[]./s.test(text)) {
       const close = text.at(-1)!;
       const value = text.slice(1, -1).replaceAll(close + close, close);
 
-      return { lower: value.toLowerCase(), text: value, kind: "name" };
+      return { lower: value.toLowerCase(), text: value, kind: "name", start, end };
     }
 
-    return { lower: text.toLowerCase(), text, kind: WORD.test(text) ? "word" : "symbol" };
+    return {
+      lower: text.toLowerCase(),
+      text,
+      kind: WORD.test(text) ? "word" : "symbol",
+      start,
+      end,
+    };
   });
 
 interface Level {

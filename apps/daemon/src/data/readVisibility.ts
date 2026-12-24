@@ -32,6 +32,10 @@ export interface ReadRelation {
   }>;
   /** A view's statement, when this user may read it. */
   readonly definition?: string;
+  /** SQLite ordinary tables can expose implicit row identities. */
+  readonly rowid?: boolean;
+  readonly rowidKey?: string;
+  readonly rowidLabel?: string;
   /** A view that can't be traced to what it reads: any of its columns may hold a credential. */
   readonly closed?: boolean;
 }
@@ -170,6 +174,7 @@ export class Credentials {
         : this.withoutOrigins(
             tokens,
             relation.columns.map((col) => col.name),
+            relation.definition,
             { view: relation, depth }
           ).columns;
 
@@ -190,6 +195,7 @@ export class Credentials {
   withoutOrigins(
     tokens: Tokens | undefined,
     names: ReadonlyArray<string>,
+    sql: string,
     options?: { view?: ReadRelation; depth?: number; width?: number }
   ) {
     const { view, depth = 0, width = names.length } = options ?? {};
@@ -207,7 +213,13 @@ export class Credentials {
       );
 
     if (!risk && catalog !== undefined) return { columns: names.map(() => false), untraced: false };
-    const traced = this.#origins?.trace(tokens, (relation) => this.of(relation, depth + 1), view);
+
+    const traced = this.#origins?.trace(
+      tokens,
+      sql,
+      (relation) => this.of(relation, depth + 1),
+      view
+    );
 
     return width === names.length
       ? visibilityFromOrigins(names, traced)
@@ -353,6 +365,7 @@ export const resultVisibility = (
   return credentials.withoutOrigins(
     tokens,
     columns.map((col) => col.name),
+    sql,
     { width }
   );
 };

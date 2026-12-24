@@ -20,11 +20,27 @@ interface Cte {
 export interface Select {
   readonly items: ReadonlyArray<Tokens>;
   readonly sources: ReadonlyArray<Source>;
+  /** Predicates that a result-producing subquery also has to prove safe. */
+  readonly predicates: ReadonlyArray<Tokens> | undefined;
 }
+
+export type JoinColumns = "natural" | ReadonlyArray<string>;
 
 export type Source = {
   readonly alias: string;
-} & ({ readonly table: string; readonly schema: string | undefined } | { readonly query: Query });
+  readonly merge?: JoinColumns;
+} & (
+  | { readonly table: string; readonly schema: string | undefined }
+  | { readonly query: Query }
+  | { readonly metadata: true }
+);
+
+interface From {
+  readonly at: number;
+  readonly sources: ReadonlyArray<Source>;
+  readonly predicates: ReadonlyArray<Tokens>;
+  readonly grouped?: boolean;
+}
 
 const DEPTH = 16;
 
@@ -219,11 +235,28 @@ class Projection {
     }
 
     const items = this.ranges(start, Math.min(from, tail), (i) => symbol(this.tokens[i], ","));
-    const sources = from === hi ? [] : this.from(from + 1, tail, depth);
 
-    return sources === undefined || items.some(([a, b]) => a >= b)
-      ? undefined
-      : { items: items.map(([a, b]) => this.tokens.slice(a, b)), sources };
+    const fromClause =
+      from === hi ? { sources: [], predicates: [] } : this.from(from + 1, tail, depth);
+
+    if (fromClause === undefined || items.some(([a, b]) => a >= b)) return undefined;
+    const predicates = this.predicates(tail, hi, fromClause.predicates);
+
+    return {
+      items: items.map(([a, b]) => this.tokens.slice(a, b)),
+      sources: fromClause.sources,
+      predicates,
+    };
+  }
+
+  private predicates(tail: number, hi: number, joins: ReadonlyArray<Tokens>) {
+    if (tail === hi) return joins;
+
+    if (!word(this.tokens[tail], "where")) return undefined;
+
+    for (const i of this.level(tail + 1, hi)) if (this.tailAt(i)) return undefined;
+
+    return [...joins, this.tokens.slice(tail + 1, hi)];
   }
 
   private joinAt(i: number) {
@@ -245,28 +278,74 @@ class Projection {
     return hi;
   }
 
-  private from(lo: number, hi: number, depth: number): Source[] | undefined {
+  private from(lo: number, hi: number, depth: number): From | undefined {
     if (depth >= DEPTH || hi <= lo) return undefined;
     const sources: Source[] = [];
-    let at = lo;
+    const predicates: Tokens[] = [];
+    let next = { at: lo, natural: false };
+    let grouped = false;
 
-    while (at < hi) {
-      const factor = this.factor(at, hi, depth);
+    while (next.at < hi) {
+      const part = this.joinedFactor(next.at, hi, depth, next.natural);
 
-      if (factor === undefined) return undefined;
+      if (part === undefined) return undefined;
 
-      for (const source of factor.sources) sources.push(source);
-      at = word(this.tokens[factor.at], "on") ? this.afterOn(factor.at + 1, hi) : factor.at;
+      if (part.sources.some((source) => source.merge !== undefined) && grouped) return undefined;
 
-      if (at === hi) return sources;
-      const join = symbol(this.tokens[at], ",") ? at : this.joinAt(at);
+      for (const source of part.sources) sources.push(source);
 
-      if (join === undefined || this.tokens.slice(at, join).some((token) => word(token, "natural")))
-        return undefined;
-      at = join + 1;
+      for (const predicate of part.predicates) predicates.push(predicate);
+      grouped ||= part.grouped === true;
+
+      if (part.at === hi) return { at: hi, sources, predicates, grouped };
+      const join = this.nextJoin(part.at);
+
+      if (join === undefined) return undefined;
+      next = join;
     }
 
     return undefined;
+  }
+
+  private nextJoin(at: number) {
+    if (symbol(this.tokens[at], ",")) return { at: at + 1, natural: false };
+    const join = this.joinAt(at);
+
+    if (join === undefined) return undefined;
+    const natural = this.tokens.slice(at, join).some((token) => word(token, "natural"));
+
+    return { at: join + 1, natural };
+  }
+
+  private joinedFactor(lo: number, hi: number, depth: number, natural: boolean): From | undefined {
+    const factor = this.factor(lo, hi, depth);
+
+    if (factor === undefined) return undefined;
+
+    if (word(this.tokens[factor.at], "using") || natural) return this.mergedFactor(factor, natural);
+
+    if (!word(this.tokens[factor.at], "on")) return factor;
+    const at = this.afterOn(factor.at + 1, hi);
+
+    return {
+      ...factor,
+      at,
+      predicates: [...factor.predicates, this.tokens.slice(factor.at + 1, at)],
+    };
+  }
+
+  private mergedFactor(factor: From, natural: boolean): From | undefined {
+    const { at, sources, grouped } = factor;
+
+    if (grouped === true || sources.length !== 1) return undefined;
+
+    if (natural) return { ...factor, sources: [{ ...sources[0]!, merge: "natural" }] };
+    const close = this.ends.get(at + 1);
+    const names = close === undefined ? undefined : this.columnNames(at + 2, close);
+
+    return close === undefined || names === undefined
+      ? undefined
+      : { ...factor, at: close + 1, sources: [{ ...sources[0]!, merge: names }] };
   }
 
   private alias(at: number) {
@@ -277,7 +356,7 @@ class Projection {
     return { name, at: at + (name === undefined ? 0 : 1) };
   }
 
-  private factor(at: number, hi: number, depth: number) {
+  private factor(at: number, hi: number, depth: number): From | undefined {
     const close = this.ends.get(at);
 
     if (close === undefined) return this.table(at);
@@ -289,17 +368,22 @@ class Projection {
     if (query !== undefined) {
       const name = alias.name ?? (this.mode === "sqlite" ? "" : undefined);
 
-      return name === undefined ? undefined : { at: alias.at, sources: [{ alias: name, query }] };
+      return name === undefined
+        ? undefined
+        : { at: alias.at, sources: [{ alias: name, query }], predicates: [] };
     }
 
     if (alias.at !== close + 1 || word(this.tokens[at + 1], "select", "with", "values"))
       return undefined;
     const group = this.from(at + 1, close, depth + 1);
 
-    return group === undefined ? undefined : { at: close + 1, sources: group };
+    if (group === undefined || group.sources.some((source) => source.merge !== undefined))
+      return undefined;
+
+    return { ...group, at: close + 1, grouped: true };
   }
 
-  private table(at: number) {
+  private table(at: number): From | undefined {
     const first = this.tableName(at);
 
     if (first === undefined || word(this.tokens[at], "lateral", "values")) return undefined;
@@ -307,13 +391,35 @@ class Projection {
     const table = schema === undefined ? first : this.tableName(at + 2);
     const end = at + (schema === undefined ? 1 : 3);
 
-    if (table === undefined || symbol(this.tokens[end], "(")) return undefined;
+    if (table === undefined) return undefined;
+
+    if (symbol(this.tokens[end], "(")) return this.metadata(table, schema, end);
     const alias = this.alias(end);
     const after = this.indexHints(alias.at);
 
     return {
       at: after,
       sources: [{ schema, table, alias: alias.name ?? table }],
+      predicates: [],
+    };
+  }
+
+  private metadata(table: string, schema: string | undefined, open: number): From | undefined {
+    if (
+      this.mode !== "sqlite" ||
+      schema !== undefined ||
+      table.toLowerCase() !== "pragma_table_info"
+    )
+      return undefined;
+    const close = this.ends.get(open);
+
+    if (close !== open + 2 || this.tokens[open + 1]?.kind !== "literal") return undefined;
+    const alias = this.alias(close + 1);
+
+    return {
+      at: alias.at,
+      sources: [{ alias: alias.name ?? table, metadata: true }],
+      predicates: [],
     };
   }
 

@@ -23,7 +23,12 @@ import { checkEdits, readWritten, refuseFloatKeys } from "./writeEditCheck.ts";
 import type { LexicalMode } from "./guard.ts";
 import { cappedPreview } from "./writeDisplay.ts";
 import { writeParams, credentialColumn, credentialTable } from "./writeRedaction.ts";
-import { writePreflight } from "./writePreflight.ts";
+import {
+  unverifiedTriggers,
+  verifyTriggerAccess,
+  writePreflight,
+  type WritePreflight,
+} from "./writePreflight.ts";
 import {
   identityRows,
   identityHash,
@@ -376,12 +381,30 @@ async function readIdentities(
   );
 }
 
-function notPreviewedNote(ddl: boolean, triggers: boolean) {
+function notPreviewedNote(ddl: boolean, preflight: WritePreflight) {
   if (ddl) return "Not previewed: this statement changes the schema";
 
-  if (triggers) return "Not previewed: this table has triggers";
+  if (preflight === "unverified-triggers")
+    return `Not previewed: this database user can't see whether a table has triggers. ${verifyTriggerAccess}`;
+
+  if (preflight === "triggers") return "Not previewed: this table has triggers";
 
   return undefined;
+}
+
+function checkPreviewApproval(input: WriteInput, preflight: WritePreflight) {
+  if (input.previewed === false) return;
+  const requestAgain = "Request approval to run without preview.";
+
+  if (preflight === "unverified-triggers") throw writeError(`${unverifiedTriggers}.`, requestAgain);
+
+  if (
+    preflight === "triggers" &&
+    (input.previewed === true ||
+      input.expected !== undefined ||
+      input.expectedIdentity !== undefined)
+  )
+    throw writeError(`This table now has triggers. ${requestAgain}`);
 }
 
 async function write(tx: TransactionSQL, active: Active, input: WriteInput): Promise<WritePreview> {
@@ -391,9 +414,10 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
 
   checkUpdatedKey(input, plan, table, mode);
 
-  const triggers = await writePreflight(tx, input.source, table, plan.sql, mode);
+  const preflight = await writePreflight(tx, input.source, table, plan.sql, mode);
+  const unpreviewable = preflight !== "clear";
 
-  const noPreview = notPreviewedNote(plan.ddl, triggers);
+  const noPreview = notPreviewedNote(plan.ddl, preflight);
   const known = knownCredentials(input.connection);
   const params = writeParams(plan, mode, input.params ?? [], known, table);
 
@@ -408,8 +432,7 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
       params,
     };
 
-  if (triggers && input.previewed !== false && input.expected !== undefined)
-    throw writeError("This table now has triggers. Request approval to run without preview.");
+  checkPreviewApproval(input, preflight);
 
   const before = table
     ? await beforeRows(tx, active, input, plan, table, mode)
@@ -417,7 +440,7 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
 
   if (table) checkPreviewKeys(before.raw, table.primaryKey);
 
-  const identities = await readIdentities(tx, active, input, table, plan, mode, triggers);
+  const identities = await readIdentities(tx, active, input, table, plan, mode, unpreviewable);
   let identity = identities ? identityHash(identities) : undefined;
 
   if (active.stopped) throw writeError("The write was cancelled.");
@@ -456,7 +479,17 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
       ? await afterRows(tx, active, input, table, before)
       : { rows: [], truncated: false };
 
-  return writePreview(input, affected, triggers, identity, table, before, after, insert, params);
+  return writePreview(
+    input,
+    affected,
+    unpreviewable,
+    identity,
+    table,
+    before,
+    after,
+    insert,
+    params
+  );
 }
 
 /** Only agents call `execute`, so its errors never quote a row (V-525); grid edits are the user's. */
@@ -526,7 +559,10 @@ async function editRow(
   matched: Set<string>
 ) {
   const plan = writePlan(statement.sql, input.source, mode);
-  await writePreflight(tx, input.source, table, plan.sql, mode);
+  const preflight = await writePreflight(tx, input.source, table, plan.sql, mode);
+
+  if (preflight === "unverified-triggers")
+    throw writeError(`${unverifiedTriggers}.`, verifyTriggerAccess);
 
   const keys = await identityRows(
     tx,

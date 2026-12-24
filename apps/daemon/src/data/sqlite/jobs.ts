@@ -2,7 +2,7 @@
 import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
-import { guardSqliteRead, sqliteSourceNames } from "./guard.ts";
+import { guardSqliteRead, sqliteSourceNames, sqliteTokens } from "./guard.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -25,6 +25,9 @@ export interface NamedRelation {
   readonly name: string;
   readonly columns: ReadonlyArray<{ readonly name: string; readonly explicitOnly?: boolean }>;
   readonly definition?: string;
+  readonly rowid?: boolean;
+  readonly rowidKey?: string;
+  readonly rowidLabel?: string;
 }
 
 export interface CatalogJob {
@@ -42,6 +45,7 @@ export interface ReadOutput {
   readonly columns: ReadonlyArray<{ name: string; type: string }>;
   readonly rows: ReadonlyArray<ReadonlyArray<SqliteValue>>;
   readonly width?: number;
+  readonly queryPlan?: boolean;
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
@@ -119,11 +123,13 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
   if (checked.keyword === "EXPLAIN") {
     const rows = statement.values(...params).slice(0, job.limit + 1);
 
-    return withRelations(
-      db,
-      job,
-      finish(names, declared, rows, [], job.limit, statement.columnNames.length)
-    );
+    const tokens = sqliteTokens(checked.sql);
+    const output = finish(names, declared, rows, [], job.limit, statement.columnNames.length);
+
+    if (job.relations === true && tokens[1]?.word === "QUERY" && tokens[2]?.word === "PLAN")
+      return { ...output, queryPlan: true };
+
+    return withRelations(db, job, output);
   }
 
   const { rows, clipped, over } = budgetedRows(db, checked.sql, params, job.limit);
@@ -150,7 +156,9 @@ function withRelations(db: Database, job: ReadJob, output: ReadOutput): ReadOutp
 /** Possible source tables and views, including those the view definitions read. */
 function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation> | null {
   const find = db.query(
-    "SELECT name,sql,type FROM sqlite_schema WHERE type IN ('table','view') AND name=? COLLATE NOCASE"
+    `SELECT name, sql, type, EXISTS(SELECT 1 FROM pragma_table_list() t
+      WHERE t.schema='main' AND t.name=sqlite_schema.name AND t.type='table' AND t.wr=0) AS has_rowid
+    FROM sqlite_schema WHERE type IN ('table','view') AND name=? COLLATE NOCASE`
   );
 
   const found = new Map<string, NamedRelation>();
@@ -163,19 +171,56 @@ function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation>
     if (name === null || found.has(name)) continue;
     const definition = row?.[2] === "view" ? text(row[1]) : null;
 
-    const columns = db
-      .query("SELECT name, hidden FROM pragma_table_xinfo(?) ORDER BY cid")
-      .values(name)
-      .map(([column, hidden]) => ({ name: String(column), explicitOnly: hidden === 1 }));
+    const relation = namedRelation(db, name, definition, Boolean(row?.[3]));
 
-    if (columns.length === 0) return null;
-    found.set(name, { name, columns, ...(definition === null ? undefined : { definition }) });
+    if (relation === null) return null;
+    found.set(name, relation);
 
     if (definition !== null)
       for (const dependency of sqliteSourceNames(definition)) candidates.push(dependency);
   }
 
   return [...found.values()];
+}
+
+function namedRelation(
+  db: Database,
+  name: string,
+  definition: string | null,
+  rowid: boolean
+): NamedRelation | null {
+  const listed = db
+    .query("SELECT name, hidden, type, pk FROM pragma_table_xinfo(?) ORDER BY cid")
+    .values(name);
+
+  const columns = listed.map(([column, hidden]) => ({
+    name: String(column),
+    explicitOnly: hidden === 1,
+  }));
+
+  if (columns.length === 0) return null;
+
+  const integerKey = listed.find(
+    ([, , type, pk]) => String(type).toLowerCase() === "integer" && Number(pk) === 1
+  );
+
+  const indexed =
+    rowid && integerKey !== undefined
+      ? db.query("SELECT 1 FROM pragma_index_list(?) WHERE origin='pk'").get(name)
+      : null;
+
+  const rowidKey = text(integerKey?.[0]);
+
+  const relation: NamedRelation = {
+    name,
+    columns,
+    rowid,
+    ...(definition === null ? undefined : { definition }),
+  };
+
+  return rowidKey === null
+    ? relation
+    : { ...relation, rowidKey, rowidLabel: indexed === null ? rowidKey : "rowid" };
 }
 
 /** Bytes of cells one read returns at most, as the server engines' `READ_BYTES`. */
