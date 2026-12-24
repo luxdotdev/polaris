@@ -272,7 +272,10 @@ export const leadTools = (
       // Accepting the final Task completes the Constellation: the completion lists them too.
       const dismissed =
         result.constellation?.state === "completed" && leadDismissals !== undefined
-          ? yield* leadDismissals(binding.constellationId)
+          ? yield* leadDismissals(
+              { kind: "session", sessionId: binding.sessionId },
+              binding.constellationId
+            )
           : [];
 
       return withLeadDismissals(reviewed(result, input.task, attemptId, action), dismissed);
@@ -453,7 +456,10 @@ export const leadTools = (
 
       const dismissed =
         SetConstellationStateAction.guards.Complete(action) && leadDismissals !== undefined
-          ? yield* leadDismissals(binding.constellationId)
+          ? yield* leadDismissals(
+              { kind: "session", sessionId: binding.sessionId },
+              binding.constellationId
+            )
           : [];
 
       return stated(result, action, dismissed);

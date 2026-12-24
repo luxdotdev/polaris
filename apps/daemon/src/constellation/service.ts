@@ -12,7 +12,7 @@ import {
   type Sequence,
   type TaskProjection,
 } from "@polaris/protocol";
-import { completedDismissals, leadDismissalsIn } from "./loop/leadDismissals.ts";
+import { completedDismissals, completionDismissals } from "./loop/leadDismissals.ts";
 import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
@@ -233,11 +233,12 @@ const make = Effect.gen(function* () {
 
     const view: StatusView =
       withheld.size === 0 && visibility.sides.length === 0
-        ? { ...input, reader, leadDismissed }
+        ? { ...input, reader, leadDismissed, constellations: model.constellations }
         : {
             ...input,
             reader,
             leadDismissed,
+            constellations: model.constellations,
             held: {
               tasks: withheld,
               agreement: (review) => visibility.hidesAgreement(id, review),
@@ -730,6 +731,7 @@ const make = Effect.gen(function* () {
             graphResult(visible, commit.sequence, true, projections, model.sessions, undefined, {
               workerText: allow,
               leadDismissed,
+              constellations: model.constellations,
             }),
             record,
             allow
@@ -809,7 +811,8 @@ const make = Effect.gen(function* () {
               return needed === null || capabilities.includes(needed);
             }
       ),
-    leadDismissals: (id: ConstellationId) => Effect.map(store.model, leadDismissalsIn(id)),
+    leadDismissals: (binding: ConstellationBinding, id: ConstellationId) =>
+      completionDismissals(store, binding, id),
     /**
      * A Task's Logbook, with its access check. A note goes through `command` as a `Note`: the
      * decider applies the write rule.

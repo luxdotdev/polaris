@@ -1,6 +1,7 @@
 import {
   type Attempt,
   type Constellation,
+  type ConstellationId,
   type ConstellationEvent,
   LoopReading,
   type NotificationItem,
@@ -130,7 +131,8 @@ export const foldLoopSources = (
 /** The authors of the commands a Loop's Lead update quotes: its condition and two readings. */
 export const loopNotificationSources = (
   record: ConstellationRecord,
-  item: Extract<NotificationItem, { _tag: "Loop" }>
+  item: Extract<NotificationItem, { _tag: "Loop" }>,
+  constellations?: ReadonlyMap<ConstellationId, ConstellationRecord>
 ): TextSources => {
   const loop = loopOf(record.graph, item.taskId);
 
@@ -147,5 +149,17 @@ export const loopNotificationSources = (
 
   const quoted = "command" in loop.until ? [loop.until.command, ...read] : read;
 
-  return combinedSources(quoted.map((command) => commands?.get(command)));
+  // An exit line names each other Constellation whose Lead dismissed a record.
+  const reading = loop.rounds.find((r) => r.round === item.round)?.reading;
+
+  const named =
+    item.outcome === "exited" && reading != null && LoopReading.guards.Count(reading)
+      ? (reading.leadDismissed ?? []).flatMap(({ by }) => {
+          const other = by === undefined ? undefined : constellations?.get(by);
+
+          return other === undefined ? [] : [other.nameSources];
+        })
+      : [];
+
+  return combinedSources([...quoted.map((command) => commands?.get(command)), ...named]);
 };
