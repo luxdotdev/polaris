@@ -1,5 +1,5 @@
 /** Catalog checks run on the same read-only reservation as the user's statement. */
-import type { TransactionSQL } from "bun";
+import type { SQL } from "bun";
 import { DataError } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { catalogReadRefused } from "./catalogRead.ts";
@@ -20,6 +20,7 @@ export const READ_VOLATILE = [
   "array_shuffle",
   "clock_timestamp",
   "timeofday",
+  "timezone",
   "gen_random_uuid",
   "uuidv4",
   "uuidv7",
@@ -114,7 +115,7 @@ export const PURE_EXTENSIONS = [
 export const WRITE_VOLATILE = [...READ_VOLATILE, "nextval"];
 
 /** unsafe: flagged for a direct call; attribute: callable as `(arg).name` with one argument. */
-const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolean) =>
+const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
   tx<Proc[]>`
     SELECT p.proname AS name, n.nspname AS schema,
       p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
@@ -142,7 +143,7 @@ const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolea
  * Called names matching a loadable function, or a stored function the read path refuses, under the
  * server's own identifier collation (utf8mb3_general_ci folds accents and trailing spaces).
  */
-const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: boolean) => {
+const mysqlUnsafe = async (tx: SQL, names: string[], builtinsOnly: boolean) => {
   const [ps] = await tx<
     Array<{ enabled: number | bigint | string }>
   >`SELECT @@performance_schema AS enabled`;
@@ -172,7 +173,7 @@ const inSchema = (called: string, schema: string) =>
   called === schema || (called === "pg_temp" && schema.startsWith("pg_temp_"));
 
 export async function guardFunctions(
-  tx: TransactionSQL,
+  tx: SQL,
   sql: string,
   mode: LexicalMode,
   builtinsOnly = false,
@@ -207,7 +208,9 @@ export async function guardFunctions(
     agentCatalog &&
     procs.some(
       (fn) =>
-        fn.catalog && !allowedPostgresCatalogFunction(fn.name) && (called(fn) || attribute(fn))
+        fn.catalog &&
+        (fn.schema !== "pg_catalog" || !allowedPostgresCatalogFunction(fn.name)) &&
+        (called(fn) || attribute(fn))
     )
   )
     throw catalogReadRefused();
@@ -218,4 +221,6 @@ export async function guardFunctions(
   );
 
   if (callsUnsafe || viaAttribute) refuse();
+
+  return procs.some((fn) => fn.schema !== "pg_catalog" && (called(fn) || attribute(fn)));
 }

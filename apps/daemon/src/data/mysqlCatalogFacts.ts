@@ -1,3 +1,5 @@
+import { catalogDefault } from "./catalogDefaults.ts";
+import { credentialColumn, credentialTable } from "./writeRedaction.ts";
 import type { TransactionSQL } from "bun";
 import { catalogReadRefused, mysqlQuote, projectCatalog } from "./catalogRead.ts";
 import { identifierText, type Tokens } from "./readProjection.ts";
@@ -14,7 +16,7 @@ const INFORMATION = new Map(
         " "
       ),
     columns:
-      "TABLE_CATALOG TABLE_SCHEMA TABLE_NAME COLUMN_NAME ORDINAL_POSITION IS_NULLABLE DATA_TYPE CHARACTER_MAXIMUM_LENGTH CHARACTER_OCTET_LENGTH NUMERIC_PRECISION NUMERIC_SCALE DATETIME_PRECISION CHARACTER_SET_NAME COLLATION_NAME COLUMN_TYPE COLUMN_KEY".split(
+      "TABLE_CATALOG TABLE_SCHEMA TABLE_NAME COLUMN_NAME ORDINAL_POSITION IS_NULLABLE DATA_TYPE CHARACTER_MAXIMUM_LENGTH CHARACTER_OCTET_LENGTH NUMERIC_PRECISION NUMERIC_SCALE DATETIME_PRECISION CHARACTER_SET_NAME COLLATION_NAME COLUMN_TYPE COLUMN_KEY COLUMN_DEFAULT EXTRA".split(
         " "
       ),
     views: "TABLE_CATALOG TABLE_SCHEMA TABLE_NAME IS_UPDATABLE".split(" "),
@@ -53,29 +55,64 @@ const NUMERIC = new Set(
   )
 );
 
-function mysqlFacts(schema: string, table: string) {
+const mysqlBytes = (text: string) => `X'${Buffer.from(text).toString("hex")}'`;
+
+const mysqlText = (text: string) => `CONVERT(${mysqlBytes(text)} USING utf8mb4)`;
+
+const EXTRA = [
+  "auto_increment",
+  "DEFAULT_GENERATED",
+  "STORED GENERATED",
+  "VIRTUAL GENERATED",
+  "INVISIBLE",
+  "on update CURRENT_TIMESTAMP",
+];
+
+function mysqlFact(column: string, enumVisible: string) {
+  const name = mysqlQuote(column);
+
+  if (NUMERIC.has(column)) return name;
+  let value = name;
+
+  if (column === "COLUMN_TYPE")
+    value = `CASE WHEN DATA_TYPE IN ('enum', 'set') AND NOT (${enumVisible}) THEN DATA_TYPE ELSE ${name} END`;
+  else if (column === "COLUMN_DEFAULT") value = catalogDefault(name, "mysql");
+  else if (column === "EXTRA")
+    value = `CONCAT_WS(' ', ${EXTRA.map((part) => `IF(LOCATE('${part}', EXTRA) > 0, '${part}', NULL)`).join(", ")})`;
+
+  return `CAST(${value} AS CHAR CHARACTER SET utf8mb4) AS ${name}`;
+}
+
+function mysqlFacts(schema: string, table: string, enumVisible: string) {
   const columns = mysqlCatalogColumns(schema, table);
 
   if (columns === undefined) throw catalogReadRefused();
-
-  const projection = columns.map((column) => {
-    const name = mysqlQuote(column);
-
-    if (NUMERIC.has(column)) return name;
-
-    const value =
-      column === "COLUMN_TYPE"
-        ? `CASE WHEN DATA_TYPE IN ('enum', 'set') THEN DATA_TYPE ELSE ${name} END`
-        : name;
-
-    return `CAST(${value} AS CHAR CHARACTER SET utf8mb4) AS ${name}`;
-  });
+  const projection = columns.map((column) => mysqlFact(column, enumVisible));
 
   return `SELECT ${projection.join(", ")} FROM ${mysqlQuote(schema)}.${mysqlQuote(table)}`;
 }
 
-const mysqlText = (text: string) =>
-  `CONVERT(X'${Buffer.from(text).toString("hex")}' USING utf8mb4)`;
+const namesColumn = (column: string) =>
+  credentialColumn(column) || credentialColumn(column.replace(/[^\p{L}\p{N}_]/gu, ""));
+
+/** Match schema identities, not enum values; unlisted identities keep only the type name. */
+async function visibleEnumColumns(tx: TransactionSQL) {
+  const rows = await tx<Array<{ schema_name: string; table_name: string; column_name: string }>>`
+    SELECT CAST(TABLE_SCHEMA AS CHAR) AS schema_name, CAST(TABLE_NAME AS CHAR) AS table_name,
+      CAST(COLUMN_NAME AS CHAR) AS column_name FROM information_schema.COLUMNS
+    WHERE DATA_TYPE IN ('enum', 'set') LIMIT 256`;
+
+  const identities = rows.flatMap(({ schema_name, table_name, column_name }) => {
+    if (namesColumn(column_name) || credentialTable({ schema: schema_name, table: table_name }))
+      return [];
+
+    return [`(${mysqlBytes(schema_name)},${mysqlBytes(table_name)},${mysqlBytes(column_name)})`];
+  });
+
+  return identities.length === 0
+    ? "FALSE"
+    : `(BINARY TABLE_SCHEMA,BINARY TABLE_NAME,BINARY COLUMN_NAME) IN (${identities.join(",")})`;
+}
 
 function showTables(tokens: Tokens, database: string) {
   if (tokens.length === 4 && word(tokens[2], "from", "in"))
@@ -100,7 +137,7 @@ function showColumns(tokens: Tokens, database: string) {
     return undefined;
 
   return `SELECT COLUMN_NAME AS Field, COLUMN_TYPE AS Type, IS_NULLABLE AS \`Null\`,
-    COLUMN_KEY AS \`Key\`, NULL AS \`Default\` FROM information_schema.COLUMNS
+    COLUMN_KEY AS \`Key\`, COLUMN_DEFAULT AS \`Default\`, EXTRA AS Extra FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = ${mysqlText(schema)} AND TABLE_NAME = ${mysqlText(table)} ORDER BY ORDINAL_POSITION`;
 }
 
@@ -125,22 +162,33 @@ export async function mysqlCatalogRead(
   mode: ReadMode,
   database: string
 ) {
-  const projected = projectCatalog(sql, mode, {
-    force: mysqlSystemSchema(database),
-    quote: mysqlQuote,
-    watches: (tokens, i) => isIdentifier(tokens[i]) && mysqlSystemSchema(tokens[i]!.lower),
-    project: (source) => {
-      if (!("table" in source)) return undefined;
-      const schema = source.schema ?? database;
+  let withColumns = false;
 
-      return mysqlSystemSchema(schema) ? mysqlFacts(schema, source.table) : undefined;
-    },
-  });
+  const project = (enumVisible: string) =>
+    projectCatalog(sql, mode, {
+      force: mysqlSystemSchema(database),
+      nested: true,
+      quote: mysqlQuote,
+      watches: (tokens, i) => isIdentifier(tokens[i]) && mysqlSystemSchema(tokens[i]!.lower),
+      project: (source) => {
+        if (!("table" in source)) return undefined;
+        const schema = source.schema ?? database;
+
+        if (!mysqlSystemSchema(schema)) return undefined;
+        withColumns ||= source.table.toLowerCase() === "columns";
+
+        return mysqlFacts(schema, source.table, enumVisible);
+      },
+    });
+
+  const projected = project("FALSE");
 
   if (projected === sql) return sql;
   const [server] = await tx<Array<{ version: string }>>`SELECT CAST(VERSION() AS CHAR) AS version`;
+  const version = server?.version ?? "unknown";
 
-  if (!/^8\.4\.\d+(?:$|[-+])/.test(server?.version ?? "")) throw catalogReadRefused();
+  if (!/^(?:8\.(?:0|4)|9\.\d+)\.\d+(?:$|[-+])/.test(version) || /mariadb/i.test(version))
+    throw catalogReadRefused(`MySQL ${version} is not supported for agent catalog reads.`);
 
-  return projected;
+  return withColumns ? project(await visibleEnumColumns(tx)) : projected;
 }

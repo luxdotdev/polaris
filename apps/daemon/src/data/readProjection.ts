@@ -8,11 +8,13 @@ type Mode = ReadMode["engine"];
 
 export interface Query {
   readonly ctes: ReadonlyArray<Cte>;
+  readonly recursive: boolean;
   readonly arms: ReadonlyArray<Select>;
 }
 
 interface Cte {
   readonly name: string;
+  readonly span: SourceSpan;
   readonly columns: ReadonlyArray<string> | undefined;
   readonly query: Query;
 }
@@ -158,14 +160,15 @@ class Projection {
       arms.push(arm);
     }
 
-    return { ctes: withClause.ctes, arms };
+    return { ctes: withClause.ctes, arms, recursive: withClause.recursive };
   }
 
   private ctes(lo: number, hi: number, depth: number) {
     const ctes: Cte[] = [];
 
-    if (!word(this.tokens[lo], "with")) return { at: lo, ctes };
-    let at = lo + (word(this.tokens[lo + 1], "recursive") ? 2 : 1);
+    if (!word(this.tokens[lo], "with")) return { at: lo, ctes, recursive: false };
+    const recursive = word(this.tokens[lo + 1], "recursive");
+    let at = lo + (recursive ? 2 : 1);
 
     while (at < hi) {
       const entry = this.cte(at, hi, depth);
@@ -174,7 +177,7 @@ class Projection {
       ctes.push(entry.cte);
       at = entry.end;
 
-      if (!symbol(this.tokens[at], ",")) return { at, ctes };
+      if (!symbol(this.tokens[at], ",")) return { at, ctes, recursive };
       at++;
     }
 
@@ -182,7 +185,7 @@ class Projection {
   }
 
   private cte(lo: number, hi: number, depth: number) {
-    const name = identifierText(this.tokens[lo]);
+    const name = this.tableName(lo);
     const close = this.ends.get(lo + 1);
     const columns = close === undefined ? undefined : this.columnNames(lo + 2, close);
     const as = close === undefined ? lo + 1 : close + 1;
@@ -195,7 +198,9 @@ class Projection {
     if (end === undefined || end >= hi) return undefined;
     const query = this.query(as + 2, end, depth + 1);
 
-    return query === undefined ? undefined : { cte: { name, columns, query }, end: end + 1 };
+    return query === undefined
+      ? undefined
+      : { cte: { name, span: this.span(lo, lo + 1), columns, query }, end: end + 1 };
   }
 
   private columnNames(lo: number, hi: number) {

@@ -130,7 +130,14 @@ Agent catalog reads use positive lists in `postgresCatalogFacts.ts`, `mysqlCatal
 `sqlite/catalogFacts.ts` (ADR 0091). Direct catalog SELECTs read a projection of approved schema
 fields, not the original relation. Filters, joins and sorting then see only those facts. An unlisted
 catalog, unsupported server version, or catalog query whose sources cannot be verified is refused
-with a note pointing to `describe`. PostgreSQL and MySQL omit default and expression fields.
+with a note pointing to `describe`. The reviewed projections cover PostgreSQL 14–18 and MySQL
+8.0, 8.4 and 9.x. Their column defaults are projected as NULL, a harmless scalar default, or
+`[redacted]`; omitted expressions and comments are not passed to the agent. MySQL also reduces
+`EXTRA` to known flags and shows enum and set labels only for ordinary columns it can classify.
+CTEs and derived tables can read projected facts. A catalog in a predicate subquery that the parser
+cannot project is refused. The PostgreSQL reservation checks newly acquired locks for unlisted
+catalog relations and unreviewed extension views, including through routines. It allows the backing
+relations of a projected catalog view, not arbitrary reads of those relations.
 MySQL's basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table` use the same bounded
 projection; they do not run the server's unrestricted SHOW. This does not add server EXPLAIN support.
 

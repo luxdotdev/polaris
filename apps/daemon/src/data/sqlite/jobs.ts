@@ -115,15 +115,23 @@ function compile<A>(prepare: () => A): A {
   }
 }
 
+function projectedRead(db: Database, checked: ReturnType<typeof guardSqliteRead>, agent: boolean) {
+  if (!agent) return { schema: undefined, plan: false, sql: checked.sql };
+  const tokens = checked.keyword === "EXPLAIN" ? sqliteTokens(checked.sql) : [];
+  const plan = tokens[1]?.word === "QUERY" && tokens[2]?.word === "PLAN";
+  const select = plan ? checked.sql.slice(tokens[3]?.start) : checked.sql;
+  const schema = schemaRead(db, select);
+  const projected = schema?.sql ?? sqliteCatalogReadSql(db, select);
+
+  return { schema, plan, sql: plan ? `EXPLAIN QUERY PLAN ${projected}` : projected };
+}
+
 export function runRead(db: Database, job: ReadJob): ReadOutput {
   const checked = guardSqliteRead(job.sql);
   const relations = job.relations === true ? readRelations(db, job.sql) : undefined;
-  const schema = job.relations === true ? schemaRead(db, checked.sql) : undefined;
-
-  const projected =
-    job.relations === true ? (schema?.sql ?? sqliteCatalogReadSql(db, checked.sql)) : checked.sql;
-
-  const statement = compile(() => db.prepare(checked.sql));
+  const projected = projectedRead(db, checked, job.relations === true);
+  const source = checked.keyword === "EXPLAIN" ? projected.sql : checked.sql;
+  const statement = compile(() => db.prepare(source));
 
   // sqlite3_stmt_readonly; older bun-types lack the property Bun 1.4.4 has.
   if ("readonly" in statement && statement.readonly === false)
@@ -137,20 +145,17 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
 
   if (checked.keyword === "EXPLAIN") {
     const rows = statement.values(...params).slice(0, job.limit + 1);
-
-    const tokens = sqliteTokens(checked.sql);
     const output = finish(names, declared, rows, [], job.limit, statement.columnNames.length);
 
-    if (job.relations === true && tokens[1]?.word === "QUERY" && tokens[2]?.word === "PLAN")
-      return { ...output, queryPlan: true };
+    if (job.relations === true && projected.plan) return { ...output, queryPlan: true };
 
     return relations === undefined ? output : { ...output, relations };
   }
 
-  const { rows, clipped, over } = budgetedRows(db, projected, params, job.limit);
+  const { rows, clipped, over } = budgetedRows(db, projected.sql, params, job.limit);
   const result = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
   const output = relations === undefined ? result : { ...result, relations };
-  const display = schema?.columns.length === output.width ? schema : undefined;
+  const display = projected.schema?.columns.length === output.width ? projected.schema : undefined;
 
   const bounded = over ? { ...output, truncated: true } : output;
 

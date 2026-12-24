@@ -1,3 +1,4 @@
+import type { ServerFailure } from "./agentError.ts";
 import { DataError } from "@polaris/protocol";
 import {
   readProjection,
@@ -6,13 +7,13 @@ import {
   type SourceSpan,
   type Tokens,
 } from "./readProjection.ts";
-import { flatSelectList, symbol } from "./readShape.ts";
+import { flatSelectList, isIdentifier, symbol } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
 
-export const catalogReadRefused = () =>
+export const catalogReadRefused = (reason?: string) =>
   new DataError({
     code: "E-DATA-READ-ONLY",
-    message: "Polaris only shows known schema facts from database catalogs to agents.",
+    message: reason ?? "Polaris only shows known schema facts from database catalogs to agents.",
     fix: "Select documented schema columns directly from a supported catalog, or use describe.",
   });
 
@@ -44,14 +45,47 @@ function apply(sql: string, edits: ReadonlyArray<Edit>) {
   return result + sql.slice(from);
 }
 
-function namedSources(query: Query): NamedSource[] {
-  return [
-    ...query.ctes.flatMap(({ query }) => namedSources(query)),
-    ...query.arms.flatMap(({ sources }) =>
-      sources.flatMap((source) => ("query" in source ? namedSources(source.query) : [source]))
-    ),
-  ];
+function nameKey(name: string, mode: ReadMode) {
+  if (mode.engine === "sqlite" || (mode.engine === "mysql" && mode.foldTableNames === true))
+    return name.toLowerCase();
+
+  return name;
 }
+
+function catalogSources(
+  query: Query,
+  mode: ReadMode,
+  parent: ReadonlySet<string>,
+  local: SourceSpan[]
+): NamedSource[] {
+  const bindings = new Set(parent);
+  const sources: NamedSource[] = [];
+
+  if (query.recursive) for (const { name } of query.ctes) bindings.add(nameKey(name, mode));
+
+  for (const cte of query.ctes) {
+    local.push(cte.span);
+    sources.push(...catalogSources(cte.query, mode, bindings, local));
+    bindings.add(nameKey(cte.name, mode));
+  }
+
+  for (const arm of query.arms)
+    for (const source of arm.sources) {
+      if ("query" in source) sources.push(...catalogSources(source.query, mode, bindings, local));
+      else if (
+        "table" in source &&
+        source.schema === undefined &&
+        bindings.has(nameKey(source.table, mode))
+      )
+        local.push(source.span);
+      else sources.push(source);
+    }
+
+  return sources;
+}
+
+const inSpan = (start: number, spans: ReadonlyArray<SourceSpan>) =>
+  spans.some((span) => start >= span.start && start < span.end);
 
 function watchedTokens(tokens: Tokens, watches: CatalogPolicy["watches"]) {
   return tokens.filter((_, i) => watches(tokens, i));
@@ -66,13 +100,17 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
 
   if (watched.length === 0 && policy.force !== true) return sql;
 
-  if (policy.nested !== true && flatSelectList(tokens, mode) === undefined)
+  if (
+    (policy.nested !== true || policy.force === true) &&
+    flatSelectList(tokens, mode) === undefined
+  )
     throw catalogReadRefused();
 
   const query = readProjection(tokens, mode.engine, false);
 
   if (query === undefined || tokens.some((token) => symbol(token, ";"))) throw catalogReadRefused();
-  const sources = namedSources(query);
+  const local: SourceSpan[] = [];
+  const sources = catalogSources(query, mode, new Set(), local);
 
   const edits = sources.flatMap((source): Edit[] => {
     const replacement = policy.project(source);
@@ -96,11 +134,10 @@ export function projectCatalog(sql: string, mode: ReadMode, policy: CatalogPolic
   );
 
   if (
-    edits.length === 0 ||
+    (edits.length === 0 && policy.force === true) ||
     watched.some(
       (token) =>
-        !qualifiers.has(token) &&
-        !edits.some((edit) => token.start >= edit.start && token.start < edit.end)
+        !qualifiers.has(token) && !inSpan(token.start, edits) && !inSpan(token.start, local)
     )
   )
     throw catalogReadRefused();
@@ -115,13 +152,21 @@ export const postgresQuote = (name: string) => `"${name.replaceAll('"', '""')}"`
 
 export const mysqlQuote = (name: string) => `\`${name.replaceAll("`", "``")}\``;
 
-export function schemaFacts(
-  schema: string,
-  table: string,
-  columns: ReadonlyArray<string> | undefined,
-  quote: CatalogPolicy["quote"]
-) {
-  if (columns === undefined) throw catalogReadRefused();
+/** Quote only an identifier the caller supplied, never untrusted server error text. */
+export function refuseCatalogColumn(failure: ServerFailure, sql: string, mode: ReadMode) {
+  if (!["42703", "1054"].includes(String(failure.errno ?? failure.sqlState ?? failure.code)))
+    return;
 
-  return `SELECT ${columns.map(quote).join(", ")} FROM ${quote(schema)}.${quote(table)}`;
+  const field = failure.message?.match(
+    /^(?:column (?:"([^"]+)"|([^\s]+)) does not exist|Unknown column '([^']+)')/i
+  );
+
+  const name = (field?.[1] ?? field?.[2] ?? field?.[3])?.split(".").at(-1)?.toLowerCase();
+  const token = readTokens(sql, mode)?.find((token) => isIdentifier(token) && token.lower === name);
+
+  throw catalogReadRefused(
+    token === undefined
+      ? undefined
+      : `Catalog column ${token.text ?? token.lower} is not available to agents.`
+  );
 }

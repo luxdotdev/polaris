@@ -1,3 +1,4 @@
+import { SAFE_DEFAULT } from "../catalogDefaults.ts";
 import { Predicate } from "effect";
 import { catalogReadRefused, postgresQuote as quote, projectCatalog } from "../catalogRead.ts";
 import type { Database } from "bun:sqlite";
@@ -16,17 +17,6 @@ const SQLITE = { engine: "sqlite" } as const;
 const SCHEMA_DEFINITION_BYTES = 1024 * 1024;
 
 const REDACTED = "[redacted]";
-
-const SAFE_DEFAULT = [
-  "null",
-  "true",
-  "false",
-  "0",
-  "1",
-  "current_timestamp",
-  "current_date",
-  "current_time",
-];
 
 const CONSTRAINT = [
   "constraint",

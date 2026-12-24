@@ -177,8 +177,14 @@ credential to it. Statements over tables without credential columns are unaffect
   apply to copies of data: server statistics, activity, defaults and expressions may carry values
   under generic names. Use a positive list of catalog relations and columns per engine. Project those
   fields before running the query so predicates, joins, and ordering can't see the excluded fields.
-  Unsupported reads fail closed. PostgreSQL also checks called system routines that return rows or
-  can read server state. A view that reaches catalog data outside the projection is refused.
+  Unsupported reads fail closed, including catalog sources the parser cannot project. A column default
+  shows only when it matches the harmless-default rule; join and filter inputs see the displayed value.
+  PostgreSQL checks called system routines and the relation locks acquired by a query that may make
+  indirect catalog reads. Unreviewed extension views are catalog reads; extension tables still use the
+  ordinary origin checks. A projected built-in catalog view can read its own backing relations, whose
+  pinned dependencies are in its rewrite rule rather than all being named in `pg_depend`.
+  The opt-in catalog inventory tests compare identifiers on real PostgreSQL 17 and MySQL 8.4 with the
+  committed policy. The inventory needs no row values, sampled data or statement text.
 - SQLite substitutes display-safe `sql` and pragma defaults per row, before predicates, ordering and
   result clipping. The child checks bounded, uncut definitions. Comments and expressions that cannot
   be scrubbed safely veto the definition. The same harmless-default rule is used for DDL and table
