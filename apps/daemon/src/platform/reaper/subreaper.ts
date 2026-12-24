@@ -1,9 +1,9 @@
 import { dlopen } from "bun:ffi";
-import { constants } from "node:os";
 import { libcPath } from "../index.ts";
 import { processChildren, processStatus } from "../processTable.ts";
-import { OwnedProcessTree, running, TERM_GRACE_MS, type Child } from "./tree.ts";
-import { openPidFdTable, signalPinned } from "./pidfd.ts";
+import { linuxProcessTree } from "./linuxTree.ts";
+import { openPidFdTable } from "./pidfd.ts";
+import { running, TERM_GRACE_MS, type Child } from "./tree.ts";
 
 const PR_SET_CHILD_SUBREAPER = 36;
 
@@ -46,14 +46,7 @@ export const becomeSubreaper = () => {
   };
 
   return (child: Child) => {
-    const tree = new OwnedProcessTree(process.pid, {
-      children: processChildren,
-      status: processStatus,
-      signal: (pid, signal, started) => {
-        if (started === undefined || (signal !== "SIGTERM" && signal !== "SIGKILL")) return;
-        signalPinned(pidfds, pid, started, constants.signals[signal]);
-      },
-    });
+    const tree = linuxProcessTree(process.pid, pidfds);
 
     const reap = () => void reapAdopted(child);
     process.on("SIGCHLD", reap);

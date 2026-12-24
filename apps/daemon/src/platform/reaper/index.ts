@@ -4,7 +4,8 @@ import { executableOf } from "../executable.ts";
 import { containProcessUntilEmpty } from "../windowsNative.ts";
 import { posixSupervisorRetirement } from "./posixSupervisorRetirement.ts";
 import { DARWIN_BOOTSTRAP, DARWIN_OWNER_READY, supervisorArgs } from "./launchArgs.ts";
-import { startMessage, STOP_PROCESS } from "./messages.ts";
+import { OWNER_VARIABLE, startMessage, STOP_PROCESS } from "./messages.ts";
+import { running } from "./tree.ts";
 
 type Stdio = "pipe" | "ignore";
 
@@ -48,6 +49,31 @@ export const startWindowsProcess = (
   }
 };
 
+/** A killed supervisor can't reap, so the Daemon stops its orphans; the answer stays unconfirmed. */
+const linuxRetirement = (child: Bun.Subprocess, owner: string) => {
+  const stopOrphans = async () => {
+    if (child.signalCode === null) return;
+
+    try {
+      const { stopLinuxOrphans } = await import("./linuxOrphans.ts");
+      await stopLinuxOrphans(child, owner);
+    } catch {
+      // The orphans stay, which the unconfirmed retirement already says.
+    }
+  };
+
+  const settled = child.exited.then(stopOrphans, stopOrphans);
+  const retire = posixSupervisorRetirement(child);
+
+  return async () => {
+    const confirmed = await retire();
+
+    if (!running(child)) await settled;
+
+    return confirmed;
+  };
+};
+
 const spawnSupervised = <In extends Stdio, Err extends Stdio>(
   argv: ReadonlyArray<string>,
   {
@@ -58,9 +84,11 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
   }: OwnedOptions<In, Err>
 ): OwnedProcess<In, Err> => {
   const darwin = process.platform === "darwin";
+  const owner = crypto.randomUUID();
+  const env = childEnv(options.env);
 
   const message = startMessage(
-    childEnv(options.env),
+    process.platform === "linux" ? { ...env, [OWNER_VARIABLE]: owner } : env,
     windowsVerbatimArguments,
     reportLaunch,
     expectedCanonicalCwd
@@ -122,7 +150,7 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
     throw error;
   }
 
-  return { child, retire: posixSupervisorRetirement(child), whenRetired };
+  return { child, retire: linuxRetirement(child, owner), whenRetired };
 };
 
 /** Owns one CLI invocation; retirement must also be awaited after a successful exit. */
