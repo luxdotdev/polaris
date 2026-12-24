@@ -17,6 +17,12 @@ const SHELL = /^(?:sh|bash|zsh|fish|dash|ksh|csh|tcsh|cmd|powershell|pwsh)(?:\.e
  */
 const REWRITES = /^(?:-[A-Za-z0-9]*[CS]|--(?:[cds](?:=|$)|ch|cw|dir|sp))/;
 
+/** A path joined to a short option, as in `make -fdir/Makefile`: where the option ends is a guess. */
+const ATTACHED_PATH = /^-[^-].*[\\/]/;
+
+/** The value a short option may carry without a gap, such as the file in `-ffile`. */
+const attachedValue = (word: string) => (/^-[^-]./.test(word) ? [word.slice(2)] : []);
+
 const isShell = (word: string) => SHELL.test(win32.basename(word));
 
 /** A guess at the words in a program's own code, and the path in `--dir=path` or `a:b`. */
@@ -36,9 +42,12 @@ export const namedPaths = (
   windows = process.platform === "win32"
 ): ReadonlyArray<string> | null => {
   if (Predicate.isString(script)) return null;
-  const words = new Set(script.flatMap((arg) => [arg, ...looseWords(arg)]));
+  const split = script.flatMap((arg) => [arg, ...looseWords(arg)]);
+  const words = new Set(split.flatMap((word) => [word, ...attachedValue(word)]));
   words.delete("");
-  const unreadable = (word: string) => isShell(word) || REWRITES.test(word);
+
+  const unreadable = (word: string) =>
+    isShell(word) || REWRITES.test(word) || ATTACHED_PATH.test(word);
 
   if (words.size > MAX_WORDS || [...words].some(unreadable)) return null;
   const { isAbsolute, sep } = windows ? win32 : posix;

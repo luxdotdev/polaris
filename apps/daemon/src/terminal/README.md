@@ -36,7 +36,7 @@ string through the Host user's shell. It uses the allowlisted environment if the
 with that policy, or if the resolved cwd, or any argument or word in one taken as a path (through its
 links) or as a program on `PATH`, is inside a Review Checkout. While the Host has a Review Checkout,
 a script whose paths can't be known before it runs gets the allowlisted environment too: a string or
-any argv with a shell in it, options such as `-C` and `--cwd`, and a path with `..` that doesn't
+any argv with a shell in it, options such as `-C` and `--cwd`, a path joined to a short option, and a path with `..` that doesn't
 resolve. That environment still has `PATH` and `HOME`. A path that another program builds in its own
 code (`awk`, `node -e`) isn't seen. It does not read exports from the live shell.
 
