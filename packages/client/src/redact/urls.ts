@@ -147,7 +147,7 @@ const scrubPair = (pair: string, lead: number): string => {
   if (equals === null || equals.index <= lead) {
     const safe = pair.replace(pathVendor, marker);
 
-    return safe === pair && pair.length > lead + 8 && secretValue(pair.slice(lead))
+    return safe.length > lead + 8 && secretValue(safe.slice(lead))
       ? pair.slice(0, lead) + marker
       : safe;
   }

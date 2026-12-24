@@ -112,6 +112,8 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("escaped elements without content", repeated("&lt;password&gt;")),
   linearCase("escaped elements", repeated("&lt;password a=&quot;b&quot;&gt;c&lt;/password&gt;")),
   linearCase("unicode-escaped elements", repeated("\\u003cpassword\\u003ea")),
+  linearCase("escaped tags with a name", repeated("&lt;b name=&quot;password&quot; ")),
+  linearCase("escaped tags without a close", repeated("&lt;b name ")),
   linearCase("escaped tags", repeated("&lt;b&gt;")),
   linearCase("multiply escaped ampersands", repeated("&amp;amp;amp;")),
   linearCase("cut elements", repeated('<password value="a" ')),

@@ -366,12 +366,20 @@ const markupCharacter = (escape: string): string => {
 // How much of an escaped element is decoded; content that goes on is hidden to its line's end.
 const MAX_ESCAPED = 2048;
 
+// `name="password"` and `type="password"` make another element's value a credential: worth decoding.
+const hasNamingAttribute = (text: string, offset: number): boolean => {
+  const head = text.slice(offset, offset + MAX_MARKUP);
+  const end = head.search(/[lg]t;|6[02];|3[ce];|u003[ce]/i);
+
+  return /(?:type|name|key|id)\s{0,16}=/i.test(end < 0 ? head : head.slice(0, end));
+};
+
 // Documentation's `&lt;password&gt; and …`: nothing glued to it.
 const escapedPlaceholder = /^\s*>(?:[\s)\]>,;:.({|'"`\\]|$)/;
 
 /** A sensitive element written with escapes: read decoded by the same scanner, its ranges mapped back. */
 export const escapedCredentials = (text: string, name: string, offset: number) => {
-  if (!sensitive(name)) return { ranges: [], whole: false };
+  if (!sensitive(name) && !hasNamingAttribute(text, offset)) return { ranges: [], whole: false };
   let stop = Math.min(text.length, offset + MAX_ESCAPED);
   const source = text.slice(offset, stop);
   const steps: Array<readonly [plain: number, raw: number]> = [];
