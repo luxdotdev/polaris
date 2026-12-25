@@ -10,6 +10,7 @@ import { type ComponentProps, useId, useMemo } from "react";
 import { browserLinkOf } from "../../../browser/index.ts";
 import { FileLink, useEditorPlace } from "../../../editor-links/index.ts";
 import { BrowserLink } from "./BrowserLink.tsx";
+import { TABLE_CELLS } from "./cells.tsx";
 import { CodeBlock } from "./code/CodeBlock.tsx";
 import { COPY_TABLE } from "./copyControls.tsx";
 import { editorLinkOf, rehypeFileLinks } from "./fileLinks.ts";
@@ -44,6 +45,7 @@ interface Hast {
 
 const COMPONENTS: Components = {
   ...COPY_TABLE,
+  ...TABLE_CELLS,
   pre: CodeBlock,
   // A path reads from the session's Host; a URL is an ordinary image.
   img: ({ node, ...props }: ComponentProps<"img"> & Hast) => {

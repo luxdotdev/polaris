@@ -155,6 +155,7 @@
   & table {
     border-collapse: collapse;
     font-size: var(--text-caption);
+    overflow-wrap: break-word;
     width: 100%;
   }
 
@@ -164,6 +165,21 @@
     border-width: 0 0 1px;
     padding: 4px 8px;
     text-align: left;
+    vertical-align: top;
+  }
+
+  & th {
+    white-space: nowrap;
+  }
+
+  /* Prose and long paths keep a readable width and wrap in it; past that the table scrolls. */
+  & td[data-long] {
+    min-width: 160px;
+    overflow-wrap: anywhere;
+  }
+
+  & td[data-long] :is(button, .truncate) {
+    white-space: normal;
   }
 
   & tr:last-child > td {

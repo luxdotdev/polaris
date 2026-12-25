@@ -3,6 +3,7 @@ import "./preview.css";
 import { type ComponentProps, useRef, useState, useMemo } from "react";
 import { Predicate } from "effect";
 import { CodeBlock } from "../../session/ui/markdown/code/CodeBlock.tsx";
+import { TABLE_CELLS } from "../../session/ui/markdown/cells.tsx";
 import { type Components, Markup } from "../../session/ui/markdown/words/Markup.tsx";
 import { renderHtml } from "../../session/ui/markdown/words/render.ts";
 import { PreviewImage } from "./Image.tsx";
@@ -79,6 +80,7 @@ const Rendered = ({
     () => ({
       img: imageComponent,
       pre: CodeBlock,
+      ...TABLE_CELLS,
       // A wide table scrolls on its own rather than widening the page.
       table: ({ node: _node, ...props }: ComponentProps<"table"> & { readonly node?: unknown }) => (
         <div data-md="table-wrapper">
