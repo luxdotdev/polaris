@@ -15,13 +15,15 @@ import {
   recent,
   scanApart,
   singleAuthCredential,
+  spacedCredential,
+  spacedGap,
   spaces,
   valueEnd,
 } from "./scan.ts";
 
 // `//user:pass@host` and scheme-less `user:pass@host`, which `isUserinfo` tells from `to:bob@host`.
 export const userinfo =
-  /(?:(?<![\w.:/@-])\/\/[^\s/?#@:]{0,256}:|(?:(?<![\w.:/@-])|(?<=\bmailto:))[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w-]))/;
+  /(?:(?<![\w.:/@-])\/\/[^\s/?#@:]{0,256}:|(?:(?<![\w.:/@-])|(?<=\bmailto:))[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w[-]))/;
 
 const userinfoHost = /[^\s@/?#:]{1,256}@[\w-]+(?:\.[\w-]+)*(?::\d|\/)/y;
 
@@ -39,13 +41,32 @@ const loginNext =
 const recordLabel =
   /^(?:to|from|cc|bcc|by|user|e?mail|mailto|author|contact|login|account|reply-to|sender|recipient|owner|assignee|reviewer|maintainer|sips?|xmpp|acct|name|id|[\w.-]{0,64}[-_.](?:by|id|to|from|email|name)|npm|jsr|workspace|patch|link|file|catalog|git|github|gitlab|image|tag|ref|branch|version|v?\d[\w.-]*)$/i;
 
-// A password and a host: letters and digits, or a symbol, before a name that is no digest or version.
-const loginAhead =
-  /(?=[^\s@/?#:]{6,256}@)(?=[^\s@\d]{0,256}(?:\d|[!$%^&*~+]))(?=[^\s@A-Za-z]{0,256}[A-Za-z])[^\s@/?#:"'`<>,;(){}[\]]{6,256}@(?!sha\d|latest\b|next\b|canary\b)[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}(?![\w@=(])/y;
+const octet = String.raw`(?:25[0-5]|2[0-4]\d|1?\d?\d)`;
+
+const address = String.raw`${octet}(?:\.${octet}){3}(?!\.?[\w@=(-])|\[[\da-fA-F:.]{2,45}\]`;
+
+// A password and a host: letters and digits, or a symbol, before an address or a name that is no digest
+// or version.
+const loginAhead = new RegExp(
+  String.raw`(?=[^\s@/?#:]{6,256}@)(?=[^\s@\d]{0,256}(?:\d|[!$%^&*~+]))(?=[^\s@A-Za-z]{0,256}[A-Za-z])[^\s@/?#:"'\x60<>,;(){}[\]]{6,256}@(?:${address}|(?!sha\d|latest\b|next\b|canary\b)[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}(?![\w@=(]))`,
+  "y"
+);
+
+// A password without a letter: longer than a port, before an address or a name with a dot in it.
+const digitsAhead = new RegExp(
+  String.raw`[\d!$%^&*~+]{6,256}@(?:${address}|[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){1,8}(?![\w@=(]))`,
+  "y"
+);
+
+// Labels of a number: `ts:1734567890@node.local`.
+const numberLabel =
+  /(?:^|[-_.])(?:at|build|count|date|epoch|job|line|offset|order|pid|port|pr|rev|revision|run|seq|size|time|timestamp|ts|uid|gid)$/i;
 
 /** Whether `label:` starts a `user:password@host` with nothing else to say so (V-260). */
 export const isPlainLogin = (label: string, text: string, offset: number): boolean =>
-  !recordLabel.test(label) && endOf(loginAhead, text, offset) > offset;
+  !recordLabel.test(label) &&
+  (endOf(loginAhead, text, offset) > offset ||
+    (!numberLabel.test(label) && endOf(digitsAhead, text, offset) > offset));
 
 // `a:b@c.d/e`: one character is a placeholder, not a password.
 const placeholder = /[A-Za-z]@[\w.-]+\//y;
@@ -76,13 +97,39 @@ export const isUserinfo = (text: string, match: RegExpExecArray, offset: number)
 // `sqlplus scott/tiger@db` and `jdbc:oracle:thin:scott/tiger@//h`: the match ends after the user's `/`.
 // A tool's name after a blank and `-` is a flag, not a new start: `rman -rman …` was quadratic (V-557).
 export const oracle =
-  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|(?<![^\S\r\n]-)\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target)){0,64}[^\S\r\n]+(?=["']?\w)(?:userid=)?)["']?[\w$#.-]{1,128}\//;
+  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|(?<![^\S\r\n]-)\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target)){0,64}[^\S\r\n]+(?:(?:\\{0,7}["'])?userid=)?)(?:\\{0,7}["'])?[\w$#.-]{1,128}\//;
 
 const oraclePassword = /[^\s"']{1,256}(?=@)|[^\s"'@]{1,256}/y;
 
-export const oracleCredential = (text: string, offset: number): Range | undefined => {
+const oracleQuote = /\\{0,7}["'](?=(?:userid=)?[\w$#.-]{1,128}\/$)/i;
+
+// The last `@` and a service; an `@` before other text is part of the password.
+const oracleService = /@[^\s@]*(?:\s{1,16}as\s{1,16}\w{1,16})?$/i;
+
+// `'scott/ti ger@db'`: the password goes on to the last `@` in the quotes, blanks and all (V-260).
+const quotedOracle = (text: string, index: number, offset: number): Range | undefined => {
+  const quote = oracleQuote.exec(text.slice(index, offset));
+
+  if (quote === null) return;
+  const start = index + quote.index;
+  const close = closeOf(text, start, false);
+  const end = close > start ? close - quote[0].length : lineEnd(text, offset);
+  const at = text.slice(offset, end).search(oracleService);
+
+  return credential(text, offset, at < 0 ? end : offset + at);
+};
+
+/** The password of an `oracle` match, which runs from `index` to `offset`. */
+export const oracleCredential = (
+  text: string,
+  index: number,
+  offset: number
+): Range | undefined => {
   if (openLength(text, offset) === 0) {
-    return credential(text, offset, endOf(oraclePassword, text, offset));
+    return (
+      quotedOracle(text, index, offset) ??
+      credential(text, offset, endOf(oraclePassword, text, offset))
+    );
   }
 
   const close = closeOf(text, offset, false);
@@ -900,4 +947,29 @@ export const tupleCredential = (text: string, label: string, index: number, offs
   const close = closeOf(text, offset, false);
 
   return credential(text, offset, close > offset ? close : lineEnd(text, offset));
+};
+
+/**
+ * Any name before a blank and a word that may be random; `namedCredential` reads both. The digit is
+ * asked for here, so prose costs no call.
+ */
+export const named = new RegExp(
+  String.raw`(?<![\w.$/-])(?<named>[\w.-]{2,128})(?![\w.-])(?=[\s：])(?=${spacedGap.source}["'\x60]?(?=[A-Za-z_-]{0,255}\d)[\w-]{12})`
+);
+
+// `server.key` and `prod.token` are files. A session's id, a passed test and an `auth` module are records.
+const recordName = /\.(?:key|token|secret|cookies?|credentials?)$|(?:session|^pass|^auth)$/i;
+
+// Whole words around one short number, as in `OAuth2ClientProvider`: a type or a variable.
+const wordedName =
+  /^(?=\D*\d{1,4}\D*$)(?=.*[a-z]{4})(?:[a-z]{3,}(?![a-z]))?(?:[A-Z]{1,5}(?:[a-z]{3,}(?![a-z])|(?=[\d_-]|$))|\d{1,4}(?:[a-z]{3,}(?![a-z]))?|[_-])+$/;
+
+/** `refresh_token x` and `ENV GITHUB_TOKEN x`: a random-looking word after any credential's name (V-529). */
+export const namedCredential = (text: string, name: string, offset: number) => {
+  if (recordName.test(name) || !sensitive(name)) return;
+  const range = spacedCredential(text, offset);
+
+  return range === undefined || wordedName.test(text.slice(range.start, range.end))
+    ? undefined
+    : range;
 };
