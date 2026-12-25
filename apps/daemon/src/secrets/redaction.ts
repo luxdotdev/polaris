@@ -249,18 +249,30 @@ export interface TextRedaction {
   readonly readByteTails: typeof byteListTails;
 }
 
-/** A held run longer than this is released, so one endless run can't stall a stream. */
+/** Of a longer run only the end is held, so one endless run can't stall a stream. */
 const MAX_HELD_RUN = 16 * 1024;
+
+const heldRuns = new WeakMap<ReadonlyArray<string>, number>();
+
+/** How much of a run's end to hold: any layered form of a secret; twice the longest covers base64 over it. */
+const heldRunOf = (forms: ReadonlyArray<string>) => {
+  const known =
+    heldRuns.get(forms) ??
+    forms.reduce((most, form) => Math.max(most, 2 * form.length), MAX_HELD_RUN);
+
+  heldRuns.set(forms, known);
+
+  return known;
+};
 
 /** Characters of an encoded run (base64, percent, JSON or HTML escapes) a secret may be inside. */
 const ENCODED = /[A-Za-z0-9+/=_%\\&#;.-]/;
 
-/** Length of the encoded run ending `text`, scanned backwards so the cost is the run's length. */
-const encodedRun = (text: string) => {
+/** Length of the encoded run ending `text`, at most `most`, scanned backwards so that bounds the cost. */
+const encodedRun = (text: string, most: number) => {
   let start = text.length;
 
-  while (start > 0 && text.length - start <= MAX_HELD_RUN && ENCODED.test(text[start - 1]!))
-    start--;
+  while (start > 0 && text.length - start < most && ENCODED.test(text[start - 1]!)) start--;
 
   return text.length - start;
 };
@@ -289,7 +301,7 @@ const BASE64_LINE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
 const OPEN_LINE = /^[\s>|+#*-]{0,8}[A-Za-z0-9+/=_-]*$/;
 
 /** Length of the trailing block of dump or wrapped base64 lines, which a view reads as one. */
-const lineBlock = (text: string) => {
+const lineBlock = (text: string, most: number) => {
   let start = text.length;
   let lineEnd = text.length;
   let open = !text.endsWith("\n");
@@ -299,7 +311,7 @@ const lineBlock = (text: string) => {
   while (lineEnd > 0) {
     const lineStart = text.lastIndexOf("\n", lineEnd - 1) + 1;
 
-    if (text.length - lineStart > MAX_HELD_RUN) break;
+    if (text.length - lineStart > most) break;
     const line = withoutControls(text.slice(lineStart, lineEnd));
 
     // An open line can hold only a colour code so far; an empty complete line ends the block.
@@ -380,16 +392,16 @@ export const heldTail = (
 ) => {
   const open = openEscape(text);
   const settled = text.slice(0, text.length - open);
-  const run = encodedRun(settled);
+  const most = heldRunOf(forms);
 
   const tail =
     open +
     Math.max(
       pendingTail(settled, forms),
-      run > MAX_HELD_RUN ? 0 : run,
+      encodedRun(settled, most),
       compactTail(settled, forms),
       escapedTail(settled, literals, readByteTails),
-      lineBlock(settled)
+      lineBlock(settled, most)
     );
 
   // Never cuts an escape sequence in two: the half held back would no longer read as one.
@@ -397,8 +409,10 @@ export const heldTail = (
 };
 
 /** Length of a dump block whose last line is unfinished: its columns still repeat the same bytes. */
-const openDump = (text: string) =>
-  isDumpLine(withoutControls(text.slice(text.lastIndexOf("\n") + 1))) ? lineBlock(text) : 0;
+const openDump = (text: string, { forms }: TextRedaction) =>
+  isDumpLine(withoutControls(text.slice(text.lastIndexOf("\n") + 1)))
+    ? lineBlock(text, heldRunOf(forms))
+    : 0;
 
 /** The redaction a held tail was checked against, then `next`'s, so a change can't release it. */
 const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedaction | null =>
@@ -425,7 +439,7 @@ export const streamRedactor = (current: () => TextRedaction | null): StreamRedac
       held.delete(key);
 
       if (redaction === null) return combined;
-      const dump = combined.length - openDump(combined);
+      const dump = combined.length - openDump(combined, redaction);
       const redacted = redaction.text(combined.slice(0, dump));
       const tail = heldTail(redacted, redaction);
       const rest = redacted.slice(redacted.length - tail) + combined.slice(dump);
