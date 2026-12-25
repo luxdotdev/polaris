@@ -1,69 +1,50 @@
 /**
  * Renders a component to its host element tree without a native renderer: React Native's views are
- * mocked as strings, and every function component (hook-free past `useStyles`) is called in place.
+ * strings (`runtime/native.preload.ts`), and every function component is called in place.
  */
-import { mock } from "bun:test";
 import { Predicate } from "effect";
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import type { MobileColours } from "../../theme/appearance.ts";
+import { Children, type Context, isValidElement, type ReactElement, type ReactNode } from "react";
+import { rendered } from "../../hookHarness.testing.ts";
+import { FormSheet } from "../../sheet/FormSheet.tsx";
 
 interface Props {
   readonly children?: ReactNode;
   readonly onPress?: () => void;
+  readonly value?: object;
 }
 
-const HOSTS = [
-  "View",
-  "Text",
-  "TextInput",
-  "Pressable",
-  "ScrollView",
-  "Switch",
-  "ActivityIndicator",
-  "KeyboardAvoidingView",
-] as const;
+type Provided = Context<object | undefined> & { _currentValue: object | undefined };
 
-// SAFETY: the styles only read colour names off it, and each one answers with a string.
-const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
+/** react 19.3.0 (pinned): a Provider's element type is the context itself. */
+type ProviderElement = ReactElement<Props> & { readonly type: Provided };
 
-/** Mocks React Native and the theme; call before importing the component under test. */
-export const mockNative = (
-  palette: () => MobileColours = () => colours,
-  setting: (key: string) => string | undefined = () => undefined
-) => {
-  void mock.module("react-native-svg", () => ({
-    default: "Svg",
-    Path: "Path",
-    Circle: "Circle",
-    Defs: "Defs",
-    LinearGradient: "Gradient",
-    Rect: "Rect",
-    Stop: "Stop",
-  }));
-  void mock.module("react-native", () => ({
-    AccessibilityInfo: { announceForAccessibility: () => undefined },
-    ...Object.fromEntries(HOSTS.map((name) => [name, name])),
-    Settings: { get: setting },
-    Keyboard: { dismiss: () => undefined },
-    Linking: { openURL: async () => undefined },
-    Platform: { OS: "ios", select: <T>(o: { ios?: T }) => o.ios },
-    StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-  }));
-  void mock.module("../../theme/index.ts", () => ({
-    themedStyles:
-      <T>(factory: (c: MobileColours) => T) =>
-      () =>
-        factory(palette()),
-    useTheme: () => ({ colours: palette() }),
-  }));
+/** A Provider's children, walked while its context holds its value. */
+export const provided = <T>(element: ProviderElement, walk: () => T): T => {
+  const context = element.type;
+  const outer = context._currentValue;
+
+  context._currentValue = element.props.value;
+
+  try {
+    return walk();
+  } finally {
+    context._currentValue = outer;
+  }
 };
 
-/** The tree with every function component expanded into what it renders. */
-export const expand = (node: ReactNode): ReactNode => {
-  if (Array.isArray(node)) return node.map(expand);
+export const isProvider = (element: ReactElement<Props>): element is ProviderElement =>
+  Predicate.hasProperty(element.type, "_currentValue");
+
+const walk = (node: ReactNode): ReactNode => {
+  if (Array.isArray(node)) return node.map(walk);
 
   if (!isValidElement<Props>(node)) return node;
+
+  // The real one presents through the router and renders nothing; its content is what's on screen.
+  if (node.type === FormSheet)
+    return { ...node, props: { ...node.props, children: walk(node.props.children) } };
+
+  if (isProvider(node)) return provided(node, () => walk(node.props.children));
 
   // A `memo` component is an object around the function it renders with.
   const component = Predicate.hasProperty(node.type, "type") ? node.type.type : node.type;
@@ -72,11 +53,14 @@ export const expand = (node: ReactNode): ReactNode => {
     // SAFETY: the components under test are plain function components of these props.
     const render = component as (props: Props) => ReactNode;
 
-    return expand(render(node.props));
+    return walk(render(node.props));
   }
 
-  return { ...node, props: { ...node.props, children: expand(node.props.children) } };
+  return { ...node, props: { ...node.props, children: walk(node.props.children) } };
 };
+
+/** The tree with every function component expanded into what it renders. */
+export const expand = (node: ReactNode): ReactNode => rendered(() => walk(node));
 
 const elements = (node: ReactNode): ReadonlyArray<ReactElement<Props>> => {
   if (Array.isArray(node)) return node.flatMap(elements);

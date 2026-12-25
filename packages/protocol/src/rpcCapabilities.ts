@@ -334,6 +334,7 @@ export const RPC_CAPABILITIES = {
   "computerUse.preview.latest": "computer-use.preview",
   "shares.create": shares,
   "shares.renew": shares,
+  "shares.setRole": "shares.set-role",
   "shares.revoke": shares,
   "shares.list": shares,
   "shares.watchPresence": shares,

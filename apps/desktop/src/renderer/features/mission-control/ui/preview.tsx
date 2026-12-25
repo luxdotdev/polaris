@@ -1,10 +1,12 @@
 /**
  * The preview pane's contents for the focused row (ENG-1360): a session and its request answered
- * in place, the Lead preview, or one Task's Claim with Approve / Send back / Open in Review.
+ * in place, the Lead preview, one Task's Claim with Approve / Send back / Open in Review, or
+ * what a Review, Turn, file or Worktree row stands for.
  */
 import type { MissionItem, NeedsYouWorker } from "../model/types.ts";
 import { DesktopOnlyPreviewPane } from "./preview/desktopOnly.tsx";
 import { LeadPreviewPane } from "./preview/lead.tsx";
+import { PlacePreviewPane } from "./preview/place.tsx";
 import { SessionPreviewPane } from "./preview/session.tsx";
 import { TaskPreviewPane, type TaskTarget } from "./preview/task.tsx";
 
@@ -54,6 +56,14 @@ export const Preview = (props: PreviewProps) => {
 
   if (item?.kind === "session")
     return <SessionPreviewPane key={item.id} item={item} onClose={onClose} />;
+
+  if (
+    item?.kind === "review" ||
+    item?.kind === "worktree" ||
+    item?.kind === "turn" ||
+    item?.kind === "changed-file"
+  )
+    return <PlacePreviewPane item={item} />;
 
   return null;
 };

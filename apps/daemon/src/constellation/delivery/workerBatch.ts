@@ -7,7 +7,7 @@ import { acceptedBlockInput } from "../blocked.ts";
 import { GraphDecision, refusal } from "../decision.ts";
 import { inputDelivered, unblockForInput } from "../journal.delivery.ts";
 import { journalContext } from "./journal.ts";
-import { pendingInputs, type PendingInput } from "./messages.ts";
+import { pauseHoldsInput, pendingInputs, type PendingInput } from "./messages.ts";
 import { newTurn, takesDelivery } from "./turns.ts";
 import { localInputText, withholdTransfer } from "./privateResults.ts";
 import type { ProtectTransfer } from "../../store/EventStore.ts";
@@ -19,7 +19,7 @@ const MAX_BATCH_CHARS = 32_000;
 /** Take the oldest worker-role prefix, even when a later input made the Turn eligible. */
 const workerBatch = (graph: ConstellationRecord, sessionId: SessionId) => {
   const queued = pendingInputs(graph)
-    .filter((i) => i.sessionId === sessionId && i.worker)
+    .filter((i) => i.sessionId === sessionId && i.worker && !pauseHoldsInput(graph, i))
     .toSorted((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
 
   const batch: PendingInput[] = [];
@@ -79,7 +79,10 @@ export const deliverWorkerBatch = Effect.fnUntraced(function* (
   const d = new GraphDecision(graph, journalContext(graph, turn.startedAt));
 
   // Synthetic acceptance sorts first and must receipt while the block still exists.
-  if (blocked !== undefined && acceptedBlockInput(graph, blocked) === null) {
+  if (
+    blocked !== undefined &&
+    !inputs.some((input) => input.id === acceptedBlockInput(graph, blocked)?.id)
+  ) {
     const deferred = !inputs.some((input) => input.id === trigger.id);
     unblockForInput(
       d,

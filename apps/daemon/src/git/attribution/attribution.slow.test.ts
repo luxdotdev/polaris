@@ -12,6 +12,7 @@ import { DiffSpec } from "../diff.ts";
 import { gitText } from "../git.ts";
 import { handleGitDiff } from "../GitRpcs.ts";
 import { HEAVY_GIT_MS, removeTempDir, tempDir } from "../testing.ts";
+import { attributeTurns } from "./index.ts";
 import { SharedCheckout, type SharedSession } from "./testing.ts";
 
 const open: Array<SharedCheckout> = [];
@@ -280,6 +281,52 @@ describe("two sessions in one checkout", () => {
     expect((await mine.diff("session", false, TEAMMATE)).text).not.toContain("plum");
   });
 
+  it("a Teammate never sees what a session from elsewhere did before a Turn the Harness started", async () => {
+    const { checkout, mine, theirs } = await two();
+    await theirs.end();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.end();
+
+    const elsewhere = tempDir("polaris-elsewhere-");
+    dirs.push(elsewhere);
+    const visitor = await (await checkout.session("Jam", { cwd: elsewhere })).start();
+    await visitor.create("plums.ts", "plum jam\n");
+    await visitor.end();
+
+    await mine.start({ continued: true });
+    await mine.create("new-pear.ts", "fresh\n");
+    await mine.end();
+
+    const joined = (await mine.diff("session", false, TEAMMATE)).text;
+    expect(joined).toContain("fresh");
+    expect(joined).not.toContain("plum");
+
+    // The joined Turn alone: its change starts where the Turn before it ended.
+    const [asked, continued] = [mine.turns[0]!, mine.turns[1]!];
+
+    const own = await checkout.run(
+      Effect.flatMap(EventStore, (store) =>
+        attributeTurns(
+          store,
+          {
+            sessionId: mine.id,
+            firstTurnId: continued.id,
+            lastTurnId: continued.id,
+            since: asked.endedAt,
+          },
+          Effect.succeed({
+            root: checkout.root,
+            before: asked.checkpointAfter!,
+            after: continued.checkpointAfter!,
+          }),
+          true
+        )
+      )
+    );
+
+    expect(own?.others.map(({ path }) => path)).toEqual(["plums.ts"]);
+  });
+
   it("Turns still running are told apart against the working tree", async () => {
     const { mine, theirs } = await two();
     await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
@@ -331,6 +378,40 @@ describe("two sessions in one checkout", () => {
     expect(await mine.panel()).toMatchObject({
       files: { [pear]: ["+mine"] },
       others: { "梅 plum.ts": ["Water the plums"] },
+    });
+  });
+});
+
+describe("another session's writes that leave no record", () => {
+  it("what one may have written during this session's command is marked", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.command(() =>
+      theirs.blindCommand(() => checkout.write("src/private.ts", "secret plan\n"))
+    );
+    await mine.end();
+    await theirs.end();
+
+    expect(await mine.panel()).toEqual({
+      files: { "src/private.ts": ["+secret plan"] },
+      marked: { "src/private.ts": ["Water the plums"] },
+      others: {},
+    });
+  });
+
+  it("a command that ran at another time is this session's alone", async () => {
+    const { checkout, mine, theirs } = await two();
+    await theirs.blindCommand(() => {});
+    await theirs.say();
+    await mine.command(() => checkout.write("built.js", "built\n"));
+    await mine.say();
+    await theirs.blindCommand(() => {});
+    await mine.end();
+    await theirs.end();
+
+    expect(await mine.panel()).toEqual({
+      files: { "built.js": ["+built"] },
+      marked: {},
+      others: {},
     });
   });
 });
@@ -535,6 +616,141 @@ describe("a Teammate's Share of one session", () => {
     };
   };
 
+  it("a file another may have written unrecorded during its command is left out and counted", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.command(() =>
+      theirs.blindCommand(() => checkout.write("src/private.ts", "secret plan\n"))
+    );
+    await mine.end();
+    await theirs.end();
+
+    const { files, other, text } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+    expect(text).not.toContain("secret plan");
+  });
+
+  it("so is a file its file tool edited that holds a line nobody recorded", async () => {
+    const { checkout, mine, theirs } = await two();
+    await theirs.blindCommand(() =>
+      checkout.write(
+        "src/shared.ts",
+        checkout.read("src/shared.ts").replace("shared 12\n", "secret plan\n")
+      )
+    );
+    await mine.edit("src/shared.ts", { from: "shared 3\n", to: "mine\n" });
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await mine.end();
+    await theirs.end();
+
+    const { files, other, text } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+    expect(text).not.toContain("secret plan");
+  });
+
+  it("while the other's Turn runs, a write may not be recorded yet: only its file tools' edits show", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    let record = async () => {};
+
+    await mine.command(() => {
+      record = theirs.creating("src/private.ts", "secret plan\n");
+      checkout.write("built.js", "built\n");
+    });
+    await mine.end();
+    expect((await read(mine)).files).toEqual(["src/pears.ts"]);
+
+    await record();
+    await theirs.end();
+    expect((await read(mine)).files).toEqual(["built.js", "src/pears.ts"]);
+  });
+
+  it("what its command did before the other could write unrecorded is still shown", async () => {
+    const { checkout, mine, theirs } = await two();
+    await mine.command(() => checkout.write("built.js", "built\n"));
+    await mine.say();
+    await theirs.blindCommand(() => checkout.write("src/plums.ts", "secret plan\n"));
+    await mine.end();
+    await theirs.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["built.js"]);
+    expect(other).toEqual({ files: [], more: 1 });
+  });
+
+  /** A session that started in another repository, at work meanwhile. */
+  const fromElsewhere = async (checkout: SharedCheckout) => {
+    const repository = await SharedCheckout.make(FILES);
+    open.push(repository);
+
+    return (await checkout.session("Away", { cwd: repository.root })).start();
+  };
+
+  const alone = async () => {
+    const checkout = await SharedCheckout.make(FILES);
+    open.push(checkout);
+
+    return { checkout, mine: await (await checkout.session("Prune the pears")).start() };
+  };
+
+  it("a session started in another folder whose file tool writes here is another session's work", async () => {
+    const { checkout, mine } = await alone();
+    const away = await fromElsewhere(checkout);
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await away.create("src/private.ts", "secret plan\n");
+    await mine.end();
+    await away.end();
+
+    const { files, other, text } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+    expect(text).not.toContain("secret plan");
+  });
+
+  it("so is one whose command names a path here", async () => {
+    const { checkout, mine } = await alone();
+    const away = await fromElsewhere(checkout);
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await away.blindCommand(() => checkout.write("src/private.ts", "secret plan\n"), {
+      command: `cp plan.md ${checkout.root}/src/private.ts`,
+    });
+    await mine.end();
+    await away.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+  });
+
+  it("so is one whose command was seen to change nothing in its own repository", async () => {
+    const { checkout, mine } = await alone();
+    const away = await fromElsewhere(checkout);
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await away.command(() => {}, { command: `cp plan.md ${checkout.root}/src/private.ts` });
+    checkout.write("src/private.ts", "secret plan\n");
+    await mine.end();
+    await away.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 1 });
+  });
+
+  it("one that stayed in its own folder hides nothing", async () => {
+    const { checkout, mine } = await alone();
+    const away = await fromElsewhere(checkout);
+    await mine.blindCommand(() => checkout.write("built.js", "built\n"));
+    await away.blindCommand(() => {});
+    await mine.end();
+    await away.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["built.js"]);
+    expect(other).toBeUndefined();
+  });
+
   it("a file both changed that can't be told apart is left out and counted", async () => {
     const { mine, theirs } = await two();
     await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
@@ -579,6 +795,7 @@ describe("a Teammate's Share of one session", () => {
     await mine.command(() => move(checkout, "src/shared.ts", "src/moved.ts"));
     await mine.command(() => checkout.write("built.js", "built\n"));
     await mine.end();
+    await theirs.end();
 
     const { files, other, text } = await read(mine);
     expect(files).toEqual(["built.js", "src/pears.ts"]);
@@ -624,6 +841,7 @@ describe("a Teammate's Share of one session", () => {
     await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
     await mine.command(() => move(checkout, "old.ts", "renamed.ts"));
     await mine.end();
+    await theirs.end();
 
     const { files, other } = await read(mine);
     expect(files).toEqual(["renamed.ts", "old.ts"]);

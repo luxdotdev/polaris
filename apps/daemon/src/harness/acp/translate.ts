@@ -8,7 +8,12 @@ import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
 import { Option } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { agyGatewayItems, agyMcpItem } from "./agyItems.ts";
-import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
+import {
+  type FxCommandOutput,
+  fxCommandResult,
+  fxResultCommand,
+  fxStillRuns,
+} from "./fxCommandResult.ts";
 import { verifiedBrowserCall } from "./browserCall.ts";
 import { fxDiagnostic } from "./fxDiagnostics.ts";
 import type { AcpKind } from "./harnesses.ts";
@@ -135,7 +140,10 @@ const commandItem = (
   const item = {
     id: fields.toolCallId,
     command:
-      result?.command ?? P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
+      result?.command ??
+      (fx ? fxResultCommand(fields) : null) ??
+      P.shellCommand(fields) ??
+      (fields.title || fields.name || "command"),
     cwd: result?.cwd ?? cwd,
     output: replay ?? contentText(fields.content),
     backgroundTaskId: native?.backgroundTaskId ?? null,
@@ -144,7 +152,7 @@ const commandItem = (
   };
 
   return TurnItem.cases.CommandExecution.make(
-    fx ? { ...item, processFinished: native !== null } : item
+    fx ? { ...item, processFinished: !fxStillRuns(fields) } : item
   );
 };
 

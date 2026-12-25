@@ -179,6 +179,7 @@ const VARIANTS = [
     draft({
       includeDiagnostics: true,
       crashSignature: CrashSignature.make("7f3ac21e0011223344556677889900aa"),
+      crashOrigin: "host",
     }),
   ],
 ] as const;

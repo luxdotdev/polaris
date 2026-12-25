@@ -5,6 +5,7 @@ import { acceptedBlockInput } from "../blocked.ts";
 import { operatorRecipients, workerMessageAttempts } from "../heldMessages.ts";
 import { inputDeliveryKey } from "../../store/constellation.ts";
 import { AGENT_MESSAGE_CHARS, clipText } from "../agentText.ts";
+import { isOwnerMessage } from "../userPause.ts";
 import { frameText } from "./framing.ts";
 
 export interface PendingInput {
@@ -133,3 +134,9 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
 
   return inputs.filter((i) => !record.inputDeliveries.has(inputDeliveryKey(i.id, i.sessionId)));
 };
+
+/** Keep durable intents visible while paused; only the owner's inputs to Workers can run. */
+export const pauseHoldsInput = (record: ConstellationRecord, input: PendingInput): boolean =>
+  record.graph.state === "paused" &&
+  (input.sessionId === record.graph.leadSessionId ||
+    !isOwnerMessage(record.messages.get(input.id)));

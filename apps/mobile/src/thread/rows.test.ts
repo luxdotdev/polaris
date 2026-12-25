@@ -538,6 +538,31 @@ describe("idle compaction's Turn in the thread", () => {
   );
 });
 
+test("a background task continuation shares the menu and number of the Turn before it", () => {
+  const entries = [
+    { turn: turn(0, { userTurnNumber: 1 }), items: [reply("opening", "Started tests")] },
+    {
+      turn: turn(1, {
+        userTurnNumber: 1,
+        prompt: "",
+        trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
+      }),
+      items: [reply("report", "Tests passed")],
+    },
+    { turn: turn(2, { userTurnNumber: 2 }), items: [reply("next", "Reviewed results")] },
+  ];
+
+  const rows = threadRows(foldOf([snapshot(entries)])?.turns ?? [], new Set());
+
+  expect(
+    rows.flatMap((row) => (row.kind === "reply" ? [[row.turn?.number, row.turn?.turnId]] : []))
+  ).toEqual([
+    [1, entries[1]!.turn.id],
+    [1, entries[1]!.turn.id],
+    [2, entries[2]!.turn.id],
+  ]);
+});
+
 describe("a Turn Polaris began with Subagent reports", () => {
   const prompted = {
     turn: turn(0, { prompt: "Audit the parser", status: "completed" }),

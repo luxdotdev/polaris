@@ -140,7 +140,7 @@ export const subjectKey = (subject: ReviewSubject) =>
     ? `pull:${subject.pull.repo.owner}/${subject.pull.repo.name}#${subject.pull.number}`.toLowerCase()
     : `session:${subject.hostKey}:${subject.sessionId}`;
 
-export { type RevealRequest, revealInDiff } from "./model/reveal.ts";
+export { type RevealRequest, revealInDiff, revealInReview } from "./model/reveal.ts";
 
 /** The files of the open Review, for the risk column (file:line links, counts). */
 export type { ReviewFile };

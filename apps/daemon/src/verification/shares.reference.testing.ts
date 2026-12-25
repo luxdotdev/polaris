@@ -1,7 +1,7 @@
 /**
  * The Shares half of `packages/spec/shares.qnt` as a reference for `shares.model.slow.test.ts`:
- * `createShare`, `renewShare`, `revokeShare`, `tick`, `hello`, `refresh` and `call`. It refines the
- * spec's one statement per person into one per Share that lists the person's device, and adds the
+ * `createShare`, `renewShare`, `setRole`, `revokeShare`, `tick`, `hello`, `refresh` and `call`. It
+ * refines the spec's one statement per person into one per Share that lists the person's device, and adds the
  * share log; packages/spec/README.md, "Shares and Comments", has the mapping.
  */
 import type { ShareLogEntry } from "@polaris/protocol";
@@ -39,12 +39,14 @@ export interface Listing {
 interface ModelShare {
   readonly person: number;
   readonly target: Target;
-  readonly role: Role;
+  role: Role;
   expires: number;
   revoked: boolean;
   expiryLogged: boolean;
   accepted: boolean;
   deviceLogged: boolean;
+  /** Why the person's device was refused so far: each reason is logged once. */
+  readonly refused: Set<Vouch>;
   /** When the statement the Host holds for the person's device lapses; null when not listed. */
   statement: number | null;
   readonly log: Array<ShareLogEntry["_tag"]>;
@@ -126,6 +128,11 @@ const poll = (m: Model, id: number) => {
   if (said.vouch !== "vouched") {
     share.statement = null;
 
+    if (said.vouch !== "unlisted" && !share.refused.has(said.vouch)) {
+      share.refused.add(said.vouch);
+      share.log.push("DeviceRefused");
+    }
+
     return;
   }
 
@@ -165,6 +172,7 @@ export const createShare = (
     expiryLogged: false,
     accepted: false,
     deviceLogged: false,
+    refused: new Set(),
     statement: null,
     log: ["Invited"],
   });
@@ -190,6 +198,23 @@ export const renewShare = (m: Model, id: number, lifetime: number | null): strin
   // Its poll ended with it, so a new one asks the issuer again.
   if (ended) poll(m, id);
   settle(m);
+
+  return "ok";
+};
+
+/** The spec's `setRole`: only connections through this Share close. */
+export const setRole = (m: Model, id: number, role: Role): string => {
+  const share = m.shares.get(id);
+
+  if (share === undefined) return "share";
+
+  if (!live(m, share)) return "ended";
+
+  if (share.role === role) return "ok";
+  share.role = role;
+  share.log.push("Granted");
+
+  if (m.connections.get(share.person)?.has(id)) m.connections.delete(share.person);
 
   return "ok";
 };

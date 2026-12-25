@@ -5,6 +5,7 @@
  */
 import { externalUrl } from "../../../../shared/externalUrl.ts";
 import { isCodeExtension } from "../../editor-links/index.ts";
+import { type WholePath, wholePaths } from "./wholePaths.ts";
 
 export interface FileRun {
   readonly kind: "file";
@@ -89,6 +90,9 @@ const withoutDiffSide = (path: string, text: string, at: number) => {
   return DIFF_HEADER.test(text.slice(line, line + 11)) ? path.slice(2) : path;
 };
 
+const WHOLE =
+  /^(.+\.([A-Za-z]\w{0,9}))(?::(\d{1,9})(?::(\d{1,9}))?|\((\d{1,9})(?:,(\d{1,9}))?\))?$/;
+
 const numberOf = (digits: string | undefined) => (digits === undefined ? null : Number(digits));
 
 interface Found {
@@ -118,16 +122,49 @@ const fileAt = (match: RegExpMatchArray, text: string, offset: number): Found | 
   };
 };
 
+/** A path the output marks out whole, its place apart; null when it isn't code, config or docs. */
+const wholeFile = ({ start, text }: WholePath): Found | null => {
+  const [, path = "", extension = "", line, column, row, cell] = WHOLE.exec(text) ?? [];
+
+  return isCodeExtension(extension)
+    ? {
+        start,
+        run: {
+          kind: "file",
+          text,
+          path,
+          line: numberOf(line ?? row),
+          column: numberOf(column ?? cell),
+        },
+      }
+    : null;
+};
+
 /** Every link in order: paths in the text between URLs, and the URLs that may open. */
 function* linksIn(text: string, windows: boolean): Generator<Found> {
   const pattern = windows ? WINDOWS_PATHS : POSIX_PATHS;
 
-  function* filesIn(from: number, to: number): Generator<Found> {
+  function* wordsIn(from: number, to: number): Generator<Found> {
     for (const match of text.slice(from, to).matchAll(pattern)) {
       const found = fileAt(match, text, from);
 
       if (found !== null) yield found;
     }
+  }
+
+  function* filesIn(from: number, to: number): Generator<Found> {
+    let after = from;
+
+    for (const whole of wholePaths(text.slice(from, to), windows)) {
+      const found = wholeFile({ ...whole, start: from + whole.start });
+
+      if (found === null) continue;
+      yield* wordsIn(after, found.start);
+      yield found;
+      after = found.start + found.run.text.length;
+    }
+
+    yield* wordsIn(after, to);
   }
 
   let at = 0;

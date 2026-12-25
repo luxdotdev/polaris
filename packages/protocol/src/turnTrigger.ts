@@ -42,6 +42,15 @@ export const harnessTriggered = (
 ): trigger is typeof TurnTrigger.cases.BackgroundTasksReported.Type =>
   trigger != null && TurnTrigger.guards.BackgroundTasksReported(trigger);
 
+/** Whether the Turn joins the preceding user Turn, without changing who started it. */
+export const continuesUserTurn = (turn: {
+  readonly trigger?: TurnTrigger | null | undefined;
+  readonly idleCompaction?: boolean | null | undefined;
+}): boolean =>
+  turn.idleCompaction === true ||
+  harnessTriggered(turn.trigger) ||
+  (turn.trigger != null && TurnTrigger.guards.SubagentsReported(turn.trigger));
+
 /** Whether the Turn is a Watch Turn on a Navigator. */
 export const watchTriggered = (
   trigger: TurnTrigger | null | undefined

@@ -17,13 +17,15 @@ const workerNext = (state: string) => {
 };
 
 /** What the reader does next: its own Attempt's step, or the Lead's. */
-export const nextAction = (record: ConstellationRecord, reader?: SessionId) => {
+export const nextAction = (record: ConstellationRecord, reader?: SessionId, leaderless = false) => {
   const own =
     reader === undefined || reader === record.graph.leadSessionId
       ? undefined
       : record.graph.attempts.findLast((a) => a.sessionId === reader && activeAttempt(a));
 
   if (own !== undefined) return workerNext(own.state);
+
+  if (leaderless) return `Unarchive the Lead's session, ${record.graph.leadSessionId}.`;
 
   if (record.graph.attempts.some((a) => a.state === "review" && !inspecting(a)))
     return "Review the pending claims.";

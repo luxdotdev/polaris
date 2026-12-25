@@ -74,6 +74,16 @@ describe("the Scheduled list's lane says why, without any toast", () => {
       },
       "next Dec 14 at 9:00",
     ],
+    [
+      "paused by an agent",
+      { state: "paused", pauseReason: "requested", nextFiringAt: null },
+      "paused",
+    ],
+    [
+      "paused by the user",
+      { state: "paused", pauseReason: "user", nextFiringAt: null },
+      "paused by you",
+    ],
     ["done", { state: "done", nextFiringAt: null }, "done"],
   ] as const)("%s", (_name, fields, lane) => {
     expect(whenLane(fixtureSchedule(1, fields), NOW)).toBe(lane);

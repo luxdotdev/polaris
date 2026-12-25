@@ -1,12 +1,12 @@
 /** Every approval waiting on you, oldest first, with what the agent wants to do. */
-import { Action, ActionPanel, Icon, List } from "@raycast/api";
+import { Action, ActionPanel, List } from "@raycast/api";
 import { useState } from "react";
-import { AnswerForm } from "./components/AnswerForm.tsx";
+import { ApprovalActions } from "./components/ApprovalActions.tsx";
 import { HostDropdown, hostFilterOf } from "./components/HostDropdown.tsx";
-import { attempt } from "./components/toast.ts";
+import { approvalMarkdown } from "./lib/approvals.ts";
 import { sessionLink } from "./lib/links.ts";
-import { fence, plain } from "./lib/markdown.ts";
-import { type ApprovalRow, approvalRows, offersAlwaysAllow } from "./lib/rows.ts";
+import { plain } from "./lib/markdown.ts";
+import { type ApprovalRow, approvalRows } from "./lib/rows.ts";
 import { usePolaris, withPolaris } from "./polaris.tsx";
 
 const KIND_LABEL = {
@@ -25,33 +25,13 @@ const KIND_LABEL = {
 
 const markdownOf = ({ approval, session }: ApprovalRow) =>
   [
-    `## ${plain(approval.title)}`,
-    approval.detail === null ? "" : fence(approval.detail),
-    approval.options.length === 0 ? "" : approval.options.map((o) => `- ${plain(o)}`).join("\n"),
+    approvalMarkdown(approval),
     plain(`${session.entry.session.title} · ${session.workspaceName} · ${session.hostName}`),
-  ]
-    .filter((part) => part !== "")
-    .join("\n\n");
+  ].join("\n\n");
 
 const Actions = (props: { readonly row: ApprovalRow }) => {
-  const { client } = usePolaris();
   const { approval, session } = props.row;
   const sessionId = session.entry.session.id;
-
-  const respond = (
-    response: { readonly kind: "allow"; readonly remember: boolean } | { readonly kind: "deny" }
-  ) =>
-    attempt(
-      response.kind === "allow"
-        ? {
-            progress: "Approving…",
-            done: "Approved",
-            action: "approve",
-            hostName: session.hostName,
-          }
-        : { progress: "Denying…", done: "Denied", action: "deny", hostName: session.hostName },
-      () => client.respondToApproval(session.hostId, sessionId, approval.id, response)
-    );
 
   return (
     <ActionPanel>
@@ -60,37 +40,7 @@ const Actions = (props: { readonly row: ApprovalRow }) => {
         icon="icon.png"
         target={sessionLink(session.hostId, sessionId)}
       />
-      {approval.kind === "question" ? (
-        <Action.Push
-          title="Answer"
-          icon={Icon.Message}
-          shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
-          target={<AnswerForm row={session} question={approval} />}
-        />
-      ) : (
-        <>
-          <Action
-            title="Approve"
-            icon={Icon.Check}
-            shortcut={{ modifiers: ["cmd", "shift"], key: "a" }}
-            onAction={() => void respond({ kind: "allow", remember: false })}
-          />
-          <Action
-            title="Deny"
-            icon={Icon.XMarkCircle}
-            shortcut={{ modifiers: ["cmd", "shift"], key: "d" }}
-            onAction={() => void respond({ kind: "deny" })}
-          />
-          {offersAlwaysAllow(approval) ? (
-            <Action
-              title="Always Approve"
-              icon={Icon.CheckCircle}
-              shortcut={{ modifiers: ["cmd", "shift", "opt"], key: "a" }}
-              onAction={() => void respond({ kind: "allow", remember: true })}
-            />
-          ) : null}
-        </>
-      )}
+      <ApprovalActions row={session} approval={approval} always />
       <Action.CopyToClipboard title="Copy Session ID" content={sessionId} />
     </ActionPanel>
   );

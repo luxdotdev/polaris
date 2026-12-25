@@ -5,7 +5,7 @@
 import { type DiffFile, GitDiff } from "@polaris/protocol";
 import { checkpointRef } from "./Checkpoints.ts";
 import { indexDiff } from "./diffIndex.ts";
-import { emptyTree, findRepoRoot, GitOutputTooLarge, resolveCommit, runGit } from "./git.ts";
+import { emptyTree, findRepoRoot, GitOutputTooLarge, resolveCommit, runDiff } from "./git.ts";
 import { megabytes } from "./output.ts";
 import { snapshotWorkingTree } from "./snapshot.ts";
 
@@ -70,7 +70,7 @@ export const diffTooLarge = (cause: unknown): never => {
 };
 
 export const diffTrees = async (root: string, from: string, to: string): Promise<DiffResult> => {
-  const { stdout } = await runGit(root, [...DIFF_FLAGS, from, to, "--"], {
+  const { stdout } = await runDiff(root, [...DIFF_FLAGS, from, to, "--"], {
     maxOutputBytes: MAX_DIFF_BYTES,
     timeoutMs: DIFF_TIMEOUT_MS,
   }).catch(diffTooLarge);

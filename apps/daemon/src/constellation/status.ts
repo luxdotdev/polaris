@@ -1,5 +1,7 @@
 import {
   inspecting,
+  isLeaderless,
+  CheckReceipt,
   ConstellationEvent,
   type Task,
   type AttemptId,
@@ -12,9 +14,15 @@ import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
 import { frameInline as inline, frameText } from "./delivery/framing.ts";
+import { receiptLine } from "./claimDraft.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
-import { leadDismissalLines, loopEventLine, loopStatusLines } from "./loop/format.ts";
+import {
+  leadDismissalLines,
+  type LeadNames,
+  loopEventLine,
+  loopStatusLines,
+} from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
 import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
@@ -25,7 +33,13 @@ import { heldWait } from "./waiting.ts";
 import { userName } from "./userName.ts";
 import { sharedFilesWarning } from "./sharedFiles.ts";
 import { agreementLines } from "./sweeps/index.ts";
-import { eventTask, statusScope, type StatusScope, type StatusView } from "./statusView.ts";
+import {
+  eventTask,
+  leadNamesOf,
+  statusScope,
+  type StatusScope,
+  type StatusView,
+} from "./statusView.ts";
 import {
   allowsSources,
   allowsWorkerText,
@@ -128,6 +142,21 @@ const reviewLines = (
   return lines;
 };
 
+/** Evidence an Accept took from the Lead's own commands, said as such (V-103). */
+const leadCheckLines = (attempt: Attempt, allow?: WorkerText) =>
+  attempt.receipts.flatMap((receipt) =>
+    CheckReceipt.guards.Verified(receipt) && receipt.ranBy === "lead"
+      ? [`  Check ${workerText(allow, receipt.item.sessionId, receiptLine(receipt))}`]
+      : []
+  );
+
+const claimCheckLines = (attempt: Attempt, allow?: WorkerText) =>
+  (attempt.claim?.receipts ?? []).flatMap((receipt) =>
+    CheckReceipt.guards.Verified(receipt)
+      ? [`  Check ${workerText(allow, attempt.sessionId, receiptLine(receipt))}`]
+      : []
+  );
+
 const failureLines = (
   record: ConstellationRecord,
   attempt: Attempt,
@@ -197,9 +226,12 @@ const attemptLines = (
 
   lines.push(...inspectionLines(attempt, allow));
 
+  if (attempt.state === "accepted") lines.push(...leadCheckLines(attempt, allow));
+
   if (attempt.claim !== null && attempt.state === "review")
     lines.push(
-      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${shown(workerText(allow, attempt.sessionId, attempt.claim.summary))}`
+      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${shown(workerText(allow, attempt.sessionId, attempt.claim.summary))}`,
+      ...claimCheckLines(attempt, allow)
     );
 
   return lines;
@@ -232,7 +264,8 @@ const taskLines = (
     lines.push(
       ...loopStatusLines(
         projectLoop(view.workerText, record, loop),
-        view.held?.readings?.(loop) === true
+        view.held?.readings?.(loop) === true,
+        leadNamesOf(view)
       )
     );
 
@@ -243,7 +276,7 @@ const taskLines = (
 
   lines.push(
     ...(view.held?.agreement(task.id) === true
-      ? [`  Agreement: held from ${task.id}'s pairs until it settles.`]
+      ? [`  Agreement: held from every agent until ${task.id} settles.`]
       : agreementLines(task, host?.agreements))
   );
 
@@ -357,6 +390,17 @@ const proposalLines = (
         : [`${label}: ${PRIVATE_WORKER_TEXT}`];
     });
 
+type Sessions = ReadonlyMap<Attempt["sessionId"], SessionRecord> | undefined;
+
+/** Whether the graph's Lead is archived in `sessions` while it hasn't ended (ENG-1262). */
+export const leaderlessIn = (graph: ConstellationRecord["graph"], sessions: Sessions) =>
+  isLeaderless(graph, sessions?.get(graph.leadSessionId)?.session.state);
+
+const leadLine = (graph: ConstellationRecord["graph"], sessions: Sessions) =>
+  leaderlessIn(graph, sessions)
+    ? `Lead: ${graph.leadSessionId} · archived, so this Constellation is leaderless; its Attempts carry on`
+    : `Lead: ${graph.leadSessionId}`;
+
 /** A stable, readable outline, computed only when requested. */
 export const statusOutline = (
   record: ConstellationRecord,
@@ -370,9 +414,9 @@ export const statusOutline = (
 
   const lines = [
     `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision}`,
-    `Lead: ${graph.leadSessionId}`,
+    leadLine(graph, sessions),
     ...navigatorDigestLine(record),
-    ...leadDismissalLines(view.leadDismissed ?? []),
+    ...leadDismissalLines(view.leadDismissed ?? [], "", leadNamesOf(view)),
   ];
 
   lines.push(...treeLines(record, scope, sessions, host, view));
@@ -429,7 +473,8 @@ const sentBackBy = (by: "user" | "lead" | "inspector" | null) =>
 const eventLine = (
   record: ConstellationRecord,
   e: ConstellationEvent,
-  allow: WorkerText | undefined
+  allow: WorkerText | undefined,
+  names?: LeadNames
 ): string | null => {
   const lead = () =>
     record.handovers.find((h) => h.revision > e.revision)?.from ?? record.graph.leadSessionId;
@@ -537,13 +582,15 @@ const eventLine = (
         ConstellationEvent.cases.LoopChecked.make({
           ...x,
           reading: projectReading(allow, record.loopSources.get(x.taskId), x.reading),
-        })
+        }),
+        undefined,
+        names
       ),
     LoopCheckStarted: () => null,
     LoopCheckSpawned: () => null,
     LoopCheckSettled: () => null,
     LoopRoundStarted: loopEventLine,
-    LoopExited: (x) => loopEventLine(x, loopOf(record.graph, x.taskId)),
+    LoopExited: (x) => loopEventLine(x, loopOf(record.graph, x.taskId), names),
     LoopStopped: loopEventLine,
     LoopCapRaised: loopEventLine,
     LoopTightened: loopEventLine,
@@ -573,7 +620,7 @@ export const statusSince = (
     const event = graphEvent(envelope.event);
 
     if (event === null || event.revision <= since || !about(eventTask(record, event))) return [];
-    const text = eventLine(provenance, event, view.workerText);
+    const text = eventLine(provenance, event, view.workerText, leadNamesOf(view));
 
     return text === null ? [] : [`${event.revision} · ${envelope.occurredAt} · ${text}`];
   });
@@ -601,8 +648,9 @@ export const statusSince = (
 
   return [
     `${inline(constellationName(record, view.workerText))} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    ...(leaderlessIn(graph, sessions) ? [leadLine(graph, sessions)] : []),
     ...navigatorDigestLine(record),
-    ...leadDismissalLines(view.leadDismissed ?? []),
+    ...leadDismissalLines(view.leadDismissed ?? [], "", leadNamesOf(view)),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${
       graph.attempts

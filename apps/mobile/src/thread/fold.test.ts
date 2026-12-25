@@ -16,6 +16,7 @@ import {
   SubagentDetail,
   SubagentId,
   TurnDetail,
+  TurnId,
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
@@ -256,6 +257,47 @@ describe("the user Turn", () => {
 
     expect(state?.session.currentUserTurn?.number).toBe(2);
   });
+
+  test.each(["empty thread", "numbered snapshot"])(
+    "numbered live Subagent reports keep the user Turn from %s",
+    (opening) => {
+      const report = TurnTrigger.cases.SubagentsReported.make({
+        reports: [{ sessionId: SessionId.make("s-neon"), name: "neon", turnId: TurnId.make("tn") }],
+      });
+
+      const turns = [
+        turn(0, { userTurnNumber: 1 }),
+        turn(1, { userTurnNumber: 1, trigger: report }),
+        turn(2, { userTurnNumber: 2 }),
+      ];
+
+      const starts = turns.map((turn, index) =>
+        event(index + 2, DomainEvent.cases.TurnStarted.make({ turn }))
+      );
+
+      const first = turns[0]!;
+
+      const initial =
+        opening === "empty thread"
+          ? snapshot([])
+          : snapshot([{ turn: first }], {
+              turnCount: 1,
+              currentUserTurn: { turnId: first.id, number: 1, startedAt: first.startedAt },
+            });
+
+      const from = opening === "empty thread" ? 0 : 1;
+
+      const current = starts.map(
+        (_, index) => fold(initial, ...starts.slice(from, index + 1))?.session.currentUserTurn
+      );
+
+      expect(current.map((turn) => [turn?.number, turn?.turnId])).toEqual([
+        [1, turns[0]!.id],
+        [1, turns[0]!.id],
+        [2, turns[2]!.id],
+      ]);
+    }
+  );
 
   test("moves on when Polaris starts a Turn for a Constellation, as the Daemon counts it", () => {
     const trigger = TurnTrigger.cases.WatchTurn.make({

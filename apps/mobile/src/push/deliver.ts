@@ -2,16 +2,29 @@
  * Sends an answer from a notification. The app may have just woken in the background, so the
  * Host's connection is usually still opening: wait for it, briefly, then dispatch.
  */
-import { Effect, Match } from "effect";
+import { type ApprovalRequest, SessionStreamItem } from "@polaris/protocol";
+import { Effect, Match, Result, Stream } from "effect";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { tracedDispatch } from "../selfTraces/index.ts";
 import { unlinkBrowser } from "../devices/unlink.ts";
-import type { Answer, BrowserUnlink } from "./answer.ts";
+import {
+  type Answer,
+  answerTo,
+  type AskedAnswer,
+  type BrowserUnlink,
+  type Refusal,
+} from "./answer.ts";
 
 /** Within iOS's ~30 s of background time for a notification action. */
 export const ANSWER_WAIT_MS = 20_000;
 
-export type AnswerOutcome = "sent" | "no-host" | "offline" | "failed";
+/**
+ * `settled`: the Host doesn't have the request open as the notification showed it. `in-app`: a
+ * notification can't answer it. Nothing was sent for either.
+ */
+export type AnswerOutcome = "sent" | "no-host" | "offline" | "failed" | Refusal;
+
+type Sendable = Answer | AskedAnswer | BrowserUnlink;
 
 /** What answering needs of a HostConnection. */
 export interface AnswerHost {
@@ -20,6 +33,8 @@ export interface AnswerHost {
   readonly subscribe: (listener: () => void) => () => void;
   readonly retryNow: () => void;
   readonly unlink: (id: BrowserUnlink["deviceId"]) => Promise<void>;
+  /** The request as its session has it open now, null once answered or gone; rejects after `timeoutMs`. */
+  readonly request: (asked: AskedAnswer, timeoutMs: number) => Promise<ApprovalRequest | null>;
   readonly dispatch: (payload: Answer["dispatch"]) => Promise<void>;
 }
 
@@ -29,6 +44,19 @@ export const answerHost = (host: HostConnection): AnswerHost => ({
   subscribe: host.subscribe,
   retryNow: host.retryNow,
   unlink: (id) => unlinkBrowser(host, id),
+  request: ({ sessionId, requestId }, timeoutMs) =>
+    host.run((client) =>
+      client.subscribeSession({ sessionId, afterSequence: null, turnLimit: 1 }).pipe(
+        Stream.filter(SessionStreamItem.guards.Snapshot),
+        Stream.runHead,
+        Effect.timeout(timeoutMs),
+        Effect.flatMap(Effect.fromOption),
+        Effect.map(
+          ({ pendingApprovals }) =>
+            pendingApprovals.find((r) => r.id === requestId && r.sessionId === sessionId) ?? null
+        )
+      )
+    ),
   dispatch: (payload) =>
     host.run((client) =>
       tracedDispatch(payload.command, payload.commandId, Effect.asVoid(client.dispatch(payload)))
@@ -54,18 +82,37 @@ export const whenLive = (host: AnswerHost, timeoutMs: number): Promise<boolean> 
     });
   });
 
+/** Reads the request first: only the one the notification showed is answered (V-531). */
+const sendAsked = async (
+  host: AnswerHost,
+  asked: AskedAnswer,
+  timeoutMs: number
+): Promise<AnswerOutcome> => {
+  const answer = answerTo(asked, await host.request(asked, timeoutMs));
+
+  if (Result.isFailure(answer)) return answer.failure;
+  await host.dispatch(answer.success.dispatch);
+
+  return "sent";
+};
+
 export const sendAnswer = async (
   hosts: ReadonlyArray<AnswerHost>,
-  answer: Answer | BrowserUnlink,
+  answer: Sendable,
   timeoutMs = ANSWER_WAIT_MS
 ): Promise<AnswerOutcome> => {
   const host = hosts.find((h) => h.hostId === answer.hostId);
 
   if (host === undefined) return "no-host";
 
+  const started = Date.now();
+
   if (!(await whenLive(host, timeoutMs))) return "offline";
 
   try {
+    if ("reply" in answer)
+      return await sendAsked(host, answer, Math.max(0, timeoutMs - (Date.now() - started)));
+
     if ("deviceId" in answer) await host.unlink(answer.deviceId);
     else await host.dispatch(answer.dispatch);
 
@@ -82,7 +129,7 @@ export const sendAnswer = async (
 export const deliverAnswer = async (
   loaded: Promise<void>,
   hosts: () => ReadonlyArray<AnswerHost>,
-  answer: Answer | BrowserUnlink,
+  answer: Sendable,
   timeoutMs = ANSWER_WAIT_MS
 ): Promise<AnswerOutcome> => {
   const started = Date.now();
@@ -105,11 +152,28 @@ export const unsentNotice = (outcome: AnswerOutcome, hostName: string | null) =>
       title: "Your answer wasn't sent",
       body: "This iPhone isn't linked to that host anymore.",
     })),
+    Match.when("settled", () => ({
+      title: "Your answer wasn't sent",
+      body: "That request has changed or was already answered. Open Polaris to check.",
+    })),
+    Match.when("in-app", () => ({
+      title: "Your answer wasn't sent",
+      body: "A notification can't give that answer. Open Polaris to answer.",
+    })),
     Match.orElse(() => ({
       title: "Your answer wasn't sent",
       body: `${hostName ?? "The host"} didn't answer. Open Polaris to answer again.`,
     }))
   );
+
+/** The notice's data, as a push carries its own: tapping it opens the request's session. */
+export const requestData = ({
+  hostId,
+  sessionId,
+  requestId,
+}: Pick<AskedAnswer, "hostId" | "sessionId" | "requestId">) => ({
+  polaris: { kind: "needs-you", hostId, sessionId, requestId },
+});
 
 export const unlinkNotice = (outcome: AnswerOutcome, hostName: string | null) => {
   if (outcome === "sent") return null;

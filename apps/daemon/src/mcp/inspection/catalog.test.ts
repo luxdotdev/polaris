@@ -10,7 +10,7 @@ import { availableConstellationTools } from "../tools/index.ts";
 import { fakeCommands, leadBinding, workerBinding } from "../testing.ts";
 import { session as fixtureSession } from "../../constellation/delivery/testing.ts";
 import { sweepingEvents } from "../../constellation/sweeps/testing.ts";
-import { LEAD } from "../../engine/constellation.testing.ts";
+import { CID, LEAD } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { heldFromPairs } from "../sessions/pairs.ts";
 import { attachInspectionTools, viewOutline } from "./catalog.ts";
@@ -175,11 +175,30 @@ test("a pair's worker of running paired Sweeps reads neither the Desktop App's v
         )
       );
 
-      const view = yield* Effect.promise(() =>
-        lead.find((tool) => tool.name === "desktop_view")!.call({})
-      );
+      const asLead = (name: string) =>
+        Effect.promise(() => lead.find((tool) => tool.name === name)!.call({}));
 
-      expect(view.content[0]?.text).toBe("No Desktop App windows are open.");
+      // The view can show a pair's Turns, so it waits for the Round; the logs hold none (V-403).
+      expect((yield* asLead("desktop_view")).content[0]?.text).toContain(
+        "SR's paired Sweeps are running, and the Desktop App's view can show their Turns"
+      );
+      expect((yield* asLead("daemon_logs")).content[0]?.text).toContain("ready");
+
+      yield* store.commit({
+        commandId: null,
+        decide: (model) =>
+          Effect.succeed([
+            DomainEvent.cases.ConstellationStateChanged.make({
+              constellationId: CID,
+              revision: model.constellations.get(CID)!.graph.revision + 1,
+              state: "archived",
+            }),
+          ]),
+      });
+
+      expect((yield* asLead("desktop_view")).content[0]?.text).toBe(
+        "No Desktop App windows are open."
+      );
     }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );
 });

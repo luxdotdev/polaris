@@ -51,13 +51,11 @@ const upLink = (session: AgentSession): SessionId | undefined => {
   return Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
 };
 
-/**
- * `sessionId`, its Subagent parents and its agent Starters, nearest first; null when a link is
- * not on this Host, the chain is longer than `MAX_CHAIN_DEPTH` links, or it loops.
- */
-export const sessionChain = (
+/** The links from `sessionId` up, as `link` gives them; null as `sessionChain` says. */
+const chainBy = (
   sessions: SessionRecords,
-  sessionId: SessionId
+  sessionId: SessionId,
+  link: (session: AgentSession) => SessionId | undefined
 ): ReadonlyArray<SessionId> | null => {
   const chain: Array<SessionId> = [];
   let current = sessionId;
@@ -67,13 +65,53 @@ export const sessionChain = (
 
     if (session === undefined || chain.includes(current)) return null;
     chain.push(current);
-    const next = upLink(session);
+    const next = link(session);
 
     if (next === undefined) return chain;
     current = next;
   }
 
   return null;
+};
+
+/**
+ * `sessionId`, its Subagent parents and its agent Starters, nearest first; null when a link is
+ * not on this Host, the chain is longer than `MAX_CHAIN_DEPTH` links, or it loops.
+ */
+export const sessionChain = (sessions: SessionRecords, sessionId: SessionId) =>
+  chainBy(sessions, sessionId, upLink);
+
+/** The session one continues: a Fork's holds the same work, whoever forked it (its Starter is unset). */
+const continues = (session: AgentSession): SessionId | undefined =>
+  session.subagent?.parentSessionId ??
+  (session.forkedFromTurnId === null ? undefined : (session.parentSessionId ?? undefined));
+
+/** `sessionId`'s chain by the work it holds: Subagent parents, Fork sources, then Starters. */
+export const workChain = (sessions: SessionRecords, sessionId: SessionId) =>
+  chainBy(sessions, sessionId, (session) => continues(session) ?? upLink(session));
+
+/** `sessionId`'s chain from the session it acts for: the first that is no Subagent and no Fork. */
+const principalChain = (sessions: SessionRecords, sessionId: SessionId) => {
+  const chain = workChain(sessions, sessionId);
+
+  const principal = chain?.findIndex((id) => {
+    const session = sessions.get(id)?.session;
+
+    return session !== undefined && continues(session) === undefined;
+  });
+
+  return chain?.slice(principal) ?? null;
+};
+
+/**
+ * Whether two sessions act for one another, so neither checks the other's work (ENG-1639): one is
+ * in the other's chain of Subagent parents, Fork sources and Starters, or both are Subagents or Forks
+ * of one session. True when a chain can't be followed.
+ */
+export const sameChain = (sessions: SessionRecords, a: SessionId, b: SessionId): boolean => {
+  const [one, other] = [principalChain(sessions, a), principalChain(sessions, b)];
+
+  return one === null || other === null || one.includes(other[0]!) || other.includes(one[0]!);
 };
 
 /** A running review Task the caller is a pair of. */
@@ -321,7 +359,7 @@ export const unidentifiedVisibility = (source: VisibilitySource): PairingVisibil
   return buildVisibility(records, null, allRunningSides(records), true);
 };
 
-const isPublishedRound = (written: number | null | undefined, current: number | null) =>
+export const isPublishedRound = (written: number | null | undefined, current: number | null) =>
   written != null && current !== null && written < current;
 
 const legacyPairHeld = (
@@ -403,7 +441,7 @@ const roundAtTime = (record: ConstellationRecord | undefined, review: TaskId, at
 };
 
 /** The Round `review` runs now; null outside a Loop. */
-const currentRound = (record: ConstellationRecord, review: TaskId) => {
+export const currentRound = (record: ConstellationRecord, review: TaskId) => {
   const lineage = ancestors(record.graph.tasks, review);
 
   return record.graph.loops.find((loop) => lineage.has(loop.taskId))?.round ?? null;
@@ -506,6 +544,8 @@ export interface PairedSweeps {
   readonly pairing: SweepPairing | null;
   /** A superseded session's updates are still held but it cannot run a Sweep for the pair. */
   readonly superseded: boolean;
+  /** The caller works under the pair and is not its session, so it runs no Sweep for it (V-401). */
+  readonly under: boolean;
   readonly visibility: PairingVisibility;
   /** A Sweep that is one side of a review Task still running. */
   readonly running: (sweep: Sweep) => boolean;
@@ -515,6 +555,7 @@ export interface PairedSweeps {
 export const NO_PAIRED_SWEEPS: PairedSweeps = {
   pairing: null,
   superseded: false,
+  under: false,
   visibility: SEES_EVERYTHING,
   running: () => false,
 };
@@ -549,6 +590,7 @@ export const pairedSweeps = (source: VisibilitySource, caller: SessionId | null)
 
   return {
     ...writingPair(records, visibility.sides, caller),
+    under: false,
     visibility,
     running: (sweep) =>
       sweep.pairing != null &&

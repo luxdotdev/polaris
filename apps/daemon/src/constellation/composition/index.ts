@@ -5,11 +5,12 @@ import {
   RemoteDeliveryPacket,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, Stream } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Stream } from "effect";
 import { frameLine } from "../delivery/framing.ts";
 import { registerStartupGraphs } from "../../engine/sessionBoundary.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { UsageIndex } from "../../usage/service.ts";
 import { mcpHttp } from "../../mcp/http.ts";
 import { startAttention } from "../attention.ts";
 import { hostWorkingAttemptsLayer } from "../host.ts";
@@ -40,12 +41,12 @@ import {
   withRemoteWorkerCommands,
   withWorktreePreparation,
 } from "../transfers/index.ts";
-import { reportAttemptEnd } from "../transfers/endReport.ts";
+import { reportAttemptEnd, withResetTime } from "../transfers/endReport.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { prepareSession } from "./prepare.ts";
 import {
-  canStartAttempt,
+  startupState,
   startAttempt,
   startPendingAttempt,
   resumeAttempt,
@@ -64,7 +65,7 @@ import { ConstellationStatsService } from "../stats/index.ts";
 import { McpTokens } from "../../mcp/tokens.ts";
 import { loadHostInfo } from "../../transport/hostInfo.ts";
 import { constellationTransferPath } from "./startup.ts";
-import { validateRemoteDelivery } from "./remoteDelivery.ts";
+import { REMOTE_INPUT_PAUSED, validateRemoteDelivery } from "./remoteDelivery.ts";
 
 export { StartupAbandoned } from "./startupAbandoned.ts";
 
@@ -113,7 +114,7 @@ const localRuntime = Layer.unwrap(
           r.graph.attempts.some((a) => a.id === attempt.id)
         )?.graph;
 
-        if (graph !== undefined) yield* startAttempt(graph, attempt);
+        if (graph !== undefined) return yield* startAttempt(graph, attempt);
       }),
       resumeWorker:
         resumed === undefined
@@ -139,6 +140,8 @@ const remoteWorkers = Layer.unwrap(
     const store = yield* EventStore;
     const setup = yield* WorktreeSetupService;
     const storage = yield* TransferStorage;
+    const usage = yield* Effect.serviceOption(UsageIndex);
+    const planLimits = Option.isSome(usage) ? usage.value.planLimits : Effect.succeed([]);
     registerStartupGraphs(
       store,
       (sessionId) =>
@@ -158,7 +161,7 @@ const remoteWorkers = Layer.unwrap(
           current !== undefined &&
           attempt !== undefined &&
           current.graph.revision >= assignment.graph.revision &&
-          canStartAttempt(current.graph, attempt)
+          startupState(current.graph, attempt)
         );
       });
 
@@ -211,11 +214,13 @@ const remoteWorkers = Layer.unwrap(
           ? Effect.void
           : startPendingAttempt(assignment.graph, attempt, () =>
               currentAssignment(assignment)
-            ).pipe(Effect.asVoid);
+            ).pipe(Effect.map((result) => (result === "paused" ? result : undefined)));
       },
       failed: (attempt, error) =>
         workerFailed(attempt, error, (end) =>
-          reportAttemptEnd(attempt.id, end).pipe(
+          withResetTime(end, attempt.sessionId, planLimits).pipe(
+            Effect.flatMap((dated) => reportAttemptEnd(attempt.id, dated)),
+            Effect.provideService(EventStore, store),
             Effect.provideService(TransferStorage, storage),
             Effect.provideService(ConstellationOwner, owner)
           )
@@ -250,7 +255,9 @@ const workerDelivery = Layer.effect(
               new ConstellationTransferError({
                 code: "E-DELIVERY",
                 message: error.message,
-                retryable: false,
+                retryable:
+                  Predicate.isTagged(error, "CommandRejected") &&
+                  error.reason === REMOTE_INPUT_PAUSED,
               })
           )
         ),

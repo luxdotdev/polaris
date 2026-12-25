@@ -1,6 +1,12 @@
-import { RequestId, SharedMemoryError, type ForgetLessonInput } from "@polaris/protocol";
+import {
+  RequestId,
+  SharedMemoryError,
+  type ForgetLessonInput,
+  type SessionId,
+} from "@polaris/protocol";
 import { Effect, Option, Predicate, Result } from "effect";
 import { Engine } from "../../engine/Engine.ts";
+import { withoutLiveSecrets } from "../../secrets/liveRedaction.ts";
 import { SharedMemoryEligibility } from "../../sharedMemory/eligibility.ts";
 import {
   memoryMutationReceipt,
@@ -141,12 +147,35 @@ const notApproved = () =>
     "Leave the lesson unchanged. Ask the user before starting a new request."
   );
 
+const secretInLesson = () =>
+  rejection(
+    "E-MEMORY-SECRET",
+    "The lesson contains a live secret",
+    "Write the lesson without the secret's value. Name the secret if the lesson needs it."
+  );
+
 const authorityError = () =>
   new SharedMemoryError({
     reason: "ineligible",
     message: "Shared Memory authority changed before the write",
     fix: "Check the live turn and user access before trying again.",
   });
+
+/** Reasons that tell the caller something about a lesson it wasn't shown (V-55). */
+const REVEALING: ReadonlySet<SharedMemoryError["reason"]> = new Set([
+  "conflict",
+  "protected",
+  "capacity",
+]);
+
+/** A refused change. One that reveals a saved lesson fences the session first, as a recall does. */
+const refusedChange =
+  ({ eligibility }: Ports, sessionId: SessionId) =>
+  (error: SharedMemoryError) =>
+    (REVEALING.has(error.reason) ? eligibility.recordExposure(sessionId) : Effect.void).pipe(
+      Effect.mapError(memoryRefusal),
+      Effect.andThen(Effect.fail(memoryRefusal(error)))
+    );
 
 const approvedMutation = Effect.fnUntraced(function* (
   ports: Ports,
@@ -191,7 +220,7 @@ const approvedMutation = Effect.fnUntraced(function* (
 
   return yield* ports.store
     .applyApproved(actor, change, requestId, guardFor(decision.memoryOwner))
-    .pipe(Effect.mapError(memoryRefusal));
+    .pipe(Effect.catch(refusedChange(ports, actor.context.sessionId)));
 });
 
 const remember = (
@@ -208,6 +237,16 @@ const remember = (
         scope === undefined ? { title, body, requestId } : { title, body, scope, requestId },
         guard
       );
+
+/** Whether a lesson holds a live secret, as written or as its Approval would show it (ADR 0089). */
+const holdsLiveSecret = (input: RememberInput | ForgetLessonInput) => {
+  if (!("body" in input)) return false;
+  const { title, body } = input;
+
+  return [title, body, JSON.stringify({ title, body }, null, 2)].some(
+    (text) => withoutLiveSecrets(text) !== text
+  );
+};
 
 const splitMutation = ({ requestId, ...payload }: RememberInput | ForgetLessonInput) => ({
   requestId,
@@ -243,6 +282,8 @@ const memoryTools = (
     const { sequence } = yield* ports.model;
     const context = yield* check;
 
+    if (holdsLiveSecret(input)) return yield* secretInLesson();
+
     if (context.sourceTurn === null) return yield* noTurn();
     const actor: MemoryAgent = { kind: "agent", context };
     const { requestId, payload } = splitMutation(input);
@@ -252,13 +293,16 @@ const memoryTools = (
     const guardFor = (owner?: () => boolean) =>
       ports.eligibility.forMutation(context, sequence, (model) => {
         if (!authorized(model) || owner?.() === false) throw authorityError();
+
+        // The value may have gone live while the Approval was open.
+        if (holdsLiveSecret(input)) throw authorityError();
       });
 
     let applied = false;
 
     const change: Effect.Effect<McpToolResult> = Effect.gen(function* () {
       const mutation = yield* run(actor, input, key, guardFor()).pipe(
-        Effect.mapError(memoryRefusal)
+        Effect.catch(refusedChange(ports, sessionId))
       );
 
       const receipt =

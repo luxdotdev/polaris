@@ -5,6 +5,7 @@
  * The other engine modules are built on one `EngineRuntime`.
  */
 import type {
+  ApprovalRequest,
   AttemptId,
   DomainEvent,
   PermissionMode,
@@ -37,22 +38,29 @@ import {
   type ServiceError,
   WorktreeTracker,
 } from "../services.ts";
+import type { ExactAnswer } from "./session.approvals.ts";
 import { wakingBudgetRefusal } from "./sessionGrantPolicy.ts";
 import { type CommitResult, EventStore } from "../store/EventStore.ts";
+import { withoutLiveSecrets } from "../secrets/liveRedaction.ts";
 import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 import { decideSession, type SessionEffect, type SessionInput } from "./session.ts";
 import { detachedOwners } from "./detachedOwners.ts";
+import type { BarredAtCommit } from "./queueAccess.ts";
+import type { BarredTurn } from "./session.inputs.ts";
 import type { ShellJob } from "./shellCommands.ts";
 
 type AtCommit<A> = (
   record: SessionRecord | undefined,
   model: ReadModel,
-  assigned: AttemptId | null | undefined
+  assigned: AttemptId | null | undefined,
+  barred: ReadonlyArray<BarredTurn>
 ) => A;
 
 interface SignalOptions {
-  readonly readTurnAssignment: true;
+  readonly readTurnAssignment?: true;
+  /** The queued Turns to drop, read inside the commit (`queueAccess.ts`); none when left out. */
+  readonly barred?: BarredAtCommit;
 }
 
 export type SignalResult = CommitResult & { readonly effects: ReadonlyArray<SessionEffect> };
@@ -118,6 +126,8 @@ export interface LiveHarness extends EventSource {
   readonly session: HarnessSession;
   /** Last committed mode applied to a Polaris Subagent's live Harness. */
   subagentMode?: PermissionMode;
+  /** Open requests whose labels were redacted; only here is the offered wording kept (ADR 0089). */
+  readonly exactAnswers: Map<ApprovalRequest["id"], ExactAnswer>;
   consumer: Fiber.Fiber<void> | null;
 }
 
@@ -179,7 +189,9 @@ const make = Effect.gen(function* () {
       decide: (model, _protect, _staged, assigned) => {
         const record = model.sessions.get(sessionId);
 
-        return Effect.succeed(f(record, model, assigned));
+        return Effect.map(options?.barred?.(model) ?? Effect.succeed([]), (barred) =>
+          f(record, model, assigned, barred)
+        );
       },
     });
 
@@ -240,8 +252,8 @@ const make = Effect.gen(function* () {
 
       const result = yield* recordDecision(
         sessionId,
-        (record, model, assigned) => {
-          let decision = decideSession(record, input(record, model, assigned));
+        (record, model, assigned, barred) => {
+          let decision = decideSession(record, input(record, model, assigned, barred));
           const refusal = wakingBudgetRefusal(model, record, decision.events);
 
           if (refusal !== null)
@@ -471,9 +483,11 @@ const make = Effect.gen(function* () {
       yield* FiberMap.run(idleTimers, sessionId, backgroundStop(sessionId, activity));
     });
 
-  const failSession = (sessionId: SessionId, message: string) =>
+  /** The message may quote a Harness or a command, so live secrets are redacted (ADR 0089). */
+  const failSession = (sessionId: SessionId, reason: string) =>
     Effect.gen(function* () {
       const at = yield* now;
+      const message = withoutLiveSecrets(reason);
       yield* Effect.logWarning(`session ${sessionId} failed: ${message}`);
       yield* signal(sessionId, { type: "session.fail", message, at });
     });

@@ -2,8 +2,8 @@ import type { TurnId } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 
-/** Daemon-recorded Error items (a Failed Turn's own, a refused steer's): not the Harness's reason. */
-const DAEMON_ITEM = /^(failure|refusal|refused):/;
+/** Daemon-recorded Error items (a Failed Turn's own, a refused steer's, an idle crash's): not the Harness's reason. */
+const DAEMON_ITEM = /^(failure|refusal|refused|exited):/;
 
 /**
  * Whether the Harness already recorded an Error item in this Turn, read from the stored items

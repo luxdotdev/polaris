@@ -309,6 +309,7 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "sharing.sharedSessions": mainHidden("Main DesktopSharing list shared sessions", "accounts"),
   "sharing.renew": mainHidden("Main DesktopSharing renew Share", "accounts"),
   "sharing.revoke": mainHidden("Main DesktopSharing revoke Share", "accounts"),
+  "sharing.setRole": mainHidden("Main DesktopSharing change Share role", "accounts"),
   "sharing.invite.accept": mainHidden("Main DesktopSharing accept Invite", "accounts"),
   "sharing.invite.decline": mainHidden("Main DesktopSharing decline Invite", "accounts"),
   "sharing.invites.refresh": mainHidden("Main DesktopSharing refresh Invites", "accounts"),

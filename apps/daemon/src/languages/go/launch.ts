@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { type BigIntStats, constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { sameFile } from "../../files/sameFile.ts";
 import { catalog } from "../catalog/index.ts";
 import type { Requirement } from "../catalog/model.ts";
 import type { DiscoveryFacts } from "../discovery/index.ts";
@@ -18,19 +19,18 @@ export const developerProvider = (providerId: string) =>
 const requirements = (providerId: string): readonly Requirement[] =>
   catalog.tools.find((tool) => tool.id === providerId)?.requirements ?? [];
 
-const sameFile = (a: Stats, b: Stats) =>
+const same = (a: BigIntStats, b: BigIntStats) =>
   a.isFile() &&
-  a.dev === b.dev &&
-  a.ino === b.ino &&
+  sameFile(a, b) &&
   a.size === b.size &&
-  a.mtimeMs === b.mtimeMs &&
-  a.ctimeMs === b.ctimeMs;
+  a.mtimeNs === b.mtimeNs &&
+  a.ctimeNs === b.ctimeNs;
 
 interface Located {
   readonly server: string;
   readonly toolchain: readonly string[];
   /** In order: the server, then its toolchain. */
-  readonly stats: readonly Stats[];
+  readonly stats: readonly BigIntStats[];
 }
 
 /** gopls runs Workspace code through `go list`, so the broker requires Trust before this launches. */
@@ -64,7 +64,7 @@ export function developerLaunchAdapters(
     return {
       server,
       toolchain,
-      stats: await Promise.all([server, ...toolchain].map((path) => stat(path))),
+      stats: await Promise.all([server, ...toolchain].map((path) => stat(path, { bigint: true }))),
     };
   };
 
@@ -72,10 +72,10 @@ export function developerLaunchAdapters(
     const paths = [located.server, ...located.toolchain];
 
     for (const [index, path] of paths.entries()) {
-      const current = await stat(path);
+      const current = await stat(path, { bigint: true });
       await access(path, constants.X_OK);
 
-      if ((await realpath(path)) !== path || !sameFile(current, located.stats[index]!))
+      if ((await realpath(path)) !== path || !same(current, located.stats[index]!))
         throw failure("conflict", "A Host prerequisite changed before launch", true);
     }
   };
@@ -93,7 +93,9 @@ export function developerLaunchAdapters(
             JSON.stringify([
               located.server,
               located.toolchain,
-              located.stats.map((item) => [item.dev, item.ino, item.size, item.mtimeMs]),
+              located.stats.map((item) =>
+                [item.dev, item.ino, item.size, item.mtimeNs].map(String)
+              ),
               request.context.configurationFingerprint,
             ])
           )

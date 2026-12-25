@@ -13,7 +13,7 @@ import {
   type CurrentUserTurn,
   type QueuedTurn,
   type DomainEvent,
-  harnessTriggered,
+  continuesUserTurn,
   RequestId,
   type SessionId,
   type SessionStreamItem,
@@ -162,17 +162,18 @@ const entryOf = (turn: Turn, items: ReadonlyArray<TurnItem> = []): TurnEntry => 
 });
 
 /**
- * The user Turn after `turn` starts, as the Daemon's `userTurnAfter` counts it: a Turn the
- * Harness began keeps the current one. Null while the Host doesn't number user Turns.
+ * The user Turn after `turn` starts: a continuation keeps the current one. The first
+ * numbered event can open it before a snapshot carries a number.
  */
 const userTurnAfter = (state: SessionFold, turn: Turn): CurrentUserTurn | null => {
   const current = state.session.currentUserTurn ?? null;
   const known = state.turns.some((entry) => entry.turn.id === turn.id);
-  const harnessStarted = harnessTriggered(turn.trigger) || turn.idleCompaction === true;
 
-  if (current === null || known || harnessStarted) return current;
+  if (known || (current !== null && continuesUserTurn(turn))) return current;
 
-  return { turnId: turn.id, number: current.number + 1, startedAt: turn.startedAt };
+  const number = current === null ? turn.userTurnNumber : current.number + 1;
+
+  return number == null ? null : { turnId: turn.id, number, startedAt: turn.startedAt };
 };
 
 /** A Turn's entry afresh; one started again keeps the Subagents it already started. */

@@ -9,6 +9,7 @@ import {
   CommandId,
   CommandRejected,
   type Constellation,
+  ConstellationCommand,
   type ConstellationId,
   type Inspection,
   inspecting,
@@ -37,10 +38,15 @@ import { InspectionCheckouts } from "./checkout.ts";
 import { claimDiff } from "./diff.ts";
 import { fenced } from "./fence.ts";
 import { remoteHeadDeadline } from "./wake.ts";
+import { heldSendBack } from "./decide.ts";
+import type { Constellations } from "../service.ts";
 
 export interface InspectionRunnerService {
   /** Bring one Constellation's Inspectors in line with its folded Inspections. */
-  readonly refresh: (id: ConstellationId) => Effect.Effect<void>;
+  readonly refresh: (
+    id: ConstellationId,
+    command?: Constellations["Service"]["command"]
+  ) => Effect.Effect<void>;
 }
 
 /** Delivery calls this on every graph and Turn event; without the layer nothing is inspected. */
@@ -48,6 +54,8 @@ export class InspectionRunner extends Context.Reference<InspectionRunnerService>
   "polaris/daemon/constellation/InspectionRunner",
   { defaultValue: () => ({ refresh: () => Effect.void }) }
 ) {}
+
+const START_HELD = Symbol("Inspection start held by Pause");
 
 const startId = (inspection: Inspection) => CommandId.make(`${inspection.id}:start`);
 
@@ -199,6 +207,11 @@ const make = Effect.gen(function* () {
       reason: "The Inspection cannot start a Turn",
     });
 
+    const paused = new CommandRejected({
+      commandId: startId(inspection),
+      reason: "The Inspection is paused",
+    });
+
     const result = yield* store
       .commit({
         recordRejection: false,
@@ -209,6 +222,8 @@ const make = Effect.gen(function* () {
             const record = current.sessions.get(session.id);
             const constellation = current.constellations.get(graph.id);
             const currentTask = constellation?.graph.tasks.find((t) => t.id === task.id);
+
+            if (constellation?.graph.state === "paused") return yield* paused;
 
             if (
               record === undefined ||
@@ -236,7 +251,13 @@ const make = Effect.gen(function* () {
             return decision.events;
           }),
       })
-      .pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(null)));
+      .pipe(
+        Effect.catchTag("CommandRejected", (error) =>
+          Effect.succeed(error.reason === paused.reason ? START_HELD : null)
+        )
+      );
+
+    if (result === START_HELD) return START_HELD;
 
     // A refused start is an Inspection already over, or a session that can't take a Turn.
     if (result === null)
@@ -257,7 +278,7 @@ const make = Effect.gen(function* () {
     graph: Constellation,
     attempt: Attempt,
     inspection: Inspection
-  ) {
+  ): Effect.fn.Return<void> {
     if (starting.has(inspection.id)) return;
     starting.add(inspection.id);
 
@@ -265,10 +286,20 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         Effect.as(Effect.logError("Inspector did not start", cause), "its session failed to start")
       ),
-      Effect.flatMap((reason) =>
-        reason === null ? Effect.void : lost(graph.id, attempt, inspection, reason)
-      ),
       Effect.ensuring(Effect.sync(() => starting.delete(inspection.id))),
+      Effect.flatMap((reason) =>
+        reason === START_HELD
+          ? Effect.gen(function* () {
+              const latest = (yield* store.model).constellations.get(graph.id)?.graph;
+              const current = latest?.attempts.find((a) => a.id === attempt.id);
+
+              if (latest?.state === "running" && current?.inspection?.id === inspection.id)
+                yield* reconcile(latest, current, current.inspection);
+            })
+          : reason === null
+            ? Effect.void
+            : lost(graph.id, attempt, inspection, reason)
+      ),
       Effect.forkIn(scope)
     );
   });
@@ -363,6 +394,35 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const resumeVerdict = Effect.fnUntraced(function* (
+    graph: Constellation,
+    attempt: Attempt,
+    command: Constellations["Service"]["command"]
+  ) {
+    const inspection = heldSendBack(attempt);
+
+    if (graph.state !== "running" || inspection?.reason == null || starting.has(inspection.id))
+      return;
+    starting.add(inspection.id);
+    yield* command(
+      { kind: "session", sessionId: inspection.sessionId },
+      CommandId.make(`${inspection.id}:resume-send-back:${graph.revision}`),
+      ConstellationCommand.cases.Inspect.make({
+        constellationId: graph.id,
+        attemptId: attempt.id,
+        inspectionId: inspection.id,
+        verdict: "send_back",
+        reason: inspection.reason,
+      })
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Held Inspection verdict could not be applied", cause)
+      ),
+      Effect.ensuring(Effect.sync(() => starting.delete(inspection.id))),
+      Effect.forkIn(scope)
+    );
+  });
+
   /** Inspectors a newer Claim replaced: no Attempt names them, so their Turn is stopped here. */
   const closeReplaced = Effect.fnUntraced(function* (graph: Constellation) {
     const named = new Set(graph.attempts.map((a) => a.inspection?.sessionId));
@@ -378,20 +438,26 @@ const make = Effect.gen(function* () {
   });
 
   // No span: every delivery pass runs this, and most change nothing (ENG-1333).
-  const refresh = Effect.fnUntraced(function* (id: ConstellationId) {
+  const refresh = Effect.fnUntraced(function* (
+    id: ConstellationId,
+    command?: Constellations["Service"]["command"]
+  ) {
     const graph = (yield* store.model).constellations.get(id)?.graph;
 
     if (graph === undefined || graph.hostId !== owner) return;
 
-    for (const attempt of graph.attempts)
+    for (const attempt of graph.attempts) {
       if (attempt.inspection != null) yield* reconcile(graph, attempt, attempt.inspection);
+
+      if (command !== undefined) yield* resumeVerdict(graph, attempt, command);
+    }
 
     yield* closeReplaced(graph);
   });
 
   return {
-    refresh: (id) =>
-      refresh(id).pipe(
+    refresh: (id, command) =>
+      refresh(id, command).pipe(
         Effect.catchCause((cause) => Effect.logError("Inspection refresh failed", cause))
       ),
   } satisfies InspectionRunnerService;

@@ -42,12 +42,30 @@ valueless `Provided` decision is committed.**
   after withdrawal is rejected and discarded.
 - **Redaction.** Before an item is committed or streamed, the Daemon replaces the exact value of
   every live secret on the Host with `[secret]`; any agent running as the Daemon's user could
-  read another session's file. Approval text and Turn errors are redacted too; a streamed delta
-  only when the whole secret falls inside it, since the completed item is redacted in full.
+  read another session's file. The value is also found in the forms tools print it in (escaped,
+  base64, hex, base32, folded, coloured, dumped or as a list of bytes), and so are the credentials
+  inside a composite one: a connection URL's password, a JSON key's secrets. Reversed or respelled
+  text isn't: undoing arbitrary commands has no end. Approval text and Turn errors are redacted
+  too. A streamed delta holds back the characters that may begin a secret until the next delta or
+  the item's end settles them (ENG-1643).
+- **The start-up sweep** follows no link and arms only files named as the store names them; it
+  removes links and expired secrets, and leaves anything else with a warning (ENG-1643).
 - **A secret the user types.** A shell command the user types (`RunShellCommand`) that holds a
   live secret is recorded redacted, in the Turn's prompt and `shellCommand` as in its command
   item, and runs with the value as typed (decided 2026-12-23, ENG-1500). Retry of that Turn
-  starts from the record, so it runs the redacted text.
+  would start from the record and run the redacted text, so it is refused and asks the user to
+  type the command again (decided 2026-12-24, ENG-1776). A command typed with a literal
+  `[secret]` is refused too.
+- **Failures and logs.** What the Daemon records when a session fails, a send is refused or a steer
+  doesn't go in may quote the Harness, so it is redacted as it is recorded. The Daemon's log and its
+  Self-Trace logs redact every line where they are written, not where they are logged (ENG-1775).
+- **Questions.** A question's text and its options are recorded redacted, also for a decision Polaris
+  asks for itself. An answer names an option by its label, so the Engine keeps the label the asker
+  offered, in memory only, and puts it back when it passes the answer on. The recorded answer keeps
+  the redacted label. Two labels that redact alike are numbered (`[secret]`, `[secret] (2)`) so a
+  choice stays exact (ENG-1643, V-276).
+- **Lessons.** An agent's Shared Memory lesson that holds a live secret is refused, not redacted:
+  the owner's Approval would show `[secret]` where the saved lesson held the value (ENG-1643).
 - **Clients.** The Desktop App and Mobile App answer. Extensions skip the kind. A push names only
   the label and opens the card; it has no quick action.
 

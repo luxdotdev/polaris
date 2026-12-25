@@ -12,6 +12,9 @@ a lease or cancels a queued request without sending a signal to its process.
 Release from a connection without user access (ADR 0114) frees only a lease that
 connection asked for itself, as `polaris lease` does on exit; a wrapper that reconnected
 leaves its lease to the one-second check. Any other release is the user's.
+An agent is answered in full only the leases its own connection asked for; every other lease,
+waiter and overdue id is a held place, without its id, session, command or process (V-548).
+An agent's release commits under a digest of its `commandId`, never the id it chose (ENG-1779).
 Removal rejects holders and waiters. Capacity reductions reject excess holders;
 worker-cap reductions reject excess working workers. A null worker cap restores
 `floor(available cores / 3)`, at least one. The default hold limit is 30 minutes.

@@ -1,305 +1,50 @@
 import { afterEach, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
-import { join } from "node:path";
 import {
-  Actor,
   ConstellationId,
   encodeTeammateInit,
   InviteId,
-  type NotFound,
   PersonId,
   SessionId,
   type Share,
-  type ShareRefused,
+  ShareId,
+  ShareLogEntry,
   ShareTarget,
-  type StatementRejected,
 } from "@polaris/protocol";
-import { RelayAddress, toBase64Url } from "@polaris/protocol/relay";
-import {
-  acceptHandshake,
-  generateStaticKeyPair,
-  RelayInitiator,
-} from "@polaris/protocol/relay/party";
-import { Effect, Layer, Redacted, Schema } from "effect";
+import { RelayAddress } from "@polaris/protocol/relay";
+import { Effect, Redacted, Schema } from "effect";
 import { DeviceSession } from "../linkedDevices/session.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
-import { HostSecrets } from "../secrets/index.ts";
-import { TeammateConnections, type TeammateDevice } from "./connection.ts";
-import {
-  type FakeDevice,
-  type FakeIssuer,
-  startFakeIssuer,
-  type StatementOptions,
-} from "./issuer.testing.ts";
+import { type TeammateDevice } from "./connection.ts";
+import { type FakeDevice, type StatementOptions } from "./issuer.testing.ts";
 import { waitForListing } from "./observers.testing.ts";
 import { Shares } from "./service.ts";
+import {
+  OWNER,
+  PERSON,
+  INVITE,
+  CAPABILITY,
+  issuer,
+  frozenClock,
+  key,
+  address,
+  device,
+  onHost,
+  recorded,
+  pollsOfAnother,
+  invite,
+  until,
+  peersReach,
+  NO_PAYLOAD,
+  admits,
+  ends,
+  withSession,
+  refusalOf,
+  stopIssuers,
+  within,
+  type CreateInput,
+} from "./service.testing.ts";
 
-type CreateInput = Parameters<Shares["Service"]["create"]>[0];
-
-import { sharesLayer } from "./live.ts";
-import { ShareStore } from "./store.ts";
-
-const OWNER = Actor.cases.Client.make({});
-
-const S1 = SessionId.make("s1");
-
-const PERSON = PersonId.make("p1");
-
-const INVITE = InviteId.make("inv_1");
-
-const CAPABILITY = "cap_secret";
-
-const servers: Array<FakeIssuer> = [];
-
-afterEach(() => {
-  servers.splice(0).forEach((server) => server.stop());
-});
-
-const issuer = async (now?: () => number) => {
-  const server = await startFakeIssuer({ now });
-  servers.push(server);
-  server.invite(INVITE, CAPABILITY);
-
-  return server;
-};
-
-/** A clock that moves only when told, from a whole second so a statement's `exp` lands exactly. */
-const frozenClock = () => {
-  let at = Date.UTC(2026, 0, 1);
-
-  return {
-    now: () => at,
-    advance: (ms: number) => {
-      at += ms;
-    },
-  };
-};
-
-const key = () => randomBytes(32).toString("base64url");
-
-const address = () => Schema.decodeSync(RelayAddress)(randomBytes(16).toString("base64url"));
-
-const device = (statement?: StatementOptions): FakeDevice => ({
-  personId: PERSON,
-  relayAddress: address(),
-  noiseKey: key(),
-  statement,
-});
-
-/**
- * Runs `program` on a Host whose Shares live under `root` and ask `server` in process; each
- * Teammate it serves a connection for is added to `served`.
- */
-const onHost = <A, E>(
-  root: string,
-  server: FakeIssuer,
-  program: Effect.Effect<A, E, Shares>,
-  served: Array<TeammateDevice> = []
-) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const shares = yield* Shares;
-
-      shares.bindTargets({
-        session: (id) =>
-          Effect.succeed(
-            id === S1 || id === "worker" || id === "navigated-lead"
-              ? {
-                  touch: { sessionId: id, constellationId: null },
-                  cwd: "/repo",
-                  worker: id === "worker",
-                  navigated: id === "navigated-lead",
-                }
-              : null
-          ),
-        hasConstellation: (id) => Effect.succeed(id === "c1"),
-        turn: () => Effect.succeed(null),
-      });
-
-      return yield* program;
-    }).pipe(
-      Effect.provide(
-        sharesLayer({
-          fetch: server.fetch,
-          now: server.now,
-          timing: TIMING,
-          skewMs: 0,
-        }).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              ShareStore.layer(join(root, "shares.sqlite")),
-              HostSecrets.memory(),
-              Layer.succeed(TeammateConnections)({
-                serve: (_session, teammate) =>
-                  Effect.sync(() => {
-                    served.push(teammate);
-                  }),
-              })
-            )
-          )
-        )
-      ),
-      Effect.scoped
-    )
-  );
-
-const TIMING = { waitS: 2, pauseMs: 5, retryMs: 20 };
-
-/** `server`, recording each request the Host sends it; `held` has the signal of each poll not yet answered. */
-const recorded = (server: FakeIssuer) => {
-  const asked: Array<string> = [];
-  const held = new Set<AbortSignal>();
-
-  const fetch: FakeIssuer["fetch"] = (url, init) => {
-    asked.push(new URL(url).pathname);
-    const answer = server.fetch(url, init);
-    const signal = init?.signal;
-
-    if (!new URL(url).searchParams.has("wait") || !signal) return answer;
-    held.add(signal);
-
-    return answer.finally(() => held.delete(signal));
-  };
-
-  return { asked, held, server: { ...server, fetch } };
-};
-
-/**
- * Shares with someone else and waits for enough polls of theirs, one pause after another, that
- * an earlier Share's poll would have been due among them.
- */
-const pollsOfAnother = Effect.fnUntraced(function* (server: FakeIssuer) {
-  const shares = yield* Shares;
-  const other = InviteId.make("other-invite");
-  server.invite(other, CAPABILITY);
-  yield* shares.create(invite(server, { inviteId: other }), OWNER);
-
-  for (let poll = 0; poll * TIMING.pauseMs <= 2 * TIMING.retryMs; poll++) {
-    const before = server.polls();
-    server.list(other, []);
-    yield* until(() => server.polls() > before, "the other Share's next poll");
-  }
-});
-
-const invite = (server: FakeIssuer, fields: Partial<CreateInput> = {}) => ({
-  target: ShareTarget.cases.Session.make({ sessionId: S1 }),
-  personId: PERSON,
-  inviteeLogin: "octocat",
-  role: "contributor" as const,
-  expiresAt: null,
-  issuer: server.issuer,
-  inviteId: INVITE,
-  hostCapability: Redacted.make(CAPABILITY),
-  ...fields,
-});
-
-/** Fails a wait that outlasts this, under bun's 5 s test timeout so the message names it. */
-const within =
-  (what: string) =>
-  <A, E, R>(wait: Effect.Effect<A, E, R>) =>
-    wait.pipe(
-      Effect.timeoutOrElse({
-        duration: "4 seconds",
-        orElse: () => Effect.die(new Error(`timed out waiting for ${what}`)),
-      })
-    );
-
-/** Polls a probe with no event to wait on. */
-const until = (probe: () => boolean, what: string) =>
-  Effect.gen(function* () {
-    while (!probe()) yield* Effect.sleep("5 millis");
-  }).pipe(within(what));
-
-/**
- * Waits for the Host to list `count` peers, checked each time its peers change; it resumes
- * after the Host's settle returns, not inside its listener.
- */
-const peersReach = (count: number, what: string) =>
-  Effect.flatMap(Shares, (shares) =>
-    Effect.callback<void>((resume) => {
-      const check = () => {
-        if (shares.guests.peers().length === count) resume(Effect.void);
-      };
-
-      const stop = shares.guests.watch(check);
-      check();
-
-      return Effect.sync(() => {
-        stop();
-      });
-    })
-  ).pipe(Effect.andThen(Effect.yieldNow), within(what));
-
-/** A handshake whose init names nobody, as a Client before ENG-941's two Accounts sends. */
-const NO_PAYLOAD = new Uint8Array();
-
-const admits = (listed: FakeDevice) =>
-  Effect.map(
-    Shares,
-    (shares) =>
-      shares.guests.admit(
-        Schema.decodeSync(RelayAddress)(listed.relayAddress),
-        listed.noiseKey,
-        NO_PAYLOAD
-      ) !== null
-  );
-
-/** "accepted", a refusal's reason, or what a NotFound did not find. */
-const endings = new WeakMap<DeviceSession, Promise<void>>();
-
-/** Waits for a session `withSession` served to end. */
-const ends = (session: DeviceSession, what: string) =>
-  Effect.promise(() => endings.get(session) ?? Promise.reject(new Error("not served here"))).pipe(
-    within(what)
-  );
-
-/** A device with a real Noise key, and its session as the relay link would hand it over. */
-const withSession = () => {
-  const host = generateStaticKeyPair();
-  const noise = generateStaticKeyPair();
-  const listed = { ...device(), noiseKey: toBase64Url(noise.publicKey) };
-
-  const { session } = acceptHandshake(
-    host,
-    new RelayInitiator(noise, host.publicKey).init,
-    () => true
-  );
-
-  const serve = (shares: Shares["Service"]) => {
-    const { promise: over, resolve } = Promise.withResolvers<void>();
-
-    const served = new DeviceSession(
-      Schema.decodeSync(RelayAddress)(listed.relayAddress),
-      session,
-      {
-        send: () => Promise.resolve(),
-        ended: (ended) => {
-          shares.guests.ended(ended);
-          resolve();
-        },
-      }
-    );
-
-    const guestId = shares.guests.admit(served.peer, listed.noiseKey, NO_PAYLOAD);
-
-    if (guestId === null) throw new Error("the device was not admitted");
-    shares.guests.serve(served, guestId);
-    endings.set(served, over);
-
-    return served;
-  };
-
-  return { listed, serve };
-};
-
-const refusalOf = <A, R>(
-  effect: Effect.Effect<A, NotFound | ShareRefused | StatementRejected, R>
-) =>
-  effect.pipe(
-    Effect.map(() => "accepted"),
-    Effect.catchTag("NotFound", (error) => Effect.succeed(error.what)),
-    Effect.catch((error) => Effect.succeed(error.reason))
-  );
+afterEach(stopIssuers);
 
 test("a live Share lists and admits the device its issuer vouches for, and logs the acceptance", async () => {
   const server = await issuer();
@@ -536,6 +281,76 @@ test("revoking ends the person's session and stops admitting the device at once,
 
       expect(ofInvite()).toBe(before);
       expect(yield* refusalOf(shares.renew(share.id, null, OWNER))).toBe("ended");
+    })
+  );
+});
+
+test("changing a live Share's role ends the sessions through it, logs who did it, and reads back", async () => {
+  const server = await issuer();
+  const { listed: phone, serve } = withSession();
+  const root = tempDir("pl-shares-");
+
+  await onHost(
+    root,
+    server,
+    Effect.gen(function* () {
+      const shares = yield* Shares;
+      const share = yield* shares.create(invite(server), OWNER);
+      server.list(INVITE, [phone]);
+      yield* peersReach(1, "the device to be listed");
+      const session = serve(shares);
+
+      // The role it has already: nothing ends and nothing is logged.
+      expect((yield* shares.setRole(share.id, "contributor", OWNER)).role).toBe("contributor");
+      expect(session.isClosed).toBe(false);
+
+      const changed = yield* shares.setRole(share.id, "commenter", OWNER);
+
+      expect(changed).toMatchObject({ role: "commenter", grant: ["read", "comment"] });
+      // What was let through on the old role is over by the time the owner has their answer.
+      expect(session.isClosed).toBe(true);
+      expect(yield* shares.every).toEqual([changed]);
+
+      // The device is still theirs: it comes back, as a Commenter.
+      expect(serve(shares).isClosed).toBe(false);
+
+      const [listing] = yield* shares.list(null);
+
+      expect(listing?.log.filter(ShareLogEntry.guards.Granted)).toMatchObject([
+        { shareId: share.id, actor: OWNER, role: "commenter", grant: ["read", "comment"] },
+      ]);
+
+      yield* shares.revoke(share.id, OWNER);
+      expect(yield* refusalOf(shares.setRole(share.id, "contributor", OWNER))).toBe("ended");
+      expect(yield* refusalOf(shares.setRole(ShareId.make("gone"), "commenter", OWNER))).toBe(
+        "share"
+      );
+    })
+  );
+
+  const [kept] = await onHost(
+    root,
+    server,
+    Effect.flatMap(Shares, (shares) => shares.list(null))
+  );
+
+  expect(kept?.share.role).toBe("commenter");
+});
+
+test("an expired Share keeps its role", async () => {
+  const clock = frozenClock();
+  const server = await issuer(clock.now);
+
+  await onHost(
+    tempDir("pl-shares-"),
+    server,
+    Effect.gen(function* () {
+      const shares = yield* Shares;
+      const soon = new Date(clock.now() + 150).toISOString();
+      const share = yield* shares.create(invite(server, { expiresAt: soon }), OWNER);
+      clock.advance(150);
+
+      expect(yield* refusalOf(shares.setRole(share.id, "commenter", OWNER))).toBe("ended");
     })
   );
 });

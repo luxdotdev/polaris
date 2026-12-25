@@ -12,6 +12,9 @@ import {
   WorkerPlacement,
   Workspace,
   WorktreeRequest,
+  CheckReceipt,
+  ToolCallReference,
+  TurnId,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Predicate, Struct } from "effect";
 import { gitText } from "../../git/git.ts";
@@ -378,6 +381,73 @@ test("an Accept whose merge conflicts sends the Claim back to its worker with E-
         })
       ).pipe(Effect.provide(layers(root, sendingBack(next))))
     );
+  } finally {
+    removeTempDir(root);
+    removeTempDir(`${repo}.worktrees`);
+    removeTempDir(repo);
+  }
+}, 60_000);
+
+test("an Accept citing a worker's command from outside its Attempt merges nothing (V-103)", async () => {
+  const root = newTempDir("cite-", { short: true });
+  const repo = await makeRepo();
+  const tree = `${repo}.worktrees/A`;
+
+  try {
+    await gitText(repo, ["worktree", "add", "-q", "-b", "polaris/A", tree]);
+    await gitText(tree, ["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "work"]);
+    const head = await gitText(tree, ["rev-parse", "HEAD"]);
+    const base = await gitText(repo, ["rev-parse", "HEAD"]);
+    const attempt = Attempt.make(Struct.assign(draft(), { worktree: tree, branch: "polaris/A" }));
+
+    const refused = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* started(repo, attempt);
+        yield* decided(
+          "claim",
+          C.WorkerClaim.make({
+            constellationId: CID,
+            attemptId: attempt.id,
+            claim: report(attempt.branch, head),
+          }),
+          ctx({
+            binding: { kind: "session", sessionId: attempt.sessionId },
+            claimProbe: { dirtyPaths: [], branch: attempt.branch, head },
+          })
+        );
+        const graphs = yield* Constellations;
+        const { constellation } = yield* graphs.status({ kind: "user" }, CID, true);
+
+        return yield* Effect.flip(
+          graphs.command(
+            { kind: "user" },
+            id("accept"),
+            C.Review.make({
+              constellationId: CID,
+              attemptId: attempt.id,
+              revision: constellation!.attempts[0]!.revision,
+              action: ReviewAction.cases.Accept.make({
+                mergedHead: head,
+                receipts: [
+                  CheckReceipt.cases.Verified.make({
+                    label: "tests",
+                    item: new ToolCallReference({
+                      hostId: HOST,
+                      sessionId: attempt.sessionId,
+                      turnId: TurnId.make("earlier"),
+                      itemId: "stale",
+                    }),
+                  }),
+                ],
+              }),
+            })
+          )
+        );
+      }).pipe(Effect.provide(layers(root)))
+    );
+
+    expect(refused.findings.map((f) => f.code)).toEqual(["E-RECEIPT-UNKNOWN"]);
+    expect(await gitText(repo, ["rev-parse", "HEAD"])).toBe(base);
   } finally {
     removeTempDir(root);
     removeTempDir(`${repo}.worktrees`);

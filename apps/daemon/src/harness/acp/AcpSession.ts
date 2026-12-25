@@ -38,7 +38,6 @@ import {
 import type { ToolServers } from "../toolServers.ts";
 import { sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { ownerControls, type AgentConnection, type StopConnection } from "./AgentConnection.ts";
-import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
@@ -54,7 +53,7 @@ import { isModeConfig, sessionMode } from "./sessionMode.ts";
 import type { museLimitReader } from "./museLimits.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
 import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
-import { permissionPolicy, permissionDeclined } from "./permissions.ts";
+import { approvalsIn, permissionPolicy, permissionDeclined } from "./permissions.ts";
 import { promptBlocks, promptFailure } from "./prompt.ts";
 import * as P from "./protocol.ts";
 
@@ -250,7 +249,7 @@ export const openSession = (
       onDiagnostic: (text) => void runFork(logFxDiagnostic(options.sessionId, text)),
     });
 
-    const browserApprovals = new BrowserApprovals();
+    const own = approvalsIn(options.cwd);
 
     const requestPermission = (
       conn: AgentConnection,
@@ -262,7 +261,7 @@ export const openSession = (
       const announced = translator.announcedToolCall(params.toolCall.toolCallId);
       translator.toolCall(turnId, params.toolCall);
 
-      const policy = permissionPolicy(harness, mode, params, announced, injected, browserApprovals);
+      const policy = permissionPolicy(harness, mode, params, announced, { injected, ...own });
 
       if (policy.once !== null) return conn.respond(rpcId, policy.once);
       const requestId = RequestId.make(crypto.randomUUID());

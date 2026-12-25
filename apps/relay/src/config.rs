@@ -24,6 +24,8 @@ pub struct Config {
     /// The header, lowercase, whose last hop is the client's address behind a trusted proxy.
     pub client_ip_header: String,
     pub gate: GateLimits,
+    /// The origins parties dial this relay at; with any, it asks for proofs bound to them.
+    pub origins: Vec<String>,
     pub max_peers: usize,
     pub messages_per_second: u32,
     pub bytes_per_second: u32,
@@ -65,6 +67,7 @@ impl Default for Config {
                 gateway_keys: Vec::new(),
                 max_connections_per_gateway: 1_024,
             },
+            origins: Vec::new(),
             max_peers: 64,
             messages_per_second: 500,
             bytes_per_second: 8 * 1024 * 1024,
@@ -109,6 +112,25 @@ fn gateway_keys(list: &str) -> Result<Vec<[u8; 32]>, String> {
             wire::parse_gateway_key(item)
                 .filter(|key| ed25519_dalek::VerifyingKey::from_bytes(key).is_ok())
                 .ok_or_else(|| format!("{item:?} is not an ed25519:<base64url> public key"))
+        })
+        .collect()
+}
+
+/// Parses comma-separated relay origins into the form parties sign: `wss://host[:port]`.
+fn origins(list: &str) -> Result<Vec<String>, String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            reqwest::Url::parse(item)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "wss" | "ws"))
+                .filter(|url| {
+                    url.path() == "/" && url.query().is_none() && url.fragment().is_none()
+                })
+                .filter(|url| url.username().is_empty() && url.password().is_none())
+                .map(|url| url.origin().ascii_serialization())
+                .ok_or_else(|| format!("{item:?} is not an origin such as wss://relay.example.com"))
         })
         .collect()
 }
@@ -214,6 +236,12 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
                     d.gate.max_connections_per_gateway,
                 )?,
             },
+            origins: self
+                .get("POLARIS_RELAY_ORIGINS")
+                .map(|list| origins(&list))
+                .transpose()
+                .map_err(|error| format!("POLARIS_RELAY_ORIGINS: {error}"))?
+                .unwrap_or(d.origins),
             max_peers: self.parsed("POLARIS_RELAY_MAX_PEERS", d.max_peers)?,
             messages_per_second: self
                 .parsed("POLARIS_RELAY_MESSAGES_PER_SECOND", d.messages_per_second)?,
@@ -329,6 +357,27 @@ mod tests {
 
         assert_eq!(c.gate.gateway_keys, [*key(1).as_bytes(), *key(2).as_bytes()]);
         assert_eq!(c.gate.max_connections_per_gateway, 4096);
+    }
+
+    #[test]
+    fn origins_are_kept_as_parties_sign_them_and_anything_else_stops_the_relay() {
+        let listed = |list: &str| config(&[("POLARIS_RELAY_ORIGINS", list)]).map(|c| c.origins);
+
+        assert_eq!(listed("").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            listed(" WSS://Relay.Example.com:443/, ,ws://127.0.0.1:8080").unwrap(),
+            ["wss://relay.example.com", "ws://127.0.0.1:8080"]
+        );
+
+        for bad in [
+            "relay.example.com",
+            "https://relay.example.com",
+            "wss://relay.example.com/v1",
+            "wss://relay.example.com?a=b",
+            "wss://user@relay.example.com",
+        ] {
+            assert!(listed(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

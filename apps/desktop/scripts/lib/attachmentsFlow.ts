@@ -24,11 +24,11 @@ export const attachmentsFlow = async ({ app, page, step, shoot }: AttachmentsFlo
   const local = page.locator('[data-testid="attachments-host"][data-host="local"]');
   const total = local.getByTestId("staged-total");
 
-  await total.filter({ hasText: / in \d+ files? staged/ }).waitFor({ timeout: 10_000 });
+  await total.filter({ hasText: / in \d+ files?$/ }).waitFor({ timeout: 10_000 });
   step(`Settings → Attachments: ${(await total.textContent()) ?? ""}`);
   await shoot("settings-attachments");
 
-  await local.getByTestId("cleanup-default-local").click();
+  await local.getByRole("combobox", { name: "Delete attachments" }).click();
   await page.getByRole("option", { name: "After 7 days" }).click();
 
   const saved = await page.evaluate<string>(DEFAULT_POLICY);
@@ -37,8 +37,8 @@ export const attachmentsFlow = async ({ app, page, step, shoot }: AttachmentsFlo
     throw new Error(`the default policy wasn't saved on the host: ${saved}`);
   step("default cleanup policy saved on the host");
 
-  await local.getByTestId("clear-attachments").click();
-  await local.getByTestId("confirm-clear").click();
+  await local.getByRole("button", { name: "Clear now" }).click();
+  await local.getByRole("button", { name: /^Delete \d+ files?$/ }).click();
   await total.filter({ hasText: "Nothing staged" }).waitFor({ timeout: 10_000 });
   step("Clear now emptied the host's staging");
 

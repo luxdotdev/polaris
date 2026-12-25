@@ -1,18 +1,8 @@
-import { expect, mock, test } from "bun:test";
+import { expect, test } from "bun:test";
 import * as React from "react";
-import { expand, mockNative, texts } from "../../settings/telemetry/render.testing.ts";
+import { expand, texts } from "../../settings/telemetry/render.testing.ts";
 import { outputView } from "./model.ts";
 import { paperConstellation } from "./paper.testing.ts";
-
-mockNative();
-
-void mock.module("../../motion/index.ts", () => ({ haptics: { approve: () => undefined } }));
-
-void mock.module("../claim.tsx", () => ({ HandedClaimActions: "HandedClaimActions" }));
-
-void mock.module("../glyphs.tsx", () => ({ GroupGlyph: "GroupGlyph", TaskGlyph: "TaskGlyph" }));
-
-void mock.module("./ask.tsx", () => ({ AskSlot: "AskSlot" }));
 
 const { RowView } = await import("./rows.tsx");
 

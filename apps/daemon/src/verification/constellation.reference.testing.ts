@@ -110,6 +110,7 @@ type Delivery = Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>;
 export interface Reference {
   revision: number;
   state: ConstellationState;
+  pausedBy: "lead" | "user" | undefined;
   lead: string;
   tasks: Map<string, RefTask>;
   attempts: Map<string, RefAttempt>;
@@ -147,6 +148,7 @@ export interface Reference {
 export const emptyReference = (): Reference => ({
   revision: 0,
   state: "planning",
+  pausedBy: undefined,
   lead: "lead",
   tasks: new Map(),
   attempts: new Map(),
@@ -502,10 +504,12 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
     ConstellationEvent.match(event, {
       ConstellationStarted: (e) => {
         ref.state = e.constellation.state;
+        ref.pausedBy = e.constellation.pausedBy;
         ref.lead = e.constellation.leadSessionId;
       },
       ConstellationStateChanged: (e) => {
         ref.state = e.state;
+        ref.pausedBy = e.state === "paused" ? e.by : undefined;
       },
       LeadChanged: (e) => {
         if (e.to === ref.navigator) throw new Error("reference: the Navigator became the Lead");
@@ -730,6 +734,7 @@ export const latest = (ref: Reference, taskId: string) =>
 export const observeReference = (ref: Reference) => ({
   revision: ref.revision,
   state: ref.state,
+  pausedBy: ref.pausedBy,
   lead: ref.lead,
   tasks: [...ref.tasks.values()],
   attempts: [...ref.attempts.values()],
@@ -750,6 +755,7 @@ export const observeReference = (ref: Reference) => ({
 export const observeFold = (record: ConstellationRecord) => ({
   revision: record.graph.revision,
   state: record.graph.state,
+  pausedBy: record.graph.pausedBy,
   lead: String(record.graph.leadSessionId),
   tasks: record.graph.tasks.map(refTask),
   attempts: record.graph.attempts.map(refAttempt),

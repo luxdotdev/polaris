@@ -1,104 +1,38 @@
 /** One prepared statement, a read-only transaction, a bounded read and an active-query deadline. */
 import { type SQL, type ReservedSQL, type TransactionSQL } from "bun";
 import { DataError, scrubCredentials, type DataSource, type DataValue } from "@polaris/protocol";
-import { Effect, Match, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Match, Predicate, Redacted, Schema } from "effect";
 import type { DataConnection } from "./connection.ts";
-import { guardSql } from "./guard.ts";
+import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
-import { guardFunctions } from "./functionGuard.ts";
+import { guardFunctions, type OutsideCalls } from "./functionGuard.ts";
+import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
+import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
+import {
+  checkPostgresCatalogLocks,
+  checkPostgresReadWithoutLocks,
+  postgresCatalogRead,
+  postgresLocksReadable,
+} from "./postgresCatalogFacts.ts";
+import { refuseMixedCall } from "./postgresMixedRead.ts";
 import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
+import { serverFailure, type AgentStatement } from "./agentError.ts";
+import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
-
-const DriverError = Schema.Struct({
-  message: Schema.optionalKey(Schema.String),
-  code: Schema.optionalKey(Schema.String),
-  errno: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-  sqlState: Schema.optionalKey(Schema.String),
-  position: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
-});
-
-const errorFields = Schema.decodeUnknownOption(DriverError);
+import { closedNote } from "./closedViews.ts";
+import { mysqlRelations, postgresRelations, postgresTables } from "./readRelations.ts";
+import {
+  hiddenByClosedViews,
+  resultVisibility,
+  untracedNote,
+  type ReadCatalog,
+} from "./readVisibility.ts";
 
 const invalid = (message: string, fix: string) =>
   new DataError({ code: "E-DATA-SQL", message, fix });
-
-export function queryError(
-  cause: unknown,
-  known: ReadonlyArray<Redacted.Redacted<string>>,
-  location?: { sql: string; prefix: string }
-): DataError {
-  if (Predicate.isTagged(cause, "DataError")) {
-    const error = Schema.decodeUnknownSync(DataError)(cause);
-
-    return new DataError({
-      ...Schema.encodeSync(DataError)(error),
-      message: scrubCredentials(error.message, known),
-      fix: scrubCredentials(error.fix, known),
-    });
-  }
-
-  const parsed = errorFields(cause);
-  const fields = Option.isSome(parsed) ? parsed.value : {};
-  const state = String(fields.errno ?? fields.sqlState ?? "");
-  const message = scrubCredentials(fields.message ?? "The database query failed.", known);
-  const position = Number(fields.position) - (location?.prefix.length ?? 0);
-  const mysqlLine = message.match(/ at line (\d+)$/)?.[1];
-
-  const sqlLine =
-    location && mysqlLine
-      ? Math.max(1, Number(mysqlLine) - location.prefix.split("\n").length + 1)
-      : undefined;
-
-  const clean = location
-    ? message
-        .replace(/\n\) AS polaris_capped LIMIT \d+/g, "")
-        .replace(/ at line \d+$/, sqlLine ? ` at line ${sqlLine}` : "")
-    : message;
-
-  if (["25006", "1792"].includes(state))
-    return new DataError({
-      code: "E-DATA-READ-ONLY",
-      message,
-      fix: "Use execute for writes when it is available; query only reads data.",
-    });
-
-  if (["57014", "3024", "1317"].includes(state))
-    return new DataError({
-      code: "E-DATA-TIMEOUT",
-      message,
-      fix: "Narrow the query and try again.",
-    });
-
-  if (
-    /CONNECT|AUTH|PASSWORD|CLOSED|ECONN|ENOTFOUND|TIMEOUT/.test(fields.code ?? "") ||
-    ["28P01", "28000", "1045"].includes(state)
-  )
-    return new DataError({
-      code: "E-DATA-UNREACHABLE",
-      message,
-      fix: "The user can check this data source in Data (⌘4).",
-    });
-
-  return new DataError({
-    code: "E-DATA-SQL",
-    message: clean,
-    fix: "Check the statement and parameter types.",
-    ...(location &&
-    Number.isInteger(position) &&
-    position > 0 &&
-    position <= location.sql.length + 1
-      ? {
-          position,
-          sqlLine: location.sql.slice(0, position - 1).split("\n").length,
-        }
-      : sqlLine
-        ? { sqlLine }
-        : {}),
-  });
-}
 
 declare global {
   /** JSON.parse source text access and JSON.rawJSON: Bun implements both, TypeScript's lib lacks them. */
@@ -184,6 +118,11 @@ export interface ReadInput {
   timeoutMs?: number;
   /** Only Daemon-authored catalog SQL can interpret binary-collated metadata as text. */
   catalogText?: boolean;
+  /**
+   * An agent's call: say which columns may show a credential, and keep row values out of errors.
+   * The user's own reads don't ask.
+   */
+  redact?: boolean;
 }
 
 export const knownCredentials = (connection: DataConnection) => [
@@ -195,7 +134,27 @@ export interface Active {
   query?: SQL.Query<unknown>;
   stopped: boolean;
   kill: Promise<unknown>;
+  /** Set on an agent's call, whose errors must not quote a row. */
+  readonly agent?: AgentStatement | undefined;
 }
+
+type TransactionInput = Pick<ReadInput, "source" | "connection" | "timeoutMs" | "redact"> & {
+  readonly sql?: string;
+};
+
+/** The agent's statement, when an agent will see this call's errors. */
+export const agentStatement = (input: TransactionInput): AgentStatement | undefined =>
+  input.redact === true
+    ? {
+        engine: serverEngine(input.source.engine),
+        sql: input.sql ?? "",
+        database: input.source.database,
+      }
+    : undefined;
+
+/** How `queryError` treats this call's failures. */
+const errorsOf = (input: TransactionInput) =>
+  [knownCredentials(input.connection), { agent: agentStatement(input) }] as const;
 
 function cancellation(
   active: Active,
@@ -231,36 +190,186 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
   await tx`SET SESSION max_execution_time = ${timeout}`;
   await tx`SET SESSION time_zone = '+00:00'`;
   let sqlMode: string | null = null;
+  let foldTableNames = false;
 
   try {
-    const rows = await tx<Array<{ mode: string }>>`SELECT @@session.sql_mode AS mode`;
-    sqlMode = Schema.decodeUnknownSync(Schema.String)(rows[0]?.mode);
+    const [settings] = await tx<
+      Array<{ mode: string; casing: string }>
+    >`SELECT @@session.sql_mode AS mode,
+      IF(@@global.lower_case_table_names = 0, 'exact', 'folded') AS casing`;
+
+    sqlMode = Schema.decodeUnknownSync(Schema.String)(settings?.mode);
+    foldTableNames = settings?.casing === "folded";
   } catch {
     /* Unknown mode is deliberately handled by the conservative lexer. */
   }
 
-  return { engine, sqlMode } as const;
+  return { engine, sqlMode, foldTableNames } as const;
 }
 
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {
   const mode = await configure(tx, serverEngine(input.source.engine), input.timeoutMs ?? 30000);
   const checked = guardSql(input.sql, mode);
-  await guardFunctions(tx, checked.sql, mode);
 
+  if (mode.engine === "postgres")
+    return input.redact === true
+      ? agentPostgresRead(tx, input, active, checked.sql, mode)
+      : userPostgresRead(tx, input, active, checked.sql, mode);
+
+  await guardFunctions(tx, checked.sql, mode, false, input.redact === true);
+  const params = readParams(input, active);
+  const statement = mysqlStatement(input, mode, checked);
+
+  const sql =
+    input.redact === true
+      ? await mysqlCatalogRead(tx, statement, mode, input.source.database)
+      : statement;
+
+  const raw = await mysqlRead(tx, active, sql, params, input.limit + 1, {
+    catalog: sql === statement ? undefined : mode,
+  });
+
+  return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
+}
+
+function readParams(input: ReadInput, active: Active) {
   if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
-  const params = bindValues(input.params ?? [], input.source.engine);
 
-  if (input.source.engine === "mysql") {
-    if (["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword))
-      throw invalid(
-        "Polaris can't bound this statement's output on MySQL yet.",
-        "Use describe, or SELECT from information_schema."
-      );
+  return bindValues(input.params ?? [], input.source.engine);
+}
 
-    return mysqlRead(tx, active, checked.sql, params, input.limit + 1);
-  }
+async function userPostgresRead(
+  tx: TransactionSQL,
+  input: ReadInput,
+  active: Active,
+  sql: string,
+  mode: LexicalMode
+) {
+  await guardFunctions(tx, sql, mode);
+  const raw = await cursorRead(tx, active, sql, readParams(input, active), input.limit + 1);
 
-  return cursorRead(tx, active, checked.sql, params, input.limit + 1);
+  return { raw, hidden: undefined };
+}
+
+async function agentPostgresRead(
+  tx: TransactionSQL,
+  input: ReadInput,
+  active: Active,
+  sql: string,
+  mode: LexicalMode
+) {
+  const { calls, plan } = await prepareAgentRead(tx, sql, mode);
+  const params = readParams(input, active);
+  const projects = plan.sql !== sql;
+  refuseMixedCall(plan.ids, calls?.written === true);
+  const readable = await postgresLocksReadable(tx);
+
+  if (!readable)
+    await checkPostgresReadWithoutLocks(tx, sql, mode, calls?.any === true || projects);
+
+  const raw = await cursorRead(tx, active, plan.sql, params, input.limit + 1, {
+    catalog: projects ? mode : undefined,
+  });
+
+  if (readable) await checkPostgresCatalogLocks(tx, sql, mode, plan);
+
+  return { raw, hidden: await credentialColumns(tx, active, input, plan.sql, mode, raw) };
+}
+
+interface AgentReadPlan {
+  readonly calls: OutsideCalls | undefined;
+  readonly plan: Awaited<ReturnType<typeof postgresCatalogRead>>;
+}
+
+/** Polaris's own catalog reads, rolled back so their locks can't pass for the statement's (V-567). */
+async function prepareAgentRead(tx: TransactionSQL, sql: string, mode: LexicalMode) {
+  const release = new Error("release catalog inspection locks");
+  const prepared: AgentReadPlan[] = [];
+
+  await tx
+    .savepoint(async (inner) => {
+      const calls = await guardFunctions(inner, sql, mode, false, true);
+      prepared.push({ calls, plan: await postgresCatalogRead(inner, sql, mode) });
+      throw release;
+    })
+    .catch(function rolledBack(error) {
+      if (error !== release) throw error;
+    });
+
+  const [plan] = prepared;
+
+  if (plan === undefined) throw release;
+
+  return plan;
+}
+
+function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType<typeof guardSql>) {
+  if (!["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword)) return checked.sql;
+
+  const catalog =
+    input.redact === true
+      ? mysqlCatalogStatement(checked.sql, mode, input.source.database)
+      : undefined;
+
+  if (catalog !== undefined) return catalog;
+
+  throw invalid(
+    "Polaris can't bound this statement's output on MySQL yet.",
+    "Use describe, or SELECT from information_schema."
+  );
+}
+
+/** Columns to hide from an agent. A catalog that can't be read leaves every table suspect. */
+async function credentialColumns(
+  tx: TransactionSQL,
+  active: Active,
+  input: ReadInput,
+  sql: string,
+  mode: LexicalMode,
+  raw: RawResult
+) {
+  if (input.redact !== true || active.stopped) return undefined;
+
+  // PostgreSQL aborts the transaction on an error, so its catalog read rolls back alone.
+  const listed =
+    mode.engine === "postgres"
+      ? tx.savepoint(function listRelations(inner) {
+          return postgresRelations(inner, sql, mode);
+        })
+      : mysqlRelations(tx, sql, mode, input.source.database);
+
+  const catalog = await listed.catch(async function unlisted(): Promise<ReadCatalog> {
+    return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
+  });
+
+  if (catalog.catalogView === true) throw catalogReadRefused();
+  const { columns, untraced } = resultVisibility(sql, raw.columns, mode, catalog, raw.width);
+
+  if (hiddenByClosedViews(sql, raw.columns, mode, catalog))
+    return { columns, note: closedNote(catalog.closed ?? []) };
+
+  return untraced ? { columns, note: untracedNote } : { columns };
+}
+
+/** The result columns' origins that are tables; none when that can't be read either. */
+async function originTables(tx: TransactionSQL, mode: LexicalMode, raw: RawResult) {
+  if (mode.engine !== "postgres") return [];
+  const ids = raw.columns.flatMap(({ table }) => (Predicate.isNumber(table) ? [table] : []));
+
+  return tx
+    .savepoint(function listTables(inner) {
+      return postgresTables(inner, ids);
+    })
+    .catch(function unlisted() {
+      return [];
+    });
+}
+
+interface ReadOptions {
+  /** A bound on the rows' total size, when not a read's own. */
+  readonly bytes?: number;
+  /** Set when the SQL was rewritten for a catalog read, whose errors name what an agent may not see. */
+  readonly catalog?: LexicalMode | undefined;
 }
 
 export async function mysqlRead(
@@ -268,7 +377,8 @@ export async function mysqlRead(
   active: Active,
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
-  limit: number
+  limit: number,
+  { bytes, catalog }: ReadOptions = {}
 ) {
   const metadata =
     tx<RawResult>`${tx.unsafe(`SELECT * FROM (\n${sql}\n) AS polaris_capped LIMIT 0`, params)}`.raw();
@@ -276,18 +386,23 @@ export async function mysqlRead(
   active.query = metadata;
 
   const described = await metadata.catch((error) => {
+    if (catalog !== undefined)
+      refuseCatalogColumn(serverFailure(error), active.agent?.sql ?? "", catalog);
+
     throw queryError(error, [], {
-      sql,
-      prefix: "SELECT * FROM (\n",
+      location: { sql, prefix: "SELECT * FROM (\n" },
+      agent: active.agent,
     });
   });
 
   if (active.stopped) throw invalid("The query was cancelled.", "Run it again when needed.");
-  const projection = budgetProjection(sql, described.columns, "mysql", limit);
+  const projection = budgetProjection(sql, described.columns, "mysql", limit, bytes);
   const query = tx<RawResult>`${tx.unsafe(projection.sql, params)}`.raw();
   active.query = query;
 
-  return unpackBudget(await query, projection.columns, projection.tooWide);
+  return Object.assign(unpackBudget(await query, projection.columns, projection.tooWide, bytes), {
+    width: described.columns.length,
+  });
 }
 
 export async function cursorRead(
@@ -295,19 +410,26 @@ export async function cursorRead(
   active: Active,
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
-  limit: number
+  limit: number,
+  { bytes, catalog }: ReadOptions = {}
 ) {
   const declare = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${sql}`, params)}`;
   active.query = declare;
   await declare.catch((error) => {
-    throw queryError(error, [], { sql, prefix: "DECLARE polaris_data NO SCROLL CURSOR FOR\n" });
+    if (catalog !== undefined)
+      refuseCatalogColumn(serverFailure(error), active.agent?.sql ?? "", catalog);
+
+    throw queryError(error, [], {
+      location: { sql, prefix: "DECLARE polaris_data NO SCROLL CURSOR FOR\n" },
+      agent: active.agent,
+    });
   });
 
   const describe = tx.unsafe<RawResult>("FETCH FORWARD 0 FROM polaris_data").simple().raw();
   active.query = describe;
   const metadata = await describe;
   await tx`CLOSE polaris_data`;
-  const projection = budgetProjection(sql, metadata.columns, "postgres", limit);
+  const projection = budgetProjection(sql, metadata.columns, "postgres", limit, bytes);
   active.query = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${projection.sql}`, params)}`;
   await active.query;
   const result: RawResult = Object.assign([], { columns: metadata.columns });
@@ -327,12 +449,12 @@ export async function cursorRead(
 
   await tx`CLOSE polaris_data`;
 
-  return unpackBudget(result, projection.columns, projection.tooWide);
+  return unpackBudget(result, projection.columns, projection.tooWide, bytes);
 }
 
 export async function executeTransaction<A>(
   pools: DataPools,
-  input: Pick<ReadInput, "source" | "connection" | "timeoutMs">,
+  input: TransactionInput,
   signal: AbortSignal,
   options: string,
   work: (tx: TransactionSQL, active: Active) => Promise<A>
@@ -343,11 +465,17 @@ export async function executeTransaction<A>(
 
   const lease = await pools.acquire(input.source, input.connection).catch((error) => {
     clearTimeout(timer);
-    throw queryError(error, knownCredentials(input.connection));
+    throw queryError(error, ...errorsOf(input));
   });
 
   let reserved: ReservedSQL | undefined;
-  const active: Active = { stopped: false, kill: Promise.resolve() };
+
+  const active: Active = {
+    stopped: false,
+    kill: Promise.resolve(),
+    agent: agentStatement(input),
+  };
+
   let abort = () => {};
 
   const commit = commitWindow(async () => {
@@ -404,7 +532,7 @@ export async function executeTransaction<A>(
 
     return result.value;
   } catch (error) {
-    if (commit.sent) throw queryError(error, knownCredentials(input.connection));
+    if (commit.sent) throw queryError(error, ...errorsOf(input));
 
     if (signal.aborted)
       throw new DataError({
@@ -419,7 +547,7 @@ export async function executeTransaction<A>(
         message: "The query exceeded its time limit.",
         fix: "Narrow the query and try again.",
       });
-    throw queryError(error, knownCredentials(input.connection));
+    throw queryError(error, ...errorsOf(input));
   } finally {
     clearTimeout(timer);
     combined.removeEventListener("abort", abort);
@@ -447,8 +575,12 @@ async function releaseConnection(reserved: ReservedSQL | undefined, engine: "pos
 }
 
 export async function executeRead(pools: DataPools, input: ReadInput, signal: AbortSignal) {
-  const raw = await executeTransaction(pools, input, signal, "read only", (tx, active) =>
-    boundedRead(tx, input, active)
+  const { raw, hidden } = await executeTransaction(
+    pools,
+    input,
+    signal,
+    "read only",
+    (tx, active) => boundedRead(tx, input, active)
   );
 
   const decoded = decodeResult(
@@ -468,15 +600,37 @@ export async function executeRead(pools: DataPools, input: ReadInput, signal: Ab
     rows: decoded.rows.slice(0, input.limit).map((row) => row.slice(0, 256)),
     truncated:
       raw.truncated === true || decoded.rows.length > input.limit || decoded.columns.length > 256,
+    ...(hidden === undefined ? undefined : { hidden: hidden.columns }),
+    ...(hidden?.note === undefined ? undefined : { hiddenNote: hidden.note }),
   };
 }
 
-export function readEffect(pools: DataPools, input: ReadInput) {
+/** A bounded read of any engine. */
+export interface ReadResult {
+  readonly columns: ReadonlyArray<{ readonly name: string; readonly type: string }>;
+  readonly rows: DataValue[][];
+  readonly truncated: boolean;
+  /** For each column, whether to hide its values; absent unless `redact` was asked for. */
+  readonly hidden?: ReadonlyArray<boolean>;
+  /** Why some are hidden that the database user could have shown to be safe. */
+  readonly hiddenNote?: string;
+}
+
+export function readEffect(
+  pools: DataPools,
+  input: ReadInput
+): Effect.Effect<ReadResult, DataError> {
   if (input.source.engine === "sqlite") {
     const file = input.connection.file;
 
     return file === undefined
-      ? Effect.fail(queryError(new Error("This SQLite source has no file."), []))
+      ? Effect.fail(
+          new DataError({
+            code: "E-DATA-SQL",
+            message: "This SQLite source has no file.",
+            fix: "The user can check this data source in Data (⌘4).",
+          })
+        )
       : sqliteRead(file, input);
   }
 
@@ -488,7 +642,7 @@ export function readEffect(pools: DataPools, input: ReadInput) {
 
       return running;
     },
-    catch: (error) => queryError(error, knownCredentials(input.connection)),
+    catch: (error) => queryError(error, ...errorsOf(input)),
   }).pipe(
     Effect.onInterrupt(() =>
       Effect.promise(async () => {

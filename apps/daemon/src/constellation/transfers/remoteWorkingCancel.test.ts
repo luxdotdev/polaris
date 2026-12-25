@@ -84,8 +84,8 @@ test("a start cancelled at any point leaves a retry that starts the worker", asy
           const workerContext = yield* Layer.build(
             remoteWorkingAttemptsLayer({
               prepare: () => Effect.die("unused"),
-              start: () => Queue.offer(runs, undefined),
-              resume: () => Queue.offer(runs, undefined),
+              start: () => Queue.offer(runs, undefined).pipe(Effect.asVoid),
+              resume: () => Queue.offer(runs, undefined).pipe(Effect.asVoid),
               failed: () => Effect.die("unexpected startup failure"),
             }).pipe(Layer.provide(Layer.succeedContext(context)))
           );

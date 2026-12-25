@@ -13,7 +13,11 @@ export interface InspectionTools {
   ) => Effect.Effect<string, InspectionError>;
   readonly snapshot: (sessionId: SessionId) => Effect.Effect<DesktopSnapshot, InspectionError>;
   /** Why this session may not read `what` now: a pair of running paired Sweeps. Null when it may. */
-  readonly held: (sessionId: SessionId, what: string) => Effect.Effect<HeldRefusal | null>;
+  readonly held: (
+    sessionId: SessionId,
+    what: string,
+    showsTurns?: boolean
+  ) => Effect.Effect<HeldRefusal | null>;
 }
 
 const inspections = new WeakMap<ConstellationCommands, InspectionTools>();
@@ -33,13 +37,13 @@ const off = () =>
 const read = (
   tools: InspectionTools,
   caller: SessionId,
-  what: string,
+  { what, showsTurns }: { readonly what: string; readonly showsTurns: boolean },
   effect: Effect.Effect<string, InspectionError>
 ) =>
   Effect.gen(function* () {
     if (!(yield* tools.enabled)) return yield* off();
 
-    const held = yield* tools.held(caller, what);
+    const held = yield* tools.held(caller, what, showsTurns);
 
     if (held !== null) return yield* rejection("E-SWEEP-INDEPENDENT", held.message, held.fix);
 
@@ -125,7 +129,12 @@ export const inspectionTools = async (
         stream: Schema.optionalKey(Schema.Literals(["stdout", "stderr"])),
       }),
       ({ lines, stream }) =>
-        read(tools, caller, "the Daemon's logs", tools.logs(lines ?? 50, stream ?? "stdout"))
+        read(
+          tools,
+          caller,
+          { what: "the Daemon's logs", showsTurns: false },
+          tools.logs(lines ?? 50, stream ?? "stdout")
+        )
     ),
     sessionTool(
       "desktop_view",
@@ -135,7 +144,7 @@ export const inspectionTools = async (
         read(
           tools,
           caller,
-          "the Desktop App's view",
+          { what: "the Desktop App's view", showsTurns: true },
           Effect.map(tools.snapshot(caller), viewOutline)
         )
     ),

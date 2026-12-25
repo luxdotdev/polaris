@@ -54,6 +54,11 @@ export class Browsers {
 
   stop(): void {
     clearTimeout(this.timer);
+    this.lapse();
+  }
+
+  /** Lists no browser and ends their sessions; idle expiry goes on. */
+  lapse(): void {
     this.listed = [];
 
     for (const open of this.sessions.values()) open.session.end();

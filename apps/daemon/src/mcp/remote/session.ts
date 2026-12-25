@@ -24,6 +24,7 @@ import {
 import {
   type RemoteCaller,
   type RemotePorts,
+  remoteHold,
   sessionName,
   sessionRef,
   startedBy,
@@ -51,12 +52,15 @@ const PREFIX_MIN = 6;
 
 const working = (state: AgentSession["state"]) => state === "starting" || state === "working";
 
-/** The sessions `name` names: its id, a unique prefix of 6+ of its name, or its exact title. */
-export const sessionsNamed = (
+/**
+ * The sessions `name` names: its id, a unique prefix of 6+ of its name, or its exact title as a
+ * Remote Agent is shown it, so a held session's own title answers as an unknown one (V-522).
+ */
+export const sessionsNamed = Effect.fnUntraced(function* (
   model: ReadModel,
   name: string,
   hides: RemotePorts["store"]["memoryPrivacy"]["exposed"]
-): ReadonlyArray<AgentSession> => {
+): Effect.fn.Return<ReadonlyArray<AgentSession>> {
   const sessions = [...model.sessions.values()].flatMap(({ session }) =>
     hides(session.id) ? [] : [session]
   );
@@ -71,8 +75,11 @@ export const sessionsNamed = (
       ? sessions.filter((session) => session.id.replace(/^session_/, "").startsWith(short))
       : [];
 
-  return prefixed.length > 0 ? prefixed : sessions.filter((session) => session.title === name);
-};
+  if (prefixed.length > 0) return prefixed;
+  const held = yield* remoteHold(model);
+
+  return sessions.filter((session) => held(session).shown.title === name);
+});
 
 const ago = (since: string, at: number) => {
   const seconds = Math.max(0, Math.round((at - Date.parse(since)) / 1000));
@@ -206,7 +213,9 @@ const tail = Effect.fnUntraced(function* (ports: RemotePorts, session: AgentSess
   const earlier = turns[0]?.index ?? 0;
 
   return (budget: number) => {
-    const text = transcriptText(`${session.title} · ${session.harness}`, entries, budget);
+    const text = transcriptText(`${session.title} · ${session.harness}`, entries, {
+      limit: budget,
+    });
 
     return earlier > 0
       ? `${text}\n\nEarlier turns (${earlier}) are not shown; the user reads them in Polaris.`
@@ -283,13 +292,25 @@ const render = Effect.fnUntraced(function* (
   const session = now?.session ?? found;
   const pending = now === undefined ? undefined : [...now.pending.values()][0];
   const canSend = maySend(caller, session);
-  const lines = linesFor(session, label, pending?.title ?? null, wait, Date.now(), canSend);
+
+  const { review, shown } = (yield* remoteHold(model))(session);
+
+  // An Approval's title quotes what the pair is doing.
+  const title = review === null ? (pending?.title ?? null) : null;
+  const lines = linesFor(session, label, title, wait, Date.now(), canSend);
 
   const ref = sessionRef(
-    session,
+    shown,
     model.workspaces.get(session.workspaceId)?.name ?? "",
     caller.agent
   );
+
+  if (review !== null)
+    return ok(
+      `${lines.first}\n\nIt sweeps for ${review}: no agent reads its transcript or changes until ${review} settles.`,
+      lines.next,
+      ref
+    );
 
   const changes = yield* sessionChanges(ports, session);
   const room = REMOTE_TOOL_TEXT_MAX - `Next: ${lines.next}`.length - lines.first.length - 4;
@@ -311,7 +332,7 @@ export const sessionTool = Effect.fn("remote.session")(function* (
 ) {
   const host = caller.config.hostName;
 
-  const named = sessionsNamed(
+  const named = yield* sessionsNamed(
     yield* ports.store.model,
     input.session,
     ports.store.memoryPrivacy.exposed

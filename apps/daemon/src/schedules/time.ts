@@ -5,6 +5,7 @@
  */
 import {
   SCHEDULE_GRACE_MAX_SECONDS,
+  SCHEDULE_RECURRING_GRACE_SECONDS,
   SCHEDULE_MIN_INTERVAL_MINUTES,
   type ScheduleRule,
   ScheduleTimeInvalid,
@@ -160,6 +161,10 @@ export const noTimeAfterFloor = ({ rule, endsAt }: Pick<RuleInput, "rule" | "end
     endsAt !== null ? "end" : Predicate.isTagged(rule, "Once") ? "at" : "cron",
     `It names no time left to fire at least ${SCHEDULE_MIN_INTERVAL_MINUTES} minutes after its last firing.`
   );
+
+/** Where none is given: an hour for a repeating rule, unlimited for a one-off. */
+export const defaultGrace = (rule: ScheduleRule) =>
+  Predicate.isTagged(rule, "Once") ? null : SCHEDULE_RECURRING_GRACE_SECONDS;
 
 /** A grace period past a year and a day, which the protocol refuses on the wire too. */
 export const graceRefusal = (graceSeconds: number | null | undefined) =>

@@ -17,7 +17,7 @@ export const KILL_GRACE_MS = 2_000;
 export const FINISH_MS = 5_000;
 
 /** How long an interrupt waits for killed git to exit (a lost exit must not hang shutdown). */
-const EXIT_WAIT_MS = KILL_GRACE_MS + 3_000;
+export const EXIT_WAIT_MS = KILL_GRACE_MS + 3_000;
 
 /** The git call was interrupted before it started; nothing was run. */
 export class GitInterrupted extends Error {

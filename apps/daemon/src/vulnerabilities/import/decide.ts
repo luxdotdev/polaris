@@ -34,6 +34,9 @@ import {
 import { VulnerabilityCaller } from "../commands.ts";
 import type { Deciding } from "../decider.ts";
 import { writeBudget } from "../listSize.ts";
+import { evidenceBy, overShare } from "../sessionShare.ts";
+import { pairStartRefusal } from "../pairStart.ts";
+import { storedGate } from "../storedGate.ts";
 import type { ImportedRecord, ImportedReport } from "./report.ts";
 
 const events = DomainEvent.cases;
@@ -80,6 +83,7 @@ const newRecord = (
     ),
     workspaceId: d.workspaceId,
     ...record.draft,
+    evidence: evidenceBy(record.draft.evidence, sweep.sessionId),
     ...originField(observationVerified || undefined),
     status: "open",
     dismissal: null,
@@ -178,7 +182,12 @@ const finds = (v: Vulnerability, record: ImportedRecord) =>
 const byOwn = (v: Vulnerability, record: ImportedRecord) =>
   record.fingerprints.some((f) => f.startsWith("sarif:") && v.fingerprints.includes(f));
 
-const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: ImportedRecord) => {
+const recordOne = Effect.fnUntraced(function* (
+  d: Deciding,
+  decided: Decided,
+  sweep: Sweep,
+  record: ImportedRecord
+) {
   const target = listed(decided.visible).find((v) => finds(v, record));
   const observationVerified = d.preExisting?.(record.draft.locations) === true;
 
@@ -197,11 +206,13 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
     return;
   }
 
-  const stored = resolveVulnerability(decided.book, target.id);
+  // V-432: a find lands on the record this view shows, never on a hidden merge's survivor.
+  const [stored] = yield* storedGate({ ...d, book: decided.book }, [
+    { seen: target, requireSameId: true },
+  ]);
 
-  if (stored === undefined) return;
   const own = byOwn(target, record);
-  const reopens = reopensFixed(stored, sweep.id);
+  const reopens = reopensFixed(stored!, sweep.id);
 
   const event = events.VulnerabilityFound.make({
     workspaceId: d.workspaceId,
@@ -212,7 +223,7 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
     observationVerified,
     severity: own ? record.draft.severity : target.severity,
     locations: record.draft.locations,
-    evidence: own ? record.draft.evidence : null,
+    evidence: own ? evidenceBy(record.draft.evidence, sweep.sessionId) : null,
     fingerprints: own ? record.fingerprints : [],
   });
 
@@ -226,7 +237,7 @@ const recordOne = (d: Deciding, decided: Decided, sweep: Sweep, record: Imported
   );
 
   if (own) suppress(d, decided, sweep, target.id, record);
-};
+});
 
 /**
  * Open records the report no longer finds: those it marks absent, and, for a complete report,
@@ -249,22 +260,25 @@ const missing = (book: VulnerabilityBook, sweep: Sweep, report: ImportedReport) 
 };
 
 /** Decide an import: a finished Sweep and its records, or nothing for a report imported before. */
-export const decideImport = (
+export const decideImport = Effect.fnUntraced(function* (
   d: Deciding,
   report: ImportedReport
-): Effect.Effect<ReadonlyArray<DomainEvent>, VulnerabilityRefused> => {
+): Effect.fn.Return<ReadonlyArray<DomainEvent>, VulnerabilityRefused> {
   if (VulnerabilityCaller.$is("Daemon")(d.caller))
-    return Effect.fail(
-      new VulnerabilityRefused({
-        code: "E-USER-ONLY",
-        message: "Only the user or an agent session imports a report",
-        fix: "Nothing to do.",
-      })
-    );
+    return yield* new VulnerabilityRefused({
+      code: "E-USER-ONLY",
+      message: "Only the user or an agent session imports a report",
+      fix: "Nothing to do.",
+    });
+
+  // An import is a Sweep: who may not start one for the pair may not import one (V-401, V-432).
+  const barred = pairStartRefusal(d.paired);
+
+  if (barred !== null) return yield* barred;
 
   const visible = d.projection?.book ?? d.book;
 
-  if (importedAs(visible, report.source.digest) !== undefined) return Effect.succeed([]);
+  if (importedAs(visible, report.source.digest) !== undefined) return [];
   const decided = new Decided(d.book, visible, d.at);
   const sweepId = SweepId.make(`S-${d.numbers?.sweep ?? d.book.sweeps.size + 1}`);
 
@@ -297,12 +311,17 @@ export const decideImport = (
   for (const record of report.records) {
     const sweep = sweepNow();
 
-    if (sweep !== undefined) recordOne(d, decided, sweep, record);
+    if (sweep !== undefined) yield* recordOne(d, decided, sweep, record);
   }
 
   const sweep = sweepNow();
   const gone = sweep === undefined ? [] : missing(decided.visible, sweep, report);
   const on = { workspaceId: d.workspaceId, sweepId };
+
+  yield* storedGate(
+    { ...d, book: decided.book },
+    gone.map((seen) => ({ seen, requireSameId: true }))
+  );
 
   decided.add(
     events.SweepFinished.make({
@@ -318,14 +337,16 @@ export const decideImport = (
       decided.add(events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id }));
 
   // A feed's snapshot carries the whole list in one frame.
-  const refused = writeBudget(
-    () => decided.book,
-    "E-IMPORT",
-    d.projection === undefined ? undefined : () => decided.visible
-  );
+  const refused =
+    overShare(d.book, decided.book, d.caller, "E-IMPORT") ??
+    writeBudget(
+      () => decided.book,
+      "E-IMPORT",
+      d.projection === undefined ? undefined : () => decided.visible
+    );
 
-  return refused === null ? Effect.succeed(decided.events) : Effect.fail(refused);
-};
+  return refused === null ? decided.events : yield* refused;
+});
 
 /** What an import did, read from the book after it: new, found again, dismissed. */
 export const importOutcome = (

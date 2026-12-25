@@ -232,9 +232,11 @@ for (const approval of approvals) {
     approval.kind === "question" && answer !== undefined
       ? { kind: "answer" as const, text: answer }
       : { kind: "deny" as const, reason: "Answer this one in Polaris" };
-  await polaris.respondToApproval(host.hostId, approval.sessionId, approval.id, response);
+  await polaris.respondToApproval(host.hostId, approval.sessionId, approval, response);
 }
 ```
+
+Pass the approval from the feed, not only its ID. The ID alone works too, but an older daemon then denies an approved write to an [origin](/docs/data-traces-requests).
 
 `approval.kind` says what the agent asks about, such as `command`, `file-change`, `tool` or `question`. `approval.title` is a one-line summary.
 
@@ -246,7 +248,7 @@ There are three answers:
 | `{ kind: "deny", reason }` | Refuses. The agent reads the reason and tries another way. `reason` is optional. |
 | `{ kind: "answer", text }` | Answers a question. `approval.options` holds the choices the agent offered. |
 
-Before you send `remember: true`, call `alwaysAllowable(approval)`. If it returns `false`, the daemon refuses `remember` from an extension. This applies to questions, secret requests and computer-use approvals (`app`, `headed-input`).
+Before you send `remember: true`, call `alwaysAllowable(approval)`. If it returns `false`, offer allow and deny only. This applies to questions, secret requests, computer-use approvals (`app`, `headed-input`), grants, and approvals for a data source, a data write, an origin or an inspector attach.
 
 An answered approval is gone from `approvals` in the next view.
 

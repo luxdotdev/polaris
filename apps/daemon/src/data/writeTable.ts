@@ -6,6 +6,8 @@ import { identifier, writeError } from "./writeSql.ts";
 
 const Keys = Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String }));
 
+const decodeNames = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ name: Schema.String })));
+
 const Table = Schema.Array(
   Schema.Struct({ schema: Schema.String, name: Schema.String, engine: Schema.String })
 );
@@ -77,12 +79,20 @@ export async function writeTable(
 
   const decoded = Schema.decodeUnknownSync(Keys)(keys);
 
+  const columns: unknown =
+    source.engine === "postgres"
+      ? await tx`SELECT attname::text AS name FROM pg_attribute
+        WHERE attrelid=to_regclass(${sql}) AND attnum>0 AND NOT attisdropped ORDER BY attnum`
+      : await tx`SELECT CAST(COLUMN_NAME AS CHAR) AS name FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=${found.schema} AND TABLE_NAME=${found.name} ORDER BY ORDINAL_POSITION`;
+
   return {
     schema: found.schema,
     table: found.name,
     sql,
     primaryKey: decoded.map((key) => key.name),
     keyTypes: decoded.map((key) => key.type),
+    columns: decodeNames(columns).map((column) => column.name),
   };
 }
 

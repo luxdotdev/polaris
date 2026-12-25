@@ -14,9 +14,11 @@ import { constellationCommands } from "../client.ts";
 import {
   useFacts,
   useLeadBranch,
+  useLeaderless,
   useLedConstellations,
   useNavigatedConstellations,
 } from "../hooks.ts";
+import { unarchiveSession } from "../../session/archive.ts";
 import { showLeadTab } from "../leadTab.ts";
 import { hostKeyOf } from "../../../store/store.ts";
 import {
@@ -372,6 +374,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   useViewConstellation(actions.key, c.id);
   const load = useLoadHeld(record);
   const facts = useFacts(record, load.held);
+  const leaderless = useLeaderless(hostKey, c);
   const picking = usePicking(hostKey, c.leadSessionId, viewer);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
@@ -527,6 +530,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         statsOpen={ui.stats}
         onStatsOpen={(stats) => patchLeadUi(actions.key, () => ({ stats }))}
         ledBy={picking.ledBy}
+        onUnarchiveLead={leaderless ? () => void unarchiveSession(hostKey, c.leadSessionId) : null}
         picker={{
           led: picking.led,
           harness: facts.lead.harness,

@@ -85,6 +85,23 @@ test.each([
   }
 );
 
+test("a connected Host that never sends the first Snapshot is said to be slow (ENG-1799)", () => {
+  const lineOf = (seen: "nothing" | "value", slow: boolean, name: string | null) => {
+    const shown = constellationShownOf(watchOf(seen), A, "connected", name, slow);
+
+    return ConstellationShown.$is("Loading")(shown) ? shown.line : null;
+  };
+
+  expect(lineOf("nothing", false, "vega-studio.local")).toBe("Loading the constellation…");
+  expect(lineOf("nothing", true, "vega-studio.local")).toBe(
+    "Still loading · vega-studio is taking longer than usual"
+  );
+  expect(lineOf("nothing", true, null)).toBe(
+    "Still loading · the host is taking longer than usual"
+  );
+  expect(lineOf("value", true, "vega-studio.local")).toBeNull();
+});
+
 test("a brief reconnect stays quiet until it has held", () => {
   expect(shownConnection("reconnecting", false)).toBe("connected");
   expect(shownConnection("reconnecting", true)).toBe("reconnecting");

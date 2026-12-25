@@ -2,7 +2,7 @@
  * Mission Control's rows, built from the store across every Host: sessions (workers left out,
  * ENG-586), each Constellation's Lead, Workspaces, Hosts and the registry's places.
  */
-import { isWorkerSession, type SessionState } from "@polaris/protocol";
+import { isWorkerSession, type SessionState, type WorkspaceId } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import type { ViewId } from "../../../../shared/views.ts";
 import { recentKey } from "../../../routes/selection.ts";
@@ -17,9 +17,11 @@ import type {
   MissionItem,
   NeedsYouReason,
   PlaceItem,
+  ReviewItem,
   SessionItem,
 } from "../model/types.ts";
 import { PLACES, type PlaceRegistry, visiblePlaces } from "../places/index.ts";
+import { type HeldReview, reviewPlaces } from "../places/review.ts";
 
 export interface ItemSources {
   readonly hosts: ReadonlyArray<HostView>;
@@ -35,6 +37,16 @@ export interface ItemSources {
 export const WORKSPACE_PLACE = "workspace";
 
 export const HOST_PLACE = "host";
+
+/** The Workspace a row is; null for any other row. */
+export const workspaceOf = (item: MissionItem): WorkspaceId | null => {
+  const prefix = `${WORKSPACE_PLACE}:`;
+
+  if (item.kind !== "place" || !item.placeId.startsWith(prefix)) return null;
+
+  // SAFETY: `workspaceItems` writes the Workspace's own id after the prefix.
+  return item.placeId.slice(prefix.length) as WorkspaceId;
+};
 
 /** `schedule:<workspaceId>:<scheduleId>`: opens the New schedule page with it loaded. */
 export const SCHEDULE_PLACE = "schedule";
@@ -144,7 +156,7 @@ const scheduleItems = (host: HostView, model: HostModel, now: Date): ReadonlyArr
   });
 
 /** A worker, or a Task's session whose worktree setup ran before any Attempt held it (ENG-586). */
-const isTaskSession = (entry: SessionEntry) =>
+export const isTaskSession = (entry: SessionEntry) =>
   isWorkerSession(entry.session) || entry.session.worktreeSetup != null;
 
 const hostRows = (
@@ -199,3 +211,23 @@ export const missionItems = (sources: ItemSources): ReadonlyArray<MissionItem> =
 
   return [...hosts, ...places];
 };
+
+/** Review's rows (ENG-1365); none while the Review view is hidden. */
+export const reviewItems = (
+  held: HeldReview,
+  visibleViews: ReadonlyArray<ViewId>
+): ReadonlyArray<ReviewItem> =>
+  reviewPlaces(held).flatMap((place): Array<ReviewItem> =>
+    place.visible({ visibleViews, hostKey: null })
+      ? [
+          {
+            kind: "review",
+            id: place.id,
+            placeId: place.id,
+            title: place.name,
+            aliases: place.aliases,
+            target: place.target,
+          },
+        ]
+      : []
+  );

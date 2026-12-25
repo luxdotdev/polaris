@@ -152,6 +152,31 @@ export const runGit = async (
   return result;
 };
 
+/** git exited well, but what it always prints, or said it printed, never arrived (ENG-1757). */
+export class GitOutputLost extends Error {
+  constructor(readonly args: ReadonlyArray<string>) {
+    super(`git ${args[0] ?? ""} answered without its output, so Polaris didn't use the answer`);
+  }
+}
+
+/**
+ * Runs a `diff` or `diff-tree` whose empty answer means "nothing changed". `--exit-code` has git
+ * say so by its exit code too, so lost output fails with `GitOutputLost` at no extra cost.
+ */
+export const runDiff = async (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  options: GitOptions = {}
+): Promise<GitResult> => {
+  const command = args.findIndex((arg) => arg === "diff" || arg === "diff-tree");
+  const asked = args.toSpliced(command + 1, 0, "--exit-code");
+  const result = await runGit(cwd, asked, { ...options, okCodes: [1] });
+
+  if (result.code === 1 && result.stdout.length === 0) throw new GitOutputLost(args.slice(command));
+
+  return result;
+};
+
 const decoder = new TextDecoder();
 
 /** Runs git and returns stdout as text with the trailing newline trimmed. */
@@ -177,19 +202,27 @@ export const gitTextEffect = (cwd: string, args: ReadonlyArray<string>, options:
 
 type DotGit = "file" | "repository" | "other";
 
-/** What `dotGit` is to git's discovery; "other" (no HEAD) is one git moves on from. Null: none. */
+/** What git looks for in a directory before it takes it as a repository (`is_git_directory`). */
+const looksLikeRepository = (dir: string) =>
+  existsSync(join(dir, "HEAD")) &&
+  // With a `commondir`, the objects and refs are there.
+  (existsSync(join(dir, "commondir")) ||
+    ((process.env.GIT_OBJECT_DIRECTORY !== undefined || existsSync(join(dir, "objects"))) &&
+      existsSync(join(dir, "refs"))));
+
+/** What `dotGit` is to git's discovery; "other" (one half made) git moves on from. Null: none. */
 const dotGitKind = (dotGit: string): DotGit | null => {
   // A folder that can't be read has none, as git sees it.
   if (!existsSync(dotGit)) return null;
 
   if (statSync(dotGit, { throwIfNoEntry: false })?.isFile() === true) return "file";
 
-  return existsSync(join(dotGit, "HEAD")) ? "repository" : "other";
+  return looksLikeRepository(dotGit) ? "repository" : "other";
 };
 
 /**
  * Every `.git` from `cwd` up that could decide its work tree, nearest first, ending at the first
- * git would take: a file (a worktree's or submodule's), or a directory with a HEAD. Starts no git;
+ * git would take: a file (a worktree's or submodule's), or a whole repository. Starts no git;
  * a different answer means `cwd`'s repository may have changed. With `GIT_DIR` or `GIT_WORK_TREE`
  * set, git doesn't look for `.git`: always the same then.
  */

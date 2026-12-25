@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { redactText } from "./redact.ts";
+import { redactText } from "./redact/index.ts";
 
 const megabyte = 1024 * 1024;
 

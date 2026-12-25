@@ -3,7 +3,7 @@ import { Effect, Option, Predicate, Stream } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn } from "../../store/model.ts";
 import { decideSession } from "../../engine/session.ts";
-import { redactText } from "../redact.ts";
+import { redactCommand } from "../redact.ts";
 
 export const attachDenied = (message: string) =>
   new ProfileError({
@@ -15,7 +15,9 @@ export const attachDenied = (message: string) =>
 /** Every invocation opens a fresh card. Only an explicit, unremembered user Allow can release it. */
 export const approveAttach = Effect.fnUntraced(function* (
   sessionId: SessionId,
-  target: NonNullable<ApprovalRequest["profileAttach"]>
+  target: NonNullable<ApprovalRequest["profileAttach"]>,
+  /** False when `target.command` leaves arguments out. */
+  whole: boolean
 ) {
   const store = yield* EventStore;
   const id = RequestId.make(`profile-attach-${crypto.randomUUID()}`);
@@ -60,7 +62,7 @@ export const approveAttach = Effect.fnUntraced(function* (
 
         if (!record || !turn) return Effect.succeed([]);
         approvedTurn = turn.id;
-        const command = redactText(target.command);
+        const command = redactCommand(target.command);
 
         const request = new ApprovalRequest({
           id,
@@ -70,6 +72,12 @@ export const approveAttach = Effect.fnUntraced(function* (
           profileAttach: { ...target, command },
           title: `Profile Node process ${target.pid} for ${target.seconds} s`,
           detail: `${command}\npid ${target.pid} · Node · profile for ${target.seconds} s\nCollects CPU samples without opening a network port.`,
+          // Absent: arguments were left out, so the text isn't all of it (V-547).
+          ...(command !== target.command
+            ? { textExact: false }
+            : whole
+              ? { textExact: true }
+              : undefined),
           options: [],
           questions: [],
           openedAt: new Date().toISOString(),

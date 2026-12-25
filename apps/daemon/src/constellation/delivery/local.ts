@@ -18,7 +18,7 @@ import { ConstellationSessionEffects } from "./inputs.ts";
 import { journalContext } from "./journal.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
-import { pendingInputs, type PendingInput } from "./messages.ts";
+import { pauseHoldsInput, pendingInputs, type PendingInput } from "./messages.ts";
 import { localInputText, withholdTransfer } from "./privateResults.ts";
 import { newTurn, startedTurn, takesDelivery, waitForBoundary } from "./turns.ts";
 import { unblocksAttempt } from "../blocked.ts";
@@ -50,8 +50,8 @@ const deliveryTarget = (
     graph.graph.hostId !== owner ||
     graph.graph.state === "archived" ||
     !pendingInputs(graph).some((i) => i.id === input.id && i.sessionId === input.sessionId) ||
-    (graph.graph.leadSessionId === input.sessionId &&
-      (graph.graph.state === "paused" || graph.handoverRequest !== null))
+    pauseHoldsInput(graph, input) ||
+    (graph.graph.leadSessionId === input.sessionId && graph.handoverRequest !== null)
   )
     return null;
 

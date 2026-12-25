@@ -186,6 +186,7 @@ export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
         }
         diff={diff}
         session={null}
+        shownTurn={null}
         mergeBase={state.kind === "ready" ? state.checkout.mergeBase : null}
         schema={null}
         traces={null}

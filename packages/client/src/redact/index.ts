@@ -6,15 +6,26 @@ import {
   flagCredential,
   netUse,
   netUseCredential,
+  secureString,
+  secureStringCredential,
 } from "./commands.ts";
 import {
   bearer,
   bearerCredential,
   bearerKey,
-  namesSecret,
   call,
   callCredential,
+  elementCredentials,
+  escapedCredentials,
+  escapedXml,
+  insert,
+  insertCredentials,
+  isUserinfo,
+  login,
+  loginCredential,
   netrcCredential,
+  oracle,
+  oracleCredential,
   sql,
   sqlCredential,
   tuple,
@@ -22,18 +33,37 @@ import {
   userinfo,
   userinfoCredential,
   xml,
-  xmlCredential,
 } from "./forms.ts";
 import { sensitive, vendorToken } from "./keys.ts";
-import { key, pairCredential, separatorOf } from "./pairs.ts";
-import { forgetLine, lineEnd, marker, numbered, pemEnd, type Range, valueEnd } from "./scan.ts";
+import { escapedKey, hasRareEscape, key, pairCredential, separatorOf } from "./pairs.ts";
+import {
+  credential,
+  forgetText,
+  keysIn,
+  marker,
+  numbered,
+  pemEnd,
+  type Range,
+  scanApart,
+  type Span,
+  spacedCredential,
+  valueEnd,
+} from "./scan.ts";
+import { shellReader, type ShellReader } from "./shell.ts";
 import { scrubUrl, urlToken } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
 
 export { redactUrls } from "./urls.ts";
 
-const pem = /-----BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
+// PEM, and SSH2's `---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----`.
+const pem = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/;
+
+const spacedLabel =
+  /(?:token|secret|auth_token|passwd|vault[ \t]{1,32}login|ENV[ \t]{1,32}NPM_TOKEN)(?=[ \t])/;
+
+// Rules that all start a word, so most characters are passed over with one test.
+const word = (...sources: ReadonlyArray<string>): string => String.raw`\b(?:${sources.join("|")})`;
 
 // `$` comes last and always matches at the end, so a null from `exec` means the engine gave up.
 const tokenSource = (keySource: string): string =>
@@ -41,15 +71,25 @@ const tokenSource = (keySource: string): string =>
     `(?<pem>${pem.source})`,
     `(?<url>${urlToken.source})`,
     `(?<userinfo>${userinfo.source})`,
-    `(?<netuse>${netUse.source})`,
-    `(?<configset>${configSet.source})`,
+    word(
+      `(?<oracle>${oracle.source})`,
+      `(?<netuse>${netUse.source})`,
+      `(?<configset>${configSet.source})`,
+      `(?<secure>${secureString.source})`
+    ),
     `(?<flag>${flag.source})`,
     xml.source,
+    escapedXml.source,
     `(?<tuple>${tuple.source})`,
     keySource,
     call.source,
-    `(?<sql>${sql.source})`,
-    `(?<bearer>${bearer.source})`,
+    word(
+      login.source,
+      `(?<insert>${insert.source})`,
+      `(?<sql>${sql.source})`,
+      `(?<bearer>${bearer.source})`,
+      `(?<spaced>${spacedLabel.source})`
+    ),
     `(?<vendor>${vendorToken.source})`,
     "(?<end>$)",
   ].join("|");
@@ -63,18 +103,24 @@ export const tokensWith = (keySource: string) => {
     pem: at("pem"),
     url: at("url"),
     userinfo: at("userinfo"),
+    oracle: at("oracle"),
     netuse: at("netuse"),
     configset: at("configset"),
+    secure: at("secure"),
     flag: at("flag"),
     xml: at("xml"),
-    xattrs: at("xattrs"),
+    exml: at("exml"),
     tlabel: at("tlabel"),
     kpre: at("kpre"),
     label: at("label"),
     sep: at("sep"),
     call: at("call"),
+    login: at("login"),
+    insert: at("insert"),
+    columns: at("columns"),
     sql: at("sql"),
     bearer: at("bearer"),
+    spaced: at("spaced"),
     vendor: at("vendor"),
     end: at("end"),
   };
@@ -82,56 +128,6 @@ export const tokensWith = (keySource: string) => {
 
 /** The scanner's pattern and the number of each of its groups. */
 export type Tokens = ReturnType<typeof tokensWith>;
-
-let attributeTokens: Tokens | undefined;
-
-// A value ends at its quote, or with the tag when a `>` inside the value cut the attributes short.
-const quotedAttribute = /(?<![\w.:-])([\w.:-]+)(\s*=\s*)(["'])[^]*?(?:\3|(?=>?$))/g;
-
-// A quoted attribute may break lines around `=` or in its value, which the key rule does not read.
-const hideNamedAttributes = (attributes: string): string => {
-  const valueToo = namesSecret(attributes);
-
-  return attributes.replace(quotedAttribute, (whole: string, name: string, equals: string) =>
-    sensitive(name) || (valueToo && /^value$/i.test(name)) ? `${name}${equals}${marker}` : whole
-  );
-};
-
-const closedValue = /(["'])[^]*?\1/g;
-
-// A `>` inside a quoted value cut the attributes short: where that value really ends.
-const cutValueEnd = (text: string, attributes: string, end: number): number => {
-  const quote = /["']/.exec(attributes.replace(closedValue, ""))?.[0];
-
-  if (quote === undefined) return end;
-  const close = text.indexOf(quote, end);
-
-  return close === -1 ? lineEnd(text, end) : close + 1;
-};
-
-// The outer scan is mid-match on its own pattern, so attributes are read with a second one.
-const redactAttributes = (attributes: string): string => {
-  const hidden = hideNamedAttributes(attributes);
-  const redacted = redactWith(hidden, attributeTokens ?? tokensWith(key.source));
-
-  attributeTokens = redacted.tokens;
-
-  return redacted.text;
-};
-
-// Any element: the key rule reads an attribute on one line, so only line-broken ones need this.
-const brokenAttributes = (
-  text: string,
-  attributes: string | undefined,
-  offset: number
-): Range | undefined => {
-  if (attributes === undefined || !/[\r\n]/.test(attributes)) return;
-
-  if (hideNamedAttributes(attributes) === attributes) return;
-  const end = cutValueEnd(text, attributes, offset + attributes.length);
-
-  return { start: offset, end, replacement: redactAttributes(attributes) };
-};
 
 // Either the word or what follows `=` may be the secret, so the word goes with the key rule's value.
 const keyedBearer = (text: string, offset: number): Range | undefined => {
@@ -153,39 +149,23 @@ const keyedBearer = (text: string, offset: number): Range | undefined => {
   return { start: word.start, end: Math.max(plain, value?.end ?? word.end) };
 };
 
-// An element's content is hidden and its attributes are scanned, not skipped (V-249).
-const elementRange = (
-  text: string,
-  name: string,
-  attributes: string | undefined,
-  offset: number
-): Range | undefined => {
-  const range = xmlCredential(text, name, attributes, offset);
-
-  if (range === undefined) return brokenAttributes(text, attributes, offset);
-
-  if (range.start <= offset + 1) return range;
-  const opening = text.slice(offset, range.start);
-  const safe = redactAttributes(opening);
-
-  if (safe === opening) return range;
-  const content = range.keep === true ? text.slice(range.start, range.end) : marker;
-
-  return { start: offset, end: range.end, replacement: `${safe}${content}` };
-};
-
 type Found = { readonly text: string; readonly match: RegExpExecArray; readonly offset: number };
 
 const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
-  const element = match[tokens.xml];
-
-  if (element !== undefined) return elementRange(text, element, match[tokens.xattrs], offset);
   const head = match[tokens.tlabel];
 
   if (head !== undefined) return tupleCredential(text, head, match.index, offset);
   const name = match[tokens.call];
 
   if (name !== undefined) return callCredential(text, name, offset);
+
+  if (match[tokens.login] !== undefined) return loginCredential(text, offset);
+
+  if (match[tokens.spaced] !== undefined) {
+    if (/[./-]/.test(text[match.index - 1] ?? "")) return;
+
+    return spacedCredential(text, offset);
+  }
 
   if (match[tokens.vendor] !== undefined && vendorToken.test(match[0])) {
     return { start: match.index, end: offset };
@@ -211,9 +191,13 @@ const keyRange = (found: Found, tokens: Tokens, label: string): Range | undefine
 const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
   const { text, match, offset } = found;
 
+  if (match[tokens.oracle] !== undefined) return oracleCredential(text, offset);
+
   if (match[tokens.netuse] !== undefined) return netUseCredential(text, offset);
 
   if (match[tokens.configset] !== undefined) return configSetCredential(text, offset);
+
+  if (match[tokens.secure] !== undefined) return secureStringCredential(text, offset);
   const name = match[tokens.flag];
 
   if (name !== undefined) return flagCredential(text, name, match.index, tokens.pattern);
@@ -225,17 +209,35 @@ const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
 const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Range | undefined => {
   const offset = tokens.pattern.lastIndex;
 
-  if (match[tokens.pem] !== undefined) return { start: match.index, end: pemEnd(text, offset) };
+  if (match[tokens.pem] !== undefined) {
+    return { start: match.index, end: pemEnd(text, match.index) };
+  }
 
   if (match[tokens.userinfo] === undefined) return commandRange({ text, match, offset }, tokens);
   const label = match[0].slice(0, -1);
 
-  if (!sensitive(label)) return userinfoCredential(text, match, offset);
+  if (!sensitive(label) && isUserinfo(text, match, offset)) {
+    return userinfoCredential(text, match, offset);
+  }
 
   return pairCredential({ text, label, before: match.index, offset, separator: ":" });
 };
 
-type Scan = { tokens: Tokens; chunks: string[] | undefined; copied: number };
+type Scan = {
+  tokens: Tokens;
+  chunks: string[] | undefined;
+  copied: number;
+  /** Credentials ahead of the scan, the nearest last: the text between is scanned as usual. */
+  readonly ahead: Range[];
+  /** Where the rows of the last `INSERT` end. */
+  rowsEnd: number;
+  /** What stays hidden of a range that holds code of a command (V-547). */
+  readonly shell: ShellReader;
+  /** The text is known to be a shell command. */
+  readonly command: boolean;
+  /** How many more characters may be read again, from inside a match. */
+  readonly reread: { left: number };
+};
 
 const push = (scan: Scan, kept: string, replaced: string) => {
   scan.chunks ??= [];
@@ -252,18 +254,231 @@ const failClosed = (text: string, scan: Scan, from: number) => {
   scan.tokens = { ...scan.tokens, pattern: new RegExp(pattern.source, pattern.flags) };
 };
 
-const redactUrl = (text: string, match: RegExpExecArray, url: string, scan: Scan) => {
+// A range grown over the ones ahead that it runs into, or cut where an element's content follows.
+const absorb = (text: string, range: Range, { ahead }: Scan): Range => {
+  const next = ahead.at(-1);
+
+  if (next?.whole === true && next.start === range.start) return ahead.pop() ?? range;
+  let end = range.end;
+
+  for (let over = next; over !== undefined && over.start < end; over = ahead.at(-1)) {
+    const { after } = over;
+
+    if (after !== undefined && after > range.start) {
+      end = after;
+      break;
+    }
+
+    end = Math.max(end, over.end);
+    ahead.pop();
+  }
+
+  return end === range.end ? range : (credential(text, range.start, end) ?? range);
+};
+
+// The nearest range is taken from the end. Not `push(...ranges)`: a long list overflows the stack.
+const addAhead = ({ ahead }: Scan, ranges: ReadonlyArray<Range>) => {
+  if (ranges.length === 0) return;
+
+  for (const range of ranges) ahead.push(range);
+  ahead.sort((a, b) => b.start - a.start);
+};
+
+/** The key a value stands under, and whether the value ends with its shell word. */
+type Named = { readonly key?: number; readonly word: boolean };
+
+// What is left of a value stands near the scan: only the few ranges before its last part move.
+const addValues = ({ ahead }: Scan, values: ReadonlyArray<Span>) => {
+  const last = values.at(-1)?.start ?? 0;
+  const near: Range[] = values.map((value) => ({ ...value, clipped: true }));
+
+  for (let next = ahead.at(-1); next !== undefined && next.start < last; next = ahead.at(-1)) {
+    near.push(next);
+    ahead.pop();
+  }
+
+  near.sort((a, b) => b.start - a.start);
+
+  for (const range of near) ahead.push(range);
+};
+
+// A private key is no code, though the shell splits it into words when nothing quotes it.
+const withKeys = (text: string, { start, end }: Range, values: ReadonlyArray<Span>) => {
+  const keys = keysIn(text, start, end);
+
+  if (keys.length === 0) return values;
+  const joined: Span[] = [];
+
+  for (const span of [...values, ...keys].sort((a, b) => a.start - b.start)) {
+    const last = joined.at(-1);
+
+    if (last === undefined || span.start > last.end) joined.push(span);
+    else joined[joined.length - 1] = { start: last.start, end: Math.max(last.end, span.end) };
+  }
+
+  return joined;
+};
+
+// `password: see -----BEGIN PRIVATE KEY-----`: the value ends with its line, the key goes on.
+const withKey = (text: string, range: Range): Range => {
+  const end = range.keep === true ? 0 : (keysIn(text, range.start, range.end).at(-1)?.end ?? 0);
+
+  return end > range.end ? { ...range, end } : range;
+};
+
+/** Hide a range; false when it holds code: the values around that go ahead of the scan (V-547). */
+const redactRange = (text: string, found: Range, scan: Scan, named: Named): boolean => {
+  if (found.keep !== true && found.clipped !== true) {
+    const values = scan.shell({ start: found.start, end: found.end, ...named });
+
+    if (values !== undefined) {
+      addValues(scan, withKeys(text, found, values));
+
+      return false;
+    }
+  }
+
+  const range = found.clipped === true ? found : absorb(text, withKey(text, found), scan);
+  const kept = text.slice(scan.copied, range.start);
+
+  push(scan, kept, range.keep === true ? text.slice(range.start, range.end) : marker);
+  scan.copied = range.end;
+
+  return true;
+};
+
+// Redact the ranges ahead that start by `index`; true when that passed `index`.
+const catchUp = (text: string, index: number, scan: Scan): boolean => {
+  const { ahead } = scan;
+
+  for (
+    let range = ahead.at(-1);
+    range !== undefined && range.start <= index;
+    range = ahead.at(-1)
+  ) {
+    ahead.pop();
+
+    if (range.end <= scan.copied) continue;
+    const rest = { ...range, start: Math.max(range.start, scan.copied) };
+
+    redactRange(text, rest, scan, { word: false });
+  }
+
+  return scan.copied > index;
+};
+
+// What `scrubUrl` hid, by what it kept: the text between two markers is found again in the URL.
+const hiddenIn = (url: string, safeUrl: string): ReadonlyArray<Span> => {
+  const hidden: Span[] = [];
+  const kept = safeUrl.split(marker);
+  let at = kept[0]?.length ?? 0;
+
+  for (let index = 1; index < kept.length; index++) {
+    const part = kept[index] ?? "";
+    const last = index === kept.length - 1;
+    const next = last ? url.length - part.length : url.indexOf(part, at + 1);
+
+    if (next < at) return [];
+    hidden.push({ start: at, end: next });
+    at = next + part.length;
+  }
+
+  return hidden;
+};
+
+const codeInUrl = /[;&|<>()$`]/;
+
+// Code in a URL is read on its own: read again as part of the URL, a list of them was quadratic.
+const pushCode = (text: string, end: number, scan: Scan) => {
+  const { pattern } = scan.tokens;
+  const { lastIndex } = pattern;
+  const code = text.slice(scan.copied, end);
+  const inner = scanApart(() => redactWith(code, scan.tokens, scan.command, scan.reread));
+
+  push(scan, inner.text, "");
+  scan.copied = end;
+  scan.tokens = inner.tokens;
+  scan.tokens.pattern.lastIndex = lastIndex;
+};
+
+/** Hide a URL's credentials around the code in them; false when none holds code (V-547). */
+const redactUrlCode = (text: string, start: number, url: string, safeUrl: string, scan: Scan) => {
+  const hidden = hiddenIn(url, safeUrl).map((span) => ({
+    start: start + span.start,
+    end: start + span.end,
+  }));
+
+  const values = hidden.map((span) => {
+    const last = span.end === start + url.length;
+
+    return scan.shell({ ...span, word: false, url: last ? "last" : "inside" });
+  });
+
+  if (values.every((value) => value === undefined)) return false;
+  scan.reread.left -= url.length;
+
+  hidden.forEach((span, index) => {
+    push(scan, text.slice(scan.copied, span.start), "");
+    scan.copied = span.start;
+
+    for (const value of values[index] ?? [span]) {
+      if (value.start > scan.copied) pushCode(text, value.start, scan);
+      push(scan, "", marker);
+      scan.copied = value.end;
+    }
+
+    // Code that goes on past the URL, as in `?token=$(cat x)`, is scanned with the text after it.
+    if (span.end === start + url.length) scan.tokens.pattern.lastIndex = scan.copied;
+    else if (span.end > scan.copied) pushCode(text, span.end, scan);
+  });
+
+  return true;
+};
+
+// `https://h/r&&TOKEN='abc'`: the key belongs to the quoted value after it, not to the URL.
+const withoutQuotedPair = (text: string, start: number, url: string): string => {
+  const quote = text[start + url.length];
+
+  if (!url.endsWith("=") || (quote !== '"' && quote !== "'")) return url;
+  const key = text[start - 1] === quote ? null : /(?<=[&;|])\w{1,128}=$/.exec(url.slice(-130));
+
+  return key === null ? url : url.slice(0, -key[0].length);
+};
+
+const redactUrl = (text: string, match: RegExpExecArray, found: string, scan: Scan) => {
+  const url = withoutQuotedPair(text, match.index, found);
   const safeUrl = scrubUrl(url);
 
+  scan.tokens.pattern.lastIndex = match.index + url.length;
+
   if (url === safeUrl) return;
+
+  if (codeInUrl.test(url) && redactUrlCode(text, match.index, url, safeUrl, scan)) return;
+
   push(scan, text.slice(scan.copied, match.index), safeUrl);
   scan.copied = scan.tokens.pattern.lastIndex;
 };
 
-const replacementOf = (text: string, range: Range): string => {
-  if (range.replacement !== undefined) return range.replacement;
+// An `INTO … VALUES` inside rows that were read is part of a value, and reading it again is quadratic.
+const redactInsert = (text: string, columns: string, scan: Scan) => {
+  const offset = scan.tokens.pattern.lastIndex;
 
-  return range.keep === true ? text.slice(range.start, range.end) : marker;
+  if (offset < scan.rowsEnd) return;
+  const { ranges, end } = insertCredentials(text, columns, offset);
+
+  scan.rowsEnd = end;
+  addAhead(scan, ranges);
+};
+
+const redactElement = (text: string, match: RegExpExecArray, name: string, scan: Scan) => {
+  const { pattern, exml } = scan.tokens;
+  const read = match[exml] === undefined ? elementCredentials : escapedCredentials;
+  const { ranges, whole } = read(text, name, pattern.lastIndex);
+
+  addAhead(scan, ranges);
+
+  // Not a tag after all: the name may be a key.
+  if (!whole) pattern.lastIndex = match.index + 1;
 };
 
 const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
@@ -271,14 +486,39 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
   const url = match[tokens.url];
 
   if (url !== undefined) return redactUrl(text, match, url, scan);
+  const element = match[tokens.xml] ?? match[tokens.exml];
+
+  if (element !== undefined) return redactElement(text, match, element, scan);
+
+  if (match[tokens.insert] !== undefined) {
+    return redactInsert(text, match[tokens.columns] ?? "", scan);
+  }
+
   const range = secretRange(text, match, tokens);
 
   if (range === undefined || range.start < scan.copied) return;
 
-  push(scan, text.slice(scan.copied, range.start), replacementOf(text, range));
-  scan.copied = range.end;
-  tokens.pattern.lastIndex = Math.max(tokens.pattern.lastIndex, scan.copied);
+  // A value further on, past other fields: what stands between is scanned as usual.
+  if (range.later === true) return addAhead(scan, [range]);
+
+  const { pattern } = tokens;
+
+  const named = {
+    key: match.index,
+    word:
+      match[tokens.flag] !== undefined ||
+      (match[tokens.label] !== undefined && separatorOf(match[tokens.sep]) === "="),
+  };
+
+  // The code in a value is scanned as usual, from where the value starts.
+  pattern.lastIndex = redactRange(text, range, scan, named)
+    ? Math.max(pattern.lastIndex, scan.copied)
+    : Math.max(match.index + 1, Math.min(pattern.lastIndex, range.start));
 };
+
+// Each URL of a glued list is matched to the list's end: enough for any list a person reads, and past
+// it the rest of the text is hidden, so a long one stays linear (V-547).
+const REREAD_CHARS = 4 * 1024 * 1024;
 
 const redactTokens = (text: string, scan: Scan): string => {
   scan.tokens.pattern.lastIndex = 0;
@@ -287,9 +527,15 @@ const redactTokens = (text: string, scan: Scan): string => {
     const from = scan.tokens.pattern.lastIndex;
     const match = scan.tokens.pattern.exec(text);
     const ended = match?.[scan.tokens.end] !== undefined;
+    const passed = catchUp(text, match?.index ?? from, scan);
 
     if (match === null) failClosed(text, scan, from);
-    else if (!ended) redactMatch(text, match, scan);
+    else if (passed) {
+      scan.tokens.pattern.lastIndex = scan.copied;
+      scan.reread.left -= match[0].length;
+    } else if (!ended) redactMatch(text, match, scan);
+
+    if (scan.reread.left < 0) failClosed(text, scan, scan.copied);
 
     if (ended || scan.copied >= text.length) break;
   }
@@ -301,23 +547,59 @@ const redactTokens = (text: string, scan: Scan): string => {
  * `redactText` with a given scanner pattern: the seam for the fail-closed tests (ENG-1516).
  * Returns the pattern to use next, which is a fresh one after a give-up.
  */
-export const redactWith = (text: string, tokens: Tokens) => {
-  const scan: Scan = { tokens, chunks: undefined, copied: 0 };
+export const redactWith = (
+  text: string,
+  tokens: Tokens,
+  command = false,
+  reread = { left: REREAD_CHARS }
+) => {
+  const scan: Scan = {
+    tokens,
+    chunks: undefined,
+    copied: 0,
+    ahead: [],
+    rowsEnd: 0,
+    shell: shellReader(text, command),
+    command,
+    reread,
+  };
 
   try {
     return { text: redactTokens(text, scan), tokens: scan.tokens };
   } finally {
-    forgetLine();
+    forgetText();
   }
 };
 
 let shipped = tokensWith(key.source);
 
-/** Replace every credential in free text with the marker, keeping the text around it. */
-export const redactText = (text: string): string => {
-  const redacted = redactWith(text, shipped);
+// Made by the first text that needs it.
+let shippedRare: Tokens | undefined;
+
+const redact = (text: string, command: boolean): string => {
+  if (hasRareEscape(text)) {
+    const redacted = redactWith(text, shippedRare ?? tokensWith(escapedKey.source), command);
+
+    shippedRare = redacted.tokens;
+
+    return redacted.text;
+  }
+
+  const redacted = redactWith(text, shipped, command);
 
   shipped = redacted.tokens;
 
   return redacted.text;
 };
+
+/**
+ * Replace every credential in free text with the marker, keeping the text around it. Code of a shell
+ * command stays visible where the text reads as one; in doubt it is hidden with the value.
+ */
+export const redactText = (text: string): string => redact(text, false);
+
+/**
+ * `redactText` for a text known to be a shell command: a value ends where the shell ends it, and a
+ * substitution in it stays visible, so nothing that runs is hidden from who approves it (V-547).
+ */
+export const redactCommand = (text: string): string => redact(text, true);

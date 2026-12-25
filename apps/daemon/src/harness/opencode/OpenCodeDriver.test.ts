@@ -11,6 +11,7 @@ import {
 import { Effect } from "effect";
 import { polarisInstructions } from "../../constellation/skills/preamble.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { expectCommandPreview } from "../approvalPreview.testing.ts";
 import { rule, rulesetFor } from "./mapping.ts";
 import { makeOpenCodeDriver, probeOpenCode } from "./OpenCodeDriver.ts";
 import { openSession } from "./OpenCodeSession.ts";
@@ -114,6 +115,9 @@ describe("OpenCode driver", () => {
       kind: "command",
       title: "echo approved-run",
     });
+
+    if (command === undefined) throw new Error("the shell asked for approval");
+    expectCommandPreview(command, "echo approved-run");
     expect(edit).toMatchObject({ turnId: "turn-1", kind: "file-change", title: "Edit a.txt" });
     expect(edit?.detail).toContain("+changed");
     expect(

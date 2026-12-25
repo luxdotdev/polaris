@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ApprovalDecision, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Fiber, Option, Stream } from "effect";
+import { expectCommandPreview } from "../approvalPreview.testing.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import {
   BENCH_PROMPT_PREFIX,
@@ -106,6 +107,7 @@ describe("bench Harness", () => {
               deltaBytes: 32,
               deltaIntervalMs: 0,
               approvalEvery: 2,
+              approvalCommand: "bun test packages/bench",
               touchFiles: 2,
             })}`,
             attachments: [],
@@ -133,7 +135,11 @@ describe("bench Harness", () => {
       expect(d.text).toMatch(/^@\d+\.\d+\|x+$/);
     }
 
-    expect(events.filter(HarnessEvent.$is("ApprovalRequested"))).toHaveLength(2);
+    const approvals = events.filter(HarnessEvent.$is("ApprovalRequested"));
+
+    expect(approvals).toHaveLength(2);
+
+    for (const approval of approvals) expectCommandPreview(approval, "bun test packages/bench");
     expect(readdirSync(join(cwd, "polaris-bench"))).toHaveLength(2);
   });
 

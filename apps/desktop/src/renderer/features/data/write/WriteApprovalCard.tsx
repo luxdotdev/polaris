@@ -4,13 +4,15 @@
  * agent why" and "Run 214-row update ⌘↵". Answered, it collapses to one line.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  DataSource,
-  QueryLogEntry,
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type DataSource,
+  hiddenNote,
+  type QueryLogEntry,
 } from "@polaris/protocol";
 import {
+  ApprovalNote,
   Button,
   cn,
   Kbd,
@@ -39,21 +41,23 @@ import {
   type DataWrite,
   denyDecision,
   dryRunKicker,
+  hiddenIn,
   noteLines,
   notPreviewed,
   notPreviewedWarning,
-  paramsLine,
+  paramsOf,
   runDecision,
   runLabel,
   type Settled,
   settledLine,
   showingLine,
+  sqlOf,
   topBarColour,
   writeWants,
 } from "./model.ts";
 import { cmShortcut } from "../../editor/cm/keys.ts";
 import { OpenInData } from "./OpenInData.tsx";
-import { SqlStatement } from "./SqlStatement.tsx";
+import { HiddenValue, SqlStatement } from "./SqlStatement.tsx";
 
 export interface WriteApprovalCardProps {
   readonly hostKey: string;
@@ -346,6 +350,7 @@ export const WriteApprovalCard = ({
   const body = (footer: ReactNode, ready: boolean) => (
     <WriteBody
       write={write}
+      hidden={hiddenNote(request)}
       who={who}
       source={source}
       cardRef={cardRef}
@@ -370,6 +375,7 @@ export const WriteApprovalCard = ({
 /** The write itself, with the run or deny controls below; `onRun` null while ⌘↵ may not run it. */
 const WriteBody = ({
   write,
+  hidden,
   who,
   source,
   cardRef,
@@ -377,6 +383,8 @@ const WriteBody = ({
   onReveal,
   children,
 }: Pick<WriteApprovalCardProps, "write" | "who" | "source"> & {
+  /** What the statement below doesn't show, in words. */
+  readonly hidden: string | null;
   readonly cardRef: (element: HTMLElement | null) => void;
   readonly onRun: (() => void) | null;
   readonly onReveal: () => void;
@@ -392,7 +400,7 @@ const WriteBody = ({
   };
 
   const bar = topBarColour(source);
-  const params = paramsLine(write);
+  const params = paramsOf(write);
   const showing = showingLine(write);
   const notes = noteLines(write);
   const unpreviewed = notPreviewed(write);
@@ -422,15 +430,26 @@ const WriteBody = ({
       </div>
       <div className="flex flex-col gap-3 px-[18px] pb-3.5">
         <div className="flex flex-col gap-3" data-approval-part="statement">
-          <SqlStatement sql={write.sql} />
+          <SqlStatement
+            sql={sqlOf(write)}
+            engine={write.target.engine}
+            hidden={hiddenIn(write)}
+            whole
+          />
           {params.length === 0 ? null : (
             <p
               className="text-code-inline text-text-subtle -mt-1.5 font-mono [overflow-wrap:anywhere]"
               data-testid="data-write-params"
             >
-              {params.join(" · ")}
+              {params.map((param, i) => (
+                <span key={param.name}>
+                  {`${i === 0 ? "" : " · "}${param.name} = `}
+                  {param.hidden ? <HiddenValue /> : param.value}
+                </span>
+              ))}
             </p>
           )}
+          {hidden === null ? null : <ApprovalNote>{hidden}</ApprovalNote>}
           <Kicker write={write} showing={showing} />
         </div>
         {unpreviewed ? null : <BeforeAfter write={write} />}

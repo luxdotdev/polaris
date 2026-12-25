@@ -12,6 +12,7 @@ import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import {
   commandApproval,
   constellation,
+  originApproval,
   question,
   secretRequest,
   session,
@@ -126,6 +127,14 @@ describe("an agent session's menu", () => {
     ]);
   });
 
+  test("an origin's approval is allowed once from the menu, never always (ENG-1628)", () => {
+    const menu = sessionMenu(
+      row({ id: "s1", state: "needs-you" }, originApproval("s1", "r1", "POST"))
+    );
+
+    expect(titles(menu)[1]).toEqual(["Allow once", "Deny"]);
+  });
+
   test.each([
     ["reconnecting", "Vega Studio reconnecting"],
     ["needs-attention", "Vega Studio needs attention"],
@@ -142,6 +151,10 @@ describe("an agent session's menu", () => {
   test.each([
     ["a question", question("s1", "r1", "Which branch?", ["main", "dev"])],
     ["a command too long to show", commandApproval("s1", "r1", "make\n".repeat(8))],
+    [
+      "a command with a hidden part",
+      Object.assign(commandApproval("s1", "r1", "curl [secret]"), { textExact: false }),
+    ],
     ["a secret", secretRequest("s1", "r1", "Tailscale auth key", "To join the tailnet")],
   ])("%s is never answered from the menu", (_, approval) => {
     const offered = sessionMenu(row({ id: "s1", state: "needs-you" }, approval)).flat();

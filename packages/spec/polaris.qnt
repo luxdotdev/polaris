@@ -148,6 +148,7 @@ module polaris {
     | HStopForced // the Daemon: a forced Stop restarted the server (`reactors.ts` `forceStop`)
     | HStopForceFailed // the Daemon: a forced Stop couldn't restart the server; the Turn says so
     | HServerLost // the Daemon: another session's forced Stop restarted this one's server
+    | HCrashed // the Harness process died: its Turn fails, or an Idle session goes Dormant (ENG-1172)
 
   /**
    * Something waiting for the next group commit. A Harness report carries the
@@ -489,6 +490,15 @@ module polaris {
         if (inFlight(v, turn) and v.stuck) [ItemCompleted(turn)] else []
       // Its Harness went with the server, as with the Daemon: the recovery rule (`forceStop`).
       | HServerLost => recovery(v, true)
+      | HCrashed =>
+        if (v.turn == "working")
+          withdrawAll(v, "harness").concat([TurnEnded("failed")]).concat(
+            if (v.state == "archived") [] else [StateChanged("failed")]
+          )
+        // No Turn failed: the last one gains the Notice, and the next message starts the Harness.
+        else if (v.state == "idle")
+          (if (v.turns > 0) [ItemCompleted(v.turns)] else []).concat([StateChanged("dormant")])
+        else []
     }
 
   pure def sessionOfCmd(cmd: Command): str =
@@ -693,9 +703,10 @@ module polaris {
       | _ => false
     })
 
-  pure def queuedUnattendedStop(q: List[Work], s: str): bool =
+  /** A report that settles who holds the Harness is queued: the session's reactor waits for it. */
+  pure def queuedHarnessEnd(q: List[Work], s: str): bool =
     q.indices().exists(i => match q[i] {
-      | HarnessEv(h) => h.session == s and (h.ev == HStopUnattended or h.ev == HStopUnattendedAttached)
+      | HarnessEv(h) => h.session == s and Set(HStopUnattended, HStopUnattendedAttached, HCrashed).contains(h.ev)
       | _ => false
     })
 
@@ -735,12 +746,13 @@ module polaris {
       | HStopForced => v.turn == "working" and v.stuck
       | HStopForceFailed => v.turn == "working" and v.stuck
       | HServerLost => true
+      | HCrashed => v.turn == "working" or v.state == "idle"
     },
     queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: turn })),
     unchangedClients,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
-    // A cancelled new open or reconnect can leave no Harness attached when its Turn ends.
-    harness' = if (ev == HStopUnattended) harness.exclude(Set(s)) else harness,
+    // A cancelled new open or reconnect can leave no Harness attached when its Turn ends; a crash leaves none.
+    harness' = if (ev == HStopUnattended or ev == HCrashed) harness.exclude(Set(s)) else harness,
     toReact' = toReact, reactor' = reactor, subs' = subs,
     unchangedGhosts,
   }
@@ -805,7 +817,7 @@ module polaris {
   action reactorRuns(s: str): bool = all {
     up,
     reactor.contains(s),
-    not(queuedUnattendedStop(queue, s)),
+    not(queuedHarnessEnd(queue, s)),
     reactor' = reactor.exclude(Set(s)),
     val v = viewOf(log, s)
     harness' =
@@ -1165,6 +1177,15 @@ module polaris {
     harnessReports(s, ev),
   }
 
+  /** `step`, with Harnesses that crash (ENG-1172): in `stopStep` it would thin `witnessServerLost`. */
+  action crashStep = any {
+    step,
+    nondet s = SESSIONS.oneOf()
+    any { harnessReports(s, HTurnEnded), harnessReports(s, HCrashed) },
+    nondet s = SESSIONS.oneOf()
+    reactorRuns(s),
+  }
+
   // ── Safety properties ─────────────────────────────────────────────────────
 
   /** The global sequence has no gaps. */
@@ -1350,6 +1371,10 @@ module polaris {
       v.pending.size() > 0 implies v.turn == "working"
     })
 
+  /** A session is Failed only over a Turn that failed: a crash with none in flight fails nothing (ENG-1172). */
+  val failedHasAFailedTurn: bool =
+    SESSIONS.forall(s => viewOf(log, s).state == "failed" implies viewOf(log, s).turn == "failed")
+
   /** A session is Working only with a Turn in flight (finding 3). */
   val workingHasATurn: bool =
     SESSIONS.forall(s => {
@@ -1474,6 +1499,7 @@ module polaris {
     stuckIsNotStopped,
     stuckBlocksTurns,
     approvalsNeedATurn,
+    failedHasAFailedTurn,
     workingHasATurn,
     itemsPreserveSession,
     archivedIsClosed,
@@ -1551,6 +1577,11 @@ module polaris {
   val witnessServerLost: bool =
     log.indices().exists(i => i > 0 and log[i].kind == StateChanged("needs-you") and log[i].cmd == ""
       and i >= lastRestart and viewOf(log.slice(0, i), log[i].session).turn == "interrupted")
+  /** A Harness crashed while Idle: the last Turn gained the Notice and the session went Dormant. */
+  val witnessIdleCrash: bool =
+    log.indices().exists(i => i > 0 and log[i].kind == StateChanged("dormant") and log[i].cmd == ""
+      and log[i - 1].session == log[i].session
+      and (match log[i - 1].kind { | ItemCompleted(_) => true | _ => false }))
   /** The Harness itself ended a Turn that hadn't stopped in time. */
   val witnessStuckEnded: bool =
     log.indices().exists(i => log[i].kind == StateChanged("idle")
@@ -2146,7 +2177,7 @@ module unseen_recommits_mutant {
 
 /** Data approvals refine HRequest/Respond with locality, shared waiters and one-request grants. */
 module data_approvals {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run localDefaultTest = init.then(locality("s1/d1/u1",true)).then(changeWrites("s1/d1/u1"))
     .then(read(1,"s1/d1/u1")).then(locality("s1/d1/u1",false))
     .expect(not(admitted(1,"s1/d1/u1")) and safety)
@@ -2161,19 +2192,42 @@ module data_approvals {
     .then(endTurn(1)).expect(data.pending.size() == 0 and data.cards.size() == 0 and safety)
     .then(continueTurn(1)).then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,false))
     .then(endTurn(1)).then(continueTurn(1)).expect(not(admitted(1,"s1/d1/u1")) and safety)
+  run teammateAnswerTest = init.then(request(1,"s1/d1/u1")).then(request(2,"s1/d1/u1"))
+    .then(teammateAllow("s1/d1/u1")).expect(admitted(1,"s1/d1/u1") and not(admitted(2,"s1/d1/u1")) and safety)
+    .then(request(2,"s1/d1/u1")).then(teammateDeny("s1/d1/u1"))
+    .expect(data.denied.size() == 0 and safety).then(request(2,"s1/d1/u1")).expect(data.cards.size() == 1 and safety)
+  run revokeSurvivesRebuildTest = init.then(upgrade).then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
+    .then(revoke("s1/d1/u1")).then(rebuild).expect(not(admitted(1,"s1/d1/u1")) and safety)
+  run earlierRevokeSurvivesRebuildTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",true,true))
+    .then(revoke("s1/d1/u1")).then(upgrade).then(rebuild).expect(not(admitted(1,"s1/d1/u1")) and safety)
+}
+module data_approvals_teammate_mutant {
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=true,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
+  run exposesTeammateHostTest = init.then(request(1,"s1/d1/u1")).then(request(2,"s1/d1/u1"))
+    .then(teammateAllow("s1/d1/u1")).expect(not(safety))
+}
+module data_approvals_revoke_mutant {
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=true,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
+  run exposesUnloggedRevokeTest = init.then(upgrade).then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
+    .then(revoke("s1/d1/u1")).then(rebuild).expect(not(safety))
+}
+module data_approvals_earlier_mutant {
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=true).* from "./data-approvals"
+  run exposesEarlierRevokeTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,true))
+    .then(revoke("s1/d1/u1")).then(upgrade).then(rebuild).expect(not(safety))
 }
 module data_approvals_default_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=true,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=true,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesDefaultGrantTest = init.then(locality("s1/d1/u1",true)).then(changeWrites("s1/d1/u1"))
     .then(locality("s1/d1/u1",false)).then(read(1,"s1/d1/u1")).expect(not(safety))
 }
 module data_approvals_once_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=true,BUG_SESSION_CARDS=false).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=true,BUG_SESSION_CARDS=false,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesReusableGrantTest = init.then(request(1,"s1/d1/u1")).then(allow("s1/d1/u1",false,false))
     .then(read(1,"s1/d1/u1")).then(read(1,"s1/d1/u1")).expect(not(safety))
 }
 module data_approvals_cards_mutant {
-  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=true).* from "./data-approvals"
+  import data_approvals_model(BUG_DEFAULT_GRANT=false,BUG_REUSE_ONCE=false,BUG_SESSION_CARDS=true,BUG_TEAMMATE_HOST=false,BUG_REVOKE_UNLOGGED=false,BUG_EARLIER_REVOKES_LOST=false).* from "./data-approvals"
   run exposesDuplicateCardsTest = init.then(request(1,"s1/d1/u1")).then(request(2,"s1/d1/u1")).expect(not(safety))
 }
 

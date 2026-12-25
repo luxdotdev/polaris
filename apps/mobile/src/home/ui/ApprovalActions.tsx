@@ -4,7 +4,7 @@ import { offersAlwaysAllow } from "../../thread/requests.ts";
  * file change or tool; choice chips and Reply… for a question; a secret opens its agent session.
  * Approve is filled white.
  */
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, approveLabel } from "@polaris/protocol";
 import { mobileFont } from "@polaris/ui/tokens";
 import { Match, Option } from "effect";
 import { ComputerUseApproval } from "../../computerUse/index.ts";
@@ -12,7 +12,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { harnessName } from "../model/format.ts";
-import { approvalDetail, askLine, quickQuestion } from "../model/lines.ts";
+import { answersInline, approvalDetail, askLine, quickQuestion } from "../model/lines.ts";
 import { haptics } from "../../motion/index.ts";
 import type { Reply } from "../model/respond.ts";
 import {
@@ -25,6 +25,7 @@ import {
   showsFailure,
 } from "../model/answer.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
+import { HiddenNote } from "./HiddenNote.tsx";
 
 export interface ApprovalActionsProps {
   readonly approval: ApprovalRequest;
@@ -134,12 +135,13 @@ const Permission = (props: ApprovalActionsProps) => {
           </Text>
         </View>
       )}
-      {detail?.tooLong === true ? (
+      <HiddenNote note={detail?.note ?? null} />
+      {!answersInline(detail) ? (
         <Button label="Review it in the agent session" disabled={false} onPress={onOpen} />
       ) : (
         <View style={[styles.buttons, styles.wrap]}>
           <Button
-            label="Approve"
+            label={approveLabel(approval)}
             kind="filled"
             disabled={!live}
             onPress={() => void send({ kind: "approve" })}

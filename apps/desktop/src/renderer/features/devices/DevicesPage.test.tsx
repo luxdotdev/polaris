@@ -159,7 +159,7 @@ test("unlinking a device unlinks it on every host it's on", async () => {
   );
 });
 
-test("Retry shares a device with the host it missed", async () => {
+test("Retry says which host listed the device and where it would be let in, and shares it only once confirmed (V-342)", async () => {
   const device = await phone({ noiseKey: noiseKey() });
   fake.answerOk("relayRoute.status", await route("on"));
   fake.answer("devices.list", ({ hostKey }) => ({
@@ -172,6 +172,12 @@ test("Retry shares a device with the host it missed", async () => {
   expect(row.getByText(/not shared with Raspberry Pi 4/)).toBeTruthy();
   fireEvent.click(row.getByRole("button", { name: "Retry" }));
 
+  expect(
+    row.getByText(/^Vega Studio lists this device\. Sharing links it on Raspberry Pi 4 too/)
+  ).toBeTruthy();
+  expect(fake.sent("devices.share")).toEqual([]);
+  fireEvent.click(row.getByRole("button", { name: `Share ${device.name}` }));
+
   await waitFor(() =>
     expect(fake.sent("devices.share")).toEqual([
       {
@@ -180,6 +186,71 @@ test("Retry shares a device with the host it missed", async () => {
         relayAddress: device.relayAddress,
         noiseKey: device.noiseKey,
       },
+    ])
+  );
+});
+
+test("a Retry's confirmation closes when the hosts it names change (V-342)", async () => {
+  const device = await phone({ noiseKey: noiseKey() });
+  fake.answerOk("relayRoute.status", await route("on"));
+  fake.answer("devices.list", ({ hostKey }) => ({
+    ok: true,
+    value: hostKey === "studio" ? [device] : [],
+  }));
+  const rendered = render(<Devices hosts={hosts} onOpenHosts={() => undefined} />);
+  const view = within(rendered.container);
+  const share = `Share ${device.name}`;
+
+  fireEvent.click(await view.findByRole("button", { name: "Retry" }));
+  expect(view.getByRole("button", { name: share })).toBeTruthy();
+
+  // A third host joins: a Share pressed now would let the device in there too.
+  rendered.rerender(
+    <Devices hosts={[...hosts, host("vm", "Linux VM")]} onOpenHosts={() => undefined} />
+  );
+
+  await view.findByText(/not shared with Raspberry Pi 4 and Linux VM/);
+  expect(view.queryByRole("button", { name: share })).toBeNull();
+  expect(fake.sent("devices.share")).toEqual([]);
+});
+
+test("Retry shows the key it shares, and marks a name another key has (V-534)", async () => {
+  const real = await phone({ noiseKey: noiseKey() });
+  // A right-to-left override, a zero-width space and a bell: it draws as the real one's name.
+  const other = await phone({ noiseKey: noiseKey(), name: "\u202ELucas's\u200B iPhone\u0007" });
+  const ipad = await phone({ noiseKey: noiseKey(), name: "Studio iPad" });
+  fake.answerOk("relayRoute.status", await route("on"));
+  fake.answer("devices.list", ({ hostKey }) => ({
+    ok: true,
+    value: hostKey === "studio" ? [real, other, ipad] : [real],
+  }));
+  const view = page();
+
+  await waitFor(() => expect(view.getAllByTestId("device-row")).toHaveLength(3));
+  const rows = view.getAllByTestId("device-row").map((row) => within(row));
+
+  expect(rows.map((r) => r.queryByText(/same name as another device/) !== null)).toEqual([
+    true,
+    true,
+    false,
+  ]);
+
+  const [, forged] = rows;
+
+  if (forged === undefined) throw new Error("the second phone has a row");
+  fireEvent.click(forged.getByRole("button", { name: "Retry" }));
+
+  expect(
+    forged.getByText(/Another linked device is also named Lucas's iPhone, with a different key\./)
+  ).toBeTruthy();
+  expect(forged.getByText(/^Key /).textContent?.replace("Key ", "").replaceAll(" ", "")).toBe(
+    other.noiseKey
+  );
+
+  fireEvent.click(forged.getByRole("button", { name: "Share Lucas's iPhone" }));
+  await waitFor(() =>
+    expect(fake.sent("devices.share")).toMatchObject([
+      { hostKey: "pi", name: "Lucas's iPhone", noiseKey: other.noiseKey },
     ])
   );
 });

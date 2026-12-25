@@ -21,7 +21,7 @@ const failures: Record<StoreReason, { readonly message: string; readonly fix: st
   },
   capacity: {
     message: "Shared memory has reached a pilot limit.",
-    fix: "You can still read or forget lessons in Settings.",
+    fix: "You can still read, edit or forget lessons in Settings.",
   },
   storage: {
     message: "Shared Memory storage is unavailable.",

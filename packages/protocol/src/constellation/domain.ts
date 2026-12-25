@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
+import type { SessionState } from "../domain.ts";
 import { HarnessKind } from "../harnesses.ts";
 import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
@@ -433,7 +434,14 @@ export class ToolCallReference extends Schema.Class<ToolCallReference>("ToolCall
 }) {}
 
 export const CheckReceipt = Schema.TaggedUnion({
-  Verified: { label: Schema.NonEmptyString, item: ToolCallReference },
+  Verified: {
+    label: Schema.NonEmptyString,
+    item: ToolCallReference,
+    /** The recorded command, cut to size; the deciding Host writes it, never the caller (V-92). */
+    command: Schema.optionalKey(Schema.String),
+    /** Whose command it was (V-103); like `command`, absent in older logs. */
+    ranBy: Schema.optionalKey(Schema.Literals(["worker", "lead"])),
+  },
   Reported: {
     label: Schema.NonEmptyString,
     text: Schema.NonEmptyString,
@@ -699,6 +707,10 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   leadCheckout: Schema.optional(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   state: ConstellationState,
+  /** Who paused it, while it is paused (ENG-1640); absent on a pause from before it was recorded. */
+  pausedBy: Schema.optional(Schema.Literals(["user", "lead"])),
+  /** Attempts created by the owner's SendBack during this pause, folded for worker Hosts. */
+  pausedStarts: Schema.optional(Schema.Array(AttemptId)),
   revision: Revision,
   settings: ConstellationSettings,
   tasks: Schema.Array(Task),
@@ -711,6 +723,14 @@ export class Constellation extends Schema.Class<Constellation>("Constellation")(
   createdAt: Timestamp,
   updatedAt: Timestamp,
 }) {}
+
+const ENDED: ReadonlySet<ConstellationState> = new Set(["completed", "archived"]);
+
+/** Whether a Constellation that hasn't ended lost its Lead: the Lead's Agent Session is archived. */
+export const isLeaderless = (
+  constellation: { readonly state: ConstellationState },
+  leadState: SessionState | undefined
+) => leadState === "archived" && !ENDED.has(constellation.state);
 
 /** Whether an Inspector still holds this Attempt's Claim from the Lead. */
 export const inspecting = (attempt: {

@@ -13,6 +13,7 @@ import {
   type PairedSweeps,
   pairedSweeps,
   type PairingVisibility,
+  pairingVisibility,
   type SeenEventEntry,
   visibilitySession,
 } from "../constellation/sweeps/index.ts";
@@ -84,7 +85,18 @@ export const projectAgentView = Effect.fnUntraced(function* (
   const storedAll = bookIn(model, workspaceId);
   const access = crossBookAccess(model, sessionId);
   const effectiveSession = visibilitySession(model, sessionId);
-  const paired = pairedSweeps(model.constellations, effectiveSession);
+
+  // Reads and update stamps follow the pair above a Subagent; running its Sweep doesn't (V-401).
+  // Confined with no pairing, its chain can't be followed while a Round runs: it runs none either.
+  const above = pairedSweeps(model.constellations, effectiveSession);
+
+  const paired = {
+    ...above,
+    under:
+      pairingVisibility(model, sessionId).sides.length > 0 &&
+      (above.pairing === null || effectiveSession !== sessionId),
+  };
+
   const usePair = mode === "agent" && paired.visibility.sides.length > 0;
   const cacheKey = usePair ? `pair:${workspaceId}:${effectiveSession}` : `held:${workspaceId}`;
 

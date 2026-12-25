@@ -21,13 +21,14 @@ test.each([
   [1, 4],
   [2, 3],
   [4, 3],
-  [5, 2],
-  [24, 2],
-  [25, 2],
-  [100, 2],
-] as const)("maps %d established Hosts to Linear priority %d, never Urgent", (hosts, expected) => {
-  expect(priorityForHosts(hosts)).toBe(expected);
-});
+  [5, 3],
+  [100, 3],
+] as const)(
+  "maps %d established Hosts to Linear priority %d, never High or Urgent",
+  (hosts, expected) => {
+    expect(priorityForHosts(hosts)).toBe(expected);
+  }
+);
 
 test("V-448: single installation and below-floor Hosts never open an issue; corroborated published release opens with no stack frames", async () => {
   const { tracker, created, reopened, commented } = fakeTracker();
@@ -156,7 +157,7 @@ test("V-448: single installation and below-floor Hosts never open an issue; corr
   expect(opened?.id).toBe(crashIssueUuid(SIG_OPEN));
   expect(opened?.teamId).toBe("team-eng");
   expect(opened?.stateId).toBe("state-triage");
-  expect(opened?.priority).toBe(2);
+  expect(opened?.priority).toBe(3);
   expect(opened?.labelIds).toEqual(["lbl-crash", "lbl-daemon"]);
   expect(opened?.title).toBe("Crash 1111·1111 (daemon · crash-native-signal)");
   expect(opened?.description.split("\n", 1)[0]).toBe(`Crash Signature: ${SIG_OPEN}`);
@@ -183,7 +184,7 @@ test("V-448: caps newly opened issues per UTC day and prioritizes highest affect
 
   const result = await syncDailyCrashes({
     day: DAY,
-    maxIssuesPerDay: 2,
+    maxOpenedPerDay: 2,
     crashes: {
       summaries: async () => [
         summaryOf(sigA, { affectedHosts: 4, crashes: 10 }),
@@ -206,7 +207,7 @@ test("V-448: caps newly opened issues per UTC day and prioritizes highest affect
   expect(created.map((issue) => issue.id)).toEqual([crashIssueUuid(sigB), crashIssueUuid(sigC)]);
 });
 
-test("a run opens at most ten issues by default", async () => {
+test("a run opens at most seven issues by default", async () => {
   const { tracker, created } = fakeTracker();
 
   const signatures = Array.from({ length: 11 }, (_, i) =>
@@ -220,8 +221,8 @@ test("a run opens at most ten issues by default", async () => {
     tracker,
   });
 
-  expect(result).toMatchObject({ opened: 10, skipped: 1 });
-  expect(created).toHaveLength(10);
+  expect(result).toMatchObject({ opened: 7, skipped: 4 });
+  expect(created).toHaveLength(7);
 });
 
 test("rolling window reconciles missed days and late arrivals exactly once without double counting", async () => {
@@ -539,7 +540,7 @@ test("V-448 & canonical roots: reopening requires corroborated Hosts on newer pu
       id: crashIssueUuid(SIG_REGRESS),
       stateId: "state-triage",
       addedLabelIds: ["lbl-regression"],
-      priority: 2,
+      priority: 3,
     },
   ]);
   expect(corroborated.commented[0]?.body).toContain(

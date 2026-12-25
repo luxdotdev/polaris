@@ -92,3 +92,14 @@ test("headed input is asked each time; an app approval can be always allowed", (
   expect(offersAlwaysAllow(request({ kind: "headed-input" }))).toBe(false);
   expect(offersAlwaysAllow(request({ kind: "app" }))).toBe(true);
 });
+
+test("a Grant asked each time offers no Always here; one that can be remembered does (ENG-1793)", () => {
+  const grant = (rememberable: boolean) =>
+    request({
+      kind: "grant",
+      grant: { kind: "schedule", action: "schedules.cancel", targetSessionId: null, rememberable },
+    });
+
+  expect(offersAlwaysAllow(grant(false))).toBe(false);
+  expect(offersAlwaysAllow(grant(true))).toBe(true);
+});

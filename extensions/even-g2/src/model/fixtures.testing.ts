@@ -59,15 +59,23 @@ export const approval = (
     readonly opened?: number;
     /** For `app` and `headed-input`: the app's name. */
     readonly app?: string;
+    /** For a command: exactly what runs, as every Daemon says it. */
+    readonly command?: string;
+    readonly detail?: string;
+    readonly textExact?: boolean;
   } = {}
 ) => {
+  const kind = options.kind ?? "command";
+
   const fields = {
     id: RequestId.make(id),
     sessionId: SessionId.make(sessionId),
     turnId: TurnId.make("t1"),
-    kind: options.kind ?? "command",
+    kind,
     title: options.title ?? "Run cargo build",
-    detail: null,
+    detail: options.detail ?? null,
+    commandText: kind === "command" ? (options.command ?? "cargo build") : undefined,
+    textExact: options.textExact ?? true,
     options: [...(options.options ?? [])],
     openedAt: minute(options.opened ?? 0),
   };

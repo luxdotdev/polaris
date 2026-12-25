@@ -15,8 +15,8 @@ const input = {
     effort: null,
   },
   turns: [
-    { index: 21, prompt: "Prototype the Orchestrator layouts.\nMore detail", reply: "Done." },
-    { index: 22, prompt: "Fix the header", reply: null },
+    { number: 22, prompt: "Prototype the Orchestrator layouts.\nMore detail", reply: "Done." },
+    { number: 23, prompt: "Fix the header", reply: null },
   ],
   stat: " a.ts | 2 +-\n 1 file changed",
 };

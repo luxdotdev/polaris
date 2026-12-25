@@ -370,10 +370,10 @@ const Live = ({
   );
 
   return ConstellationShown.$match(shown, {
-    Loading: () => (
+    Loading: ({ line }) => (
       <View style={styles.waiting}>
         <ActivityIndicator color={colours.textSubtle} />
-        <Text style={styles.note}>Loading the constellation…</Text>
+        <Text style={styles.note}>{line}</Text>
       </View>
     ),
     Waiting: ({ line }) => <Text style={styles.note}>{line}</Text>,

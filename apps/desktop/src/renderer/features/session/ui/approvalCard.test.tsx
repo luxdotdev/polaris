@@ -91,6 +91,59 @@ test("a command Approval whose Harness isn't known yet can still be answered fro
   ]);
 });
 
+test.each<[string, Partial<Draft>, string, string | null]>([
+  [
+    "its exact command, not the agent's reason",
+    { title: "git push", detail: "Publish the branch", commandText: "git push", textExact: true },
+    "git push",
+    null,
+  ],
+  [
+    "that part of the command is hidden",
+    { commandText: "echo [secret]", textExact: false },
+    "echo [secret]",
+    "Part of this command is hidden because it holds a secret.",
+  ],
+  [
+    "that the sandbox is off",
+    { detail: "Runs with the sandbox off.\n\nmake deploy", commandText: "make deploy" },
+    "make deploy",
+    "Runs with the sandbox off.",
+  ],
+  [
+    "that its Harness didn't give the command",
+    { detail: "Type into the running command", textExact: true },
+    "Type into the running command",
+    "The agent didn't say exactly what it runs.",
+  ],
+])(
+  "a command Approval's own card shows %s and still takes an answer",
+  (_, change, command, note) => {
+    const responded = shown({ ...commandRequest(), ...change }, "codex");
+    const card = screen.getByTestId("approval");
+
+    expect(card.querySelector("[data-slot=code-well]")?.textContent).toBe(command);
+    expect(card.querySelector("[data-slot=approval-note]")?.textContent ?? null).toBe(note);
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(responded).toEqual([Decisions.Allow({ remember: false })]);
+  }
+);
+
+test("a command's note isn't repeated as its card's title (V-561)", () => {
+  shown(
+    {
+      ...commandRequest(),
+      title: "make deploy",
+      detail: "Runs in /tmp/other.\n\nPublish the site",
+      commandText: "make deploy",
+    },
+    "codex"
+  );
+
+  expect(screen.getByText("Publish the site")).toBeDefined();
+  expect(screen.getAllByText(/Runs in/)).toHaveLength(1);
+});
+
 const KINDS = [
   "command",
   "file-change",

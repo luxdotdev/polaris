@@ -34,12 +34,16 @@ export interface CrashLocation {
   readonly file: string;
 }
 
-const crashFile = /^(?:src|out)\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+const crashFile =
+  /^(?:src|out)\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.[cm]?[jt]sx?$/;
+
+/** Released builds' longest source path is 78 characters. */
+const MAX_CRASH_FILE_LENGTH = 120;
 
 const forbiddenSegments = new Set(["home", "user", "users", "node_modules"]);
 
 export const isCrashFile = (file: string): boolean =>
-  file.length <= 240 &&
+  file.length <= MAX_CRASH_FILE_LENGTH &&
   crashFile.test(file) &&
   !file
     .toLowerCase()

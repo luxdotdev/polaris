@@ -46,9 +46,47 @@ export const DataWritePreviewFacts = {
   ),
 };
 
-const DataColumn = Schema.Struct({ name: Schema.String, type: Schema.String });
+/** A write's SQL as its approval shows it: exactly what runs, except the literals in `hidden`. */
+export const DataWriteStatement = Schema.Struct({
+  /** Never scrubbed again: a scrub can hide code beside a credential (V-556). */
+  text: Schema.String,
+  /** Where `text` holds a stand-in for a hidden string or number. */
+  hidden: Schema.Array(Schema.Struct({ start: Count, end: Count })),
+  /** Indexes of the params shown with something hidden. */
+  hiddenParams: Schema.Array(Count),
+});
+
+export type DataWriteStatement = typeof DataWriteStatement.Type;
 
 const DataRow = Schema.Array(ScrubbedDataValue).check(Schema.isMaxLength(256));
+
+const PreviewRows = Schema.Array(DataRow).check(Schema.isMaxLength(20));
+
+/** What a data write's Approval says beside its target. */
+export const DataWriteFields = {
+  fingerprint: Schema.String,
+  requestHash: Schema.optionalKey(Schema.String),
+  params: Schema.optionalKey(Schema.Array(ScrubbedDataValue)),
+  previewed: Schema.optionalKey(Schema.Boolean),
+  ...DataWritePreviewFacts,
+  /** Digest of the previewed rows' keys. */
+  identity: Schema.optionalKey(Schema.String),
+  /** Digest of the previewed rows' values, before and after; absent from an older Daemon. */
+  changes: Schema.optionalKey(Schema.String),
+  queryId: Schema.String,
+  /** For Clients older than `statement`: scrubbed again on the wire, so it may hide code. */
+  sql: ScrubbedText,
+  /** What an approval shows; absent from an older Daemon, whose `sql` may hide code. */
+  statement: Schema.optionalKey(DataWriteStatement),
+  reason: ScrubbedText,
+  affected: Count,
+  columns: Schema.Array(Schema.String).check(Schema.isMaxLength(256)),
+  before: PreviewRows,
+  after: PreviewRows,
+  note: Schema.String,
+};
+
+const DataColumn = Schema.Struct({ name: Schema.String, type: Schema.String });
 
 export const DataEngine = Schema.Literals(["postgres", "mysql", "sqlite"]);
 
@@ -119,6 +157,11 @@ const DataSourceFields = Schema.Struct({
     key: Schema.optionalKey(Schema.String),
   }),
   access: Schema.Literals(["read", "needs-approval", "approved", "denied"]),
+  /**
+   * For `approved`: the sequence of the event that approved it. A Client orders the list against a request by it
+   * (`ApprovalRequest.afterSequence`). Absent from older Daemons and for approvals they recorded.
+   */
+  approvedSequence: Schema.optionalKey(Schema.Int),
   writes: Schema.Literals(["ask", "off"]),
   label: DataSourceLabel,
   reachable: Schema.optionalKey(Schema.Boolean),

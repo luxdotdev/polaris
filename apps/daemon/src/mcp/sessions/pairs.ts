@@ -1,7 +1,11 @@
 /** What a pair's worker of running paired Sweeps may not read of this Host's own records (ENG-1102). */
 import type { SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
-import { type HeldRefusal, hostRecordsHeld } from "../../constellation/sweeps/index.ts";
+import {
+  type HeldRefusal,
+  hostRecordsHeld,
+  turnRecordsHeld,
+} from "../../constellation/sweeps/index.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 
 /**
@@ -10,7 +14,14 @@ import type { EventStore } from "../../store/EventStore.ts";
  */
 export const heldFromPairs =
   (store: EventStore["Service"] | undefined) =>
-  (sessionId: SessionId, what: string): Effect.Effect<HeldRefusal | null> =>
+  (
+    sessionId: SessionId,
+    what: string,
+    /** It can show any session's Turns: while a Round runs no agent reads it (V-403). */
+    showsTurns = false
+  ): Effect.Effect<HeldRefusal | null> =>
     store === undefined
       ? Effect.succeed(null)
-      : Effect.map(store.model, (model) => hostRecordsHeld(model, sessionId, what));
+      : Effect.map(store.model, (model) =>
+          (showsTurns ? turnRecordsHeld : hostRecordsHeld)(model, sessionId, what)
+        );

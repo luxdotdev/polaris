@@ -1,15 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { LinkedDeviceView } from "../../../shared/linkedDevicesContract.ts";
 import { noiseKey, phone, route } from "./fixture.testing.ts";
-import {
-  devicesOf,
-  type HostRelay,
-  lastSeenLine,
-  liveOn,
-  relayLine,
-  sharedLine,
-  timeLeft,
-} from "./model.ts";
+import { devicesOf, type HostRelay, lastSeenLine, liveOn, sharedLine, timeLeft } from "./model.ts";
 
 const ready = async (
   key: string,
@@ -19,6 +11,21 @@ const ready = async (
 ): Promise<HostRelay> => ({ key, label, kind: "ready", route: await route(state), devices });
 
 describe("linked devices across hosts", () => {
+  test("a host that renames the real phone can't hide that another key took its name (V-534)", async () => {
+    const real = noiseKey();
+
+    const hosts = [
+      await ready("evil", "Shared box", [
+        await phone({ noiseKey: real, name: "Old iPad" }),
+        await phone({ noiseKey: noiseKey(), name: "lucas\u2800's\u2060 IPHONE" }),
+        await phone({ noiseKey: noiseKey(), name: "Studio iPad" }),
+      ]),
+      await ready("studio", "Vega Studio", [await phone({ noiseKey: real })]),
+    ];
+
+    expect(devicesOf(hosts).map((d) => d.nameShared)).toEqual([true, true, false]);
+  });
+
   test("one phone on two hosts is one row, with the host it missed and its latest use", async () => {
     const iphone = noiseKey();
 
@@ -62,29 +69,6 @@ describe("linked devices across hosts", () => {
     expect(devices.map((d) => [d.name, sharedLine(d), lastSeenLine(d, 0)])).toEqual([
       ["iPad", "Linked Oct 20 · on 1 host", "not seen yet"],
     ]);
-  });
-});
-
-describe("a host's relay line", () => {
-  test.each([
-    ["on and connected", "on", true, { text: "Relay connected", live: true, action: false }],
-    [
-      "on, not connected yet",
-      "on",
-      false,
-      { text: "Relay connecting", live: false, action: false },
-    ],
-    ["off", "off", false, { text: "Relay off", live: false, action: true }],
-  ] as const)("%s", async (_, state, connected, line) => {
-    const host: HostRelay = {
-      key: "k",
-      label: "Vega Studio",
-      kind: "ready",
-      route: await route(state, connected),
-      devices: [],
-    };
-
-    expect(relayLine(host)).toEqual(line);
   });
 });
 

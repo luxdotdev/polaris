@@ -9,6 +9,7 @@ import {
   type TurnTrigger,
 } from "@polaris/protocol";
 import { resolveTurnOwner } from "../constellation/liveness/turnOwner.ts";
+import { REDACTED } from "../secrets/redaction.ts";
 import { lastTurn, workingTurn, type SessionRecord } from "../store/model.ts";
 import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import { lastIsAccepted } from "./session.accept.ts";
@@ -103,6 +104,17 @@ export const takesTurn = (record: SessionRecord): boolean => {
   return state === "needs-you" && record.pending.size === 0;
 };
 
+/** The refusal of a Retry whose shell command the log holds only with its secret taken out. */
+export const REDACTED_COMMAND =
+  "that command held a secret, which Polaris doesn't record; type the command again to run it";
+
+/**
+ * A live secret was typed into the Turn's shell command, so the record holds `[secret]` in its
+ * place (ADR 0089): running the record would run another command (ENG-1776).
+ */
+export const commandWasRedacted = (turn: Turn): boolean =>
+  turn.shellCommand?.includes(REDACTED) === true;
+
 /** Why a new or continued Turn is refused, in the order the checks read to a user. */
 export const turnRefusal = (record: SessionRecord, kind: "send" | "continue" | "retry"): string => {
   const { state } = record.session;
@@ -111,7 +123,8 @@ export const turnRefusal = (record: SessionRecord, kind: "send" | "continue" | "
 
   if (record.session.worktreeSetup?.status === "running") return "worktree setup is still running";
 
-  const last = lastTurn(record)?.status;
+  const lastEnded = lastTurn(record);
+  const last = lastEnded?.status;
 
   if (kind === "retry" && last !== "failed") return "there is no Failed Turn to retry";
 
@@ -122,6 +135,9 @@ export const turnRefusal = (record: SessionRecord, kind: "send" | "continue" | "
   if (kind === "continue" && lastIsAccepted(record)) {
     return "the Interrupted Turn is accepted; send a new Turn instead";
   }
+
+  if (kind === "retry" && takesTurn(record) && lastEnded && commandWasRedacted(lastEnded))
+    return REDACTED_COMMAND;
 
   if (kind !== "send") return `the session is ${state}`;
 

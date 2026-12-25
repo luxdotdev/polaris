@@ -140,6 +140,20 @@ describe("the composer's notice strip", () => {
     expect(strip?.notice).toMatchObject({ kind: "approval", compact: false });
   });
 
+  test("a short command with a hidden part opens to its note instead of sitting beside Approve", () => {
+    const strip = stripOf({
+      requests: [request({ commandText: "echo [secret]", textExact: false })],
+      working: false,
+      harness: "Claude Code",
+    });
+
+    expect(strip?.notice).toMatchObject({
+      detail: "$ echo [secret]",
+      note: "Part of this command is hidden because it holds a secret.",
+      compact: false,
+    });
+  });
+
   test("a right-to-left override can't disguise a command: each hidden mark is named", () => {
     const strip = stripOf({
       requests: [request({ kind: "command", detail: "cat \u202Egnp.exe" })],

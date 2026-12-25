@@ -23,8 +23,9 @@ import {
   isWorkerSession,
   type SessionNotification,
   type Turn,
+  plainAlwaysAllowed,
 } from "@polaris/protocol";
-import type { PushMessage } from "@polaris/protocol/relay";
+import { cutPushText, needsYouBody, type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { Match, Predicate } from "effect";
 
 /** How long a settle must hold before a finished Turn is pushed (ADR 0073). */
@@ -107,8 +108,7 @@ export interface Planned {
 
 const push = (message: PushMessage, need: Need): Push => ({ message, automatic: false, need });
 
-export const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+export const cut = cutPushText;
 
 const harnessName = (kind: string) => harnessEntry(kind)?.name ?? kind;
 
@@ -121,10 +121,11 @@ const tracked = (session: AgentSession): Tracked => ({
   ended: null,
 });
 
-const categoryOf = (request: ApprovalRequest) =>
-  request.kind === "question" || request.kind === "secret"
+/** `question` has no actions and opens the app, where the whole request is. */
+const categoryOf = (request: ApprovalRequest, body: string) =>
+  !showsRequest(body, request)
     ? "question"
-    : request.profileAttach === undefined
+    : plainAlwaysAllowed(request)
       ? "approval"
       : "approval-once";
 
@@ -132,31 +133,28 @@ const needsYou = (
   session: Tracked,
   request: ApprovalRequest,
   context: PlanContext
-): PushMessage => ({
-  v: 1,
-  kind: "needs-you",
-  hostId: context.hostId,
-  hostName: context.hostName,
-  sessionId: request.sessionId,
-  requestId: request.id,
-  // A secret is typed in the app: `question` has no actions and opens it.
-  category: categoryOf(request),
-  title: cut(
-    request.kind === "secret"
-      ? `${session.harness} is asking for a secret`
-      : `${session.harness} needs you`,
-    120
-  ),
-  subtitle: cut(`${context.hostName} · ${session.title}`, 160),
-  // A Secret Request's reason may describe infrastructure; only its label leaves the Host.
-  body: cut(
-    request.kind === "secret" || request.detail === null || request.detail === request.title
-      ? request.title
-      : `${request.title}\n${request.detail}`,
-    600
-  ),
-  at: new Date(context.now).toISOString(),
-});
+): PushMessage => {
+  const body = needsYouBody(request);
+
+  return {
+    v: 1,
+    kind: "needs-you",
+    hostId: context.hostId,
+    hostName: context.hostName,
+    sessionId: request.sessionId,
+    requestId: request.id,
+    category: categoryOf(request, body),
+    title: cut(
+      request.kind === "secret"
+        ? `${session.harness} is asking for a secret`
+        : `${session.harness} needs you`,
+      120
+    ),
+    subtitle: cut(`${context.hostName} · ${session.title}`, 160),
+    body,
+    at: new Date(context.now).toISOString(),
+  };
+};
 
 const turnEnded = (
   sessionId: string,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
-import { TaskDefinition, TaskId, WorktreeRequest } from "@polaris/protocol";
+import { ConstellationId, TaskDefinition, TaskId, WorktreeRequest } from "@polaris/protocol";
 import { Effect, Layer, Schema } from "effect";
 import { CID } from "../../engine/constellation.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -21,11 +21,16 @@ afterEach(() => removeTempDir(dir));
 
 const requestJson = Schema.encodeSync(Schema.fromJsonString(WorktreeRequest));
 
-const request = (key: string, worktree: string | null, branch: string | null) =>
+const request = (
+  key: string,
+  worktree: string | null,
+  branch: string | null,
+  { constellationId = CID, task = "A" }: { constellationId?: ConstellationId; task?: string } = {}
+) =>
   WorktreeRequest.make({
     key,
-    constellationId: CID,
-    task: new TaskDefinition({ id: TaskId.make("A"), title: "A", brief: "A", kind: "task" }),
+    constellationId,
+    task: new TaskDefinition({ id: TaskId.make(task), title: task, brief: task, kind: "task" }),
     repoPath: repo,
     leadPath: null,
     branchPrefix: "polaris",
@@ -71,3 +76,25 @@ test("a worktree the user re-creates where a removed managed one stood is not ma
 
   expect(again.managed).toBe(false);
 });
+
+test.each([
+  { who: "another Constellation", owner: { constellationId: ConstellationId.make("c2") } },
+  { who: "another Task", owner: { task: "B" } },
+])(
+  "a placement for $who at a managed worktree doesn't make it managed (V-12)",
+  async ({ owner }) => {
+    await run(
+      Effect.gen(function* () {
+        const worktrees = yield* ConstellationWorktrees;
+        const first = yield* worktrees.prepare(request("k1", null, null));
+        const at = [first.worktree, first.branch] as const;
+        const foreign = yield* worktrees.prepare(request("k2", ...at, owner));
+
+        expect(foreign).toMatchObject({ worktree: first.worktree, managed: false });
+        expect(foreign.managedBranch).toBe(false);
+        // The Task it was made for still owns it, whoever else was placed there since.
+        expect((yield* worktrees.prepare(request("k3", ...at))).managed).toBe(true);
+      })
+    );
+  }
+);

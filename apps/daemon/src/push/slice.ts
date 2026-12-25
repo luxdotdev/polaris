@@ -16,9 +16,10 @@ import {
   harnessEntry,
   type HostStreamItem,
   type TurnItem,
+  plainAlwaysAllowed,
 } from "@polaris/protocol";
 import {
-  commandLine,
+  liveRequest,
   type HostSlice,
   type LiveLine,
   type LiveNeed,
@@ -84,17 +85,9 @@ const tracked = (session: AgentSession): Tracked => ({
 });
 
 const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string): TrackedNeed => {
-  const line =
-    request.kind === "command"
-      ? commandLine(request.title, request.sessionId === displaySessionId ? [cwd] : [])
-      : request.title;
-
-  // Inline answers must carry the exact title; the question takeover opens the app.
-  const appOnly =
-    line !== request.title ||
-    request.kind === "question" ||
-    request.kind === "secret" ||
-    request.profileAttach !== undefined;
+  const { line, whole } = liveRequest(request, request.sessionId === displaySessionId ? [cwd] : []);
+  // The takeover always shows Always here; other requests open the app.
+  const appOnly = !whole || !plainAlwaysAllowed(request);
 
   return {
     requestKind: request.kind,

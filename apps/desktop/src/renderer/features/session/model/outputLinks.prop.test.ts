@@ -25,6 +25,11 @@ const PIECE = gen.constantFrom(
   ")",
   ".",
   " ",
+  '"',
+  "(",
+  "\t",
+  " M ",
+  " | 4 ++",
   "\n",
   "\u202e",
   "\u001b[0m",
@@ -46,7 +51,7 @@ propTest(
       if (run.kind === "url") expect(externalUrl(run.text), "opens what it shows").toBe(run.url);
 
       if (run.kind === "file") {
-        expect(/\s|:\/\//.test(run.path), "one word, no scheme").toBe(false);
+        expect(/[^\S ]|:\/\//.test(run.path), "one line, no scheme").toBe(false);
         expect(/^[\\/]{2}/.test(run.path), "no network share").toBe(false);
       }
     }

@@ -86,7 +86,7 @@ test("the arrows reach every item in the inbox and each item's actions", () => {
 
   // Back to the approval, then across to its Deny.
   for (let i = 1; i < rows.length; i++) press("ArrowUp");
-  expect(document.activeElement?.textContent).toBe("Approve");
+  expect(document.activeElement?.textContent).toBe("Open session");
   press("ArrowRight");
   expect(document.activeElement?.textContent).toBe("Deny");
 });

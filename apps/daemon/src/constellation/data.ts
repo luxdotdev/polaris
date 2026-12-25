@@ -97,6 +97,8 @@ export const graphData = (graph: Constellation) => ({
   leadCheckout: graph.leadCheckout,
   name: graph.name,
   state: graph.state,
+  pausedBy: graph.pausedBy,
+  pausedStarts: graph.pausedStarts,
   revision: graph.revision,
   settings: graph.settings,
   tasks: graph.tasks,
@@ -106,4 +108,15 @@ export const graphData = (graph: Constellation) => ({
   loops: graph.loops,
   createdAt: graph.createdAt,
   updatedAt: graph.updatedAt,
+});
+
+export const graphStateData = (
+  graph: Constellation,
+  state: Constellation["state"],
+  pausedBy: Constellation["pausedBy"]
+) => ({
+  ...graphData(graph),
+  state,
+  pausedBy,
+  pausedStarts: state === "paused" && graph.state === "paused" ? graph.pausedStarts : undefined,
 });

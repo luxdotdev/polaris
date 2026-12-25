@@ -100,6 +100,7 @@ import { HostStats, HostStatsRpcsLive } from "../hostStats/index.ts";
 import { TracingSkillRpcsLive } from "../traces/skill/index.ts";
 import { paths } from "../paths.ts";
 import { daemonLogger, outputRotation } from "../service/outputLog.ts";
+import { redactedLogger } from "../secrets/liveRedaction.ts";
 import { startServer } from "./server.ts";
 import { DaemonListening } from "./listening.ts";
 import { ByteStreamRpcsLive } from "./byteStreams.ts";
@@ -411,6 +412,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "shares",
   "shares.contributor",
   "shares.session-attention",
+  "shares.set-role",
   "presence",
   "client-settings",
   SHARED_MEMORY_CAPABILITY,
@@ -491,6 +493,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "review.reviewer-settings",
   "review.walkthrough",
   "review.latest-summary",
+  "review.turn-summary",
   "session.accept-latest",
   "attachments.stage",
   "attachments.read",
@@ -603,7 +606,7 @@ export const serveProgram = Effect.scoped(
       (): ReadonlySet<Logger.Logger<unknown, unknown>> =>
         new Set([
           daemonLogger(outputRotation({ dir: paths().logs })),
-          selfTraceLogger(selfTracer.logs),
+          redactedLogger(selfTraceLogger(selfTracer.logs)),
         ])
     )
   ),

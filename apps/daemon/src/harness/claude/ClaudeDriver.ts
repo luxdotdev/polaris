@@ -74,7 +74,7 @@ import { isEffortLevel, listClaudeModelAccess, listClaudeModels } from "./models
 import { claudeAccountKey, claudeConfigFile, switchModel, validateModel } from "./mythos.ts";
 import {
   approvalKind,
-  describeToolCall,
+  askedToolCall,
   isQuestionTool,
   leavesPlan,
   parseQuestions,
@@ -288,15 +288,13 @@ const openSession = Effect.fnUntraced(function* (
       suggestions: context.suggestions ?? [],
       deferred,
     });
-    const described = describeToolCall(toolName, input);
     const questions = isQuestionTool(toolName) ? parseQuestions(input) : [];
     emit(
       HarnessEvent.ApprovalRequested({
         ...translator.approvalScope(turn.turnId, context.toolUseID),
         requestId,
         kind: approvalKind(toolName),
-        title: isQuestionTool(toolName) ? described.title : (context.title ?? described.title),
-        detail: described.detail ?? context.description ?? null,
+        ...askedToolCall(toolName, input, context),
         options: questions.length === 1 ? questions[0]!.options.map((o) => o.label) : [],
         questions,
       })

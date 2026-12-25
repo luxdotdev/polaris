@@ -27,7 +27,7 @@ The nine states fall into three groups:
 
 <Terms>
   <Term name="Idle">The last turn ended, and the harness still runs. Send a prompt to start the next turn.</Term>
-  <Term name="Dormant">The harness does not run, but Polaris keeps the agent session. Send a prompt, and Polaris resumes it. Nothing is lost.</Term>
+  <Term name="Dormant">The harness does not run, but Polaris keeps the agent session. Send a prompt, and Polaris resumes it. Nothing is lost. If the harness crashed while the session was Idle, the conversation shows a notice with the reason.</Term>
   <Term name="In Terminal">You took the agent session over in the harness's own terminal. Polaris follows the conversation but does not send turns. Press <Ui>Take back</Ui> to return the session to Polaris.</Term>
   <Term name="Archived">You put the agent session away, or Polaris archived it after a long time in Dormant. An archived session leaves the active lists. Unarchive it to bring it back as Dormant.</Term>
 </Terms>
@@ -43,7 +43,7 @@ An agent session does not finish by itself. When you no longer need it, archive 
 ## States that stop a turn: Failed and Limited
 
 <Terms>
-  <Term name="Failed">The harness crashed, or a turn ended in an error. Read the error in the conversation, then press <Ui>Retry</Ui> or send a new prompt.</Term>
+  <Term name="Failed">The harness crashed during a turn, or a turn ended in an error. Read the error in the conversation, then press <Ui>Retry</Ui> or send a new prompt.</Term>
   <Term name="Limited">The harness stopped at a usage limit of your plan. The row reads "Usage limit · resets 14:00", or "reset time unknown".</Term>
 </Terms>
 
@@ -67,13 +67,13 @@ The following table lists every change of state:
 | Starting | Failed | The harness does not start. |
 | Working | Needs You | The agent asks for an approval or an answer. |
 | Working | Idle | The turn ends. |
-| Working | Failed | The turn ends in an error. |
+| Working | Failed | The turn ends in an error, or the harness crashes. |
 | Working | Limited | The harness reaches a usage limit. |
 | Working | Dormant | The harness exits. |
 | Needs You | Working | You answer. |
 | Needs You | Idle | You stop the turn. |
 | Idle | Working | You send a prompt. |
-| Idle | Dormant | A time passes with no turns. |
+| Idle | Dormant | A time passes with no turns, or the harness exits or crashes. |
 | Idle or Dormant | In Terminal | You choose <Ui>Open in terminal</Ui>. |
 | Idle, Dormant or Failed | Archived | You archive the session. |
 | Dormant | Starting | You send a prompt. |

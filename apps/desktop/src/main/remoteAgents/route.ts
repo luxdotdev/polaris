@@ -20,6 +20,8 @@ import { toIpcError } from "../hosts.ts";
 import type { InternetFetch } from "../net.ts";
 import { registerHost, unregisterHost } from "./gateway.ts";
 
+type GrantChoice = Pick<RemoteAgentRouteConfig, "grant" | "permissionMode">;
+
 /** The Host's route RPCs, each failing with what the user reads. */
 export interface RouteHost {
   readonly status: Effect.Effect<RemoteAgentRouteStatus, IpcError>;
@@ -28,8 +30,7 @@ export interface RouteHost {
   ) => Effect.Effect<RemoteAgentRouteStatus, IpcError>;
   readonly disable: Effect.Effect<RemoteAgentRouteStatus, IpcError>;
   readonly setGrant: (
-    grant: RemoteAgentGrant,
-    permissionMode: PermissionMode | null
+    choice: GrantChoice & { readonly expected: GrantChoice }
   ) => Effect.Effect<RemoteAgentRouteStatus, IpcError>;
 }
 
@@ -223,10 +224,10 @@ export const disable = Effect.fn("RemoteAgents.disable")(function* (
 
 export const setGrant = Effect.fn("RemoteAgents.setGrant")(function* (
   host: RouteHost,
-  grant: RemoteAgentGrant,
-  permissionMode: PermissionMode | null
+  { grant, permissionMode }: GrantChoice,
+  expected: GrantChoice
 ) {
-  return yield* viewOf(yield* host.setGrant(withRead(grant), permissionMode));
+  return yield* viewOf(yield* host.setGrant({ grant: withRead(grant), permissionMode, expected }));
 });
 
 export const revoke = Effect.fn("RemoteAgents.revoke")(function* (

@@ -22,6 +22,8 @@ export const request = (
   new ApprovalRequest({
     title: "Run bun test",
     detail: null,
+    ...(kind === "command" ? { commandText: "bun test" } : undefined),
+    textExact: true,
     options: [],
     id: RequestId.make(id),
     sessionId: SessionId.make(sessionId),

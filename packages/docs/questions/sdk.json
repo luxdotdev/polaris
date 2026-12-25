@@ -104,14 +104,16 @@
     ]
   },
   "8-answer-approvals": {
-    "hash": "12dfac31e180af21",
+    "hash": "a871662c69321b54",
     "questions": [
-      "auto approve agent requests from a script",
-      "respondToApproval example",
-      "deny a command with a reason",
-      "remember true rejected by daemon",
-      "answer an agent's question in code",
-      "alwaysAllowable what does it do"
+      "say yes or no to an agent's permission prompt from my own script",
+      "auto reply to questions the agent asks in code",
+      "how do i reject a command and tell the agent why",
+      "can my plugin turn on \"always allow\" for a prompt",
+      "list everything agents are waiting on me for",
+      "write was refused even though my app allowed it, old daemon",
+      "pick one of the choices the agent offered",
+      "should i send the whole request object or just its id"
     ]
   },
   "9-start-an-agent-session": {

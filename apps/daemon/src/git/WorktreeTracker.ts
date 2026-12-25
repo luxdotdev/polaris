@@ -8,7 +8,7 @@ import { mkdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { Cause, Effect, Layer, Queue, Stream } from "effect";
 import { ServiceError, type WorktreeInfo, WorktreeTracker } from "../services.ts";
-import { gitText, HOOKS_OFF, runGitRaw } from "./git.ts";
+import { GitOutputLost, gitText, HOOKS_OFF, runGitRaw } from "./git.ts";
 import { finishingGit, interruptibleGit, underSignal } from "./interrupt.ts";
 
 /** How long the registry must be quiet before it is re-read. */
@@ -90,13 +90,17 @@ export const listWorktrees = async (repoPath: string): Promise<Array<WorktreeInf
     await gitText(repoPath, ["worktree", "list", "--porcelain", "-z"])
   );
 
+  // The main worktree is always listed: without it, every Worktree would read as removed.
+  if (listed.length === 0) throw new GitOutputLost(["worktree list"]);
+
   // Git for Windows prints C:/forward/slashes; the Daemon's paths are native.
   return process.platform === "win32"
     ? listed.map((w) => Object.assign({}, w, { path: resolve(w.path) }))
     : listed;
 };
 
-const canonical = (path: string): string => {
+/** `path` as the filesystem spells it, a missing one under its nearest existing ancestor. */
+export const canonicalPath = (path: string): string => {
   try {
     // The native call also expands Windows 8.3 names (RUNNER~1), which git never prints.
     return realpathSync.native(path);
@@ -104,11 +108,11 @@ const canonical = (path: string): string => {
     // A deleted worktree: canonicalize its nearest existing ancestor (macOS /tmp is /private/tmp).
     const parent = dirname(path);
 
-    return parent === path ? resolve(path) : join(canonical(parent), basename(path));
+    return parent === path ? resolve(path) : join(canonicalPath(parent), basename(path));
   }
 };
 
-export const samePath = (a: string, b: string): boolean => canonical(a) === canonical(b);
+export const samePath = (a: string, b: string): boolean => canonicalPath(a) === canonicalPath(b);
 
 /** A new branch Worktree, or (with `detach`) a detached one at a commit; its hooks never run. */
 export type CreateWorktreeOptions =

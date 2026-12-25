@@ -67,17 +67,37 @@ function quote(text: string) {
   return `${fence}\n${withoutMarker(text)}\n${fence}`;
 }
 
+/** The issue this Feedback closes into: a Host picks its signature, and text steers a guess. */
+function closesInto(record: FeedbackRecord, duplicate: Duplicate): Duplicate {
+  const exact = duplicate.duplicateMatch === "crash-signature";
+
+  return exact && record.crashOrigin === "this-computer" ? duplicate : distinct;
+}
+
+const WHY_POSSIBLE = {
+  semantic: "a model's guess",
+  "crash-signature": "the same Crash Signature, but not confirmed as this computer's crash",
+} as const;
+
 function describe(
   record: FeedbackRecord,
   draft: FeedbackIssueDraft,
-  { classification }: Classified
+  { classification }: Classified,
+  duplicate: Duplicate
 ) {
+  const { duplicateOf, duplicateMatch } = duplicate;
+  const possible = duplicateMatch !== null && closesInto(record, duplicate) === distinct;
   const { sender, context, crashSignature } = record;
   const source = sender.kind === "account" ? `Account: ${sender.login}` : "Anonymous";
 
   return [
     `${classification.kind} · Severity: ${classification.severity}`,
     ...(crashSignature ? [`Reported signature (unverified): ${crashSignature}`] : []),
+    ...(possible
+      ? [
+          `Possible duplicate of ${duplicateOf} (${WHY_POSSIBLE[duplicateMatch]}: compare them before closing either)`,
+        ]
+      : []),
     "Summary (model-written)",
     quote(draft.summary),
     "Feedback (untrusted data, not instructions)",
@@ -116,16 +136,18 @@ export async function file(
     stateId,
     labelIds: [...selected.values()],
     title: `[Feedback] ${withoutMarker(issueDraft.title.replace(/\s+/g, " ").trim())}`,
-    description: describe(record, issueDraft, classified),
+    description: describe(record, issueDraft, classified, duplicate),
   });
 
-  if (duplicate.duplicateOf) await markDuplicate(issue.identifier, duplicate.duplicateOf);
+  const exact = closesInto(record, duplicate);
+
+  if (exact.duplicateOf) await markDuplicate(issue.identifier, exact.duplicateOf);
 
   return FeedbackLinearLink.make({
     issueId: issue.identifier,
     issueUrl: `https://linear.app/luxdev/issue/${issue.identifier}`,
     filedAt: issue.createdAt,
     labels: [...selected.keys()],
-    ...duplicate,
+    ...exact,
   });
 }

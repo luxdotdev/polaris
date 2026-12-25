@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attributes, redactArgv } from "./redact.ts";
+import { attributes, joinArgv, redactArgv } from "./redact.ts";
 
 const strings = (...values: ReadonlyArray<string>) => ({
   arrayValue: { values: values.map((stringValue) => ({ stringValue })) },
@@ -24,6 +24,11 @@ test("a string array with no credential keeps its elements", () => {
 
 test("redactArgv quotes an argument with spaces so its whole value is hidden", () => {
   expect(redactArgv(["curl", "--password", "correct horse"])).toBe("curl --password [redacted]");
+});
+
+test("joinArgv drops the arguments past its limit whole, so none is cut inside its quotes", () => {
+  expect(joinArgv(["node", "a b", "x;y", "z"], 12)).toBe("node 'a b' … (2 more arguments)");
+  expect(joinArgv(["node", "a b"], 12)).toBe("node 'a b'");
 });
 
 // V-212, V-213, V-219: harmless keys keep their values and text keeps everything but the credential.
@@ -79,5 +84,77 @@ test("attributes hide the value of a sensitive name/value pair, tuple or mixed a
     argv: "--password [redacted]",
     plain: { name: "region", value: "us-east-1" },
     headers: ["accept", "json", "x-api-key", "[redacted]"],
+  });
+});
+
+// V-256 (ENG-1643): short and prefixed name/value keys, in any order.
+test("attributes hide the value beside a sensitive name under any spelling of the pair", () => {
+  const pairs: ReadonlyArray<readonly [string, string, string]> = [
+    ["name", "DB_PASSWORD", "val"],
+    ["header.name", "x-api-key", "header.value"],
+    ["k", "password", "v"],
+    ["headerName", "x-api-key", "headerValue"],
+    ["env_name", "API_TOKEN", "env_value"],
+  ];
+
+  for (const [nameKey, name, valueKey] of pairs) {
+    const items = [
+      { key: valueKey, value: { stringValue: "hunter2" } },
+      { key: nameKey, value: { stringValue: name } },
+    ];
+
+    expect(attributes(items), nameKey).toEqual({ [valueKey]: "[redacted]", [nameKey]: name });
+  }
+});
+
+test("attributes keep a value whose own name is harmless", () => {
+  const items = [
+    { key: "request.header.name", value: { stringValue: "x-api-key" } },
+    { key: "response.header.value", value: { stringValue: "json" } },
+    { key: "k", value: { stringValue: "page" } },
+    { key: "v", value: { stringValue: "2" } },
+    { key: "name", value: { stringValue: "session" } },
+  ];
+
+  expect(attributes(items)).toEqual({
+    "request.header.name": "x-api-key",
+    "response.header.value": "json",
+    k: "page",
+    v: "2",
+    name: "session",
+  });
+});
+
+// V-258 (ENG-1643): the server span keeps its query without the `?` that marks a query.
+test("attributes hide OAuth codes and keys in a query and a session id header", () => {
+  const stored = attributes([
+    { key: "url.query", value: { stringValue: "code=hunter2" } },
+    { key: "http.target", value: { stringValue: "/cb?state=1&code=hunter2" } },
+    { key: "http.request.header.x-session-id", value: strings("hunter2") },
+    { key: "session.id", value: { stringValue: "s-1" } },
+    { key: "error.message", value: { stringValue: "code=ENOENT" } },
+  ]);
+
+  expect(stored).toEqual({
+    "url.query": "code=[redacted]",
+    "http.target": "/cb?state=1&code=[redacted]",
+    "http.request.header.x-session-id": "[redacted]",
+    "session.id": "s-1",
+    "error.message": "code=ENOENT",
+  });
+});
+
+// V-257 (ENG-1643): only a statement can say `AUTH x`; in a message the word is prose.
+test("a Redis AUTH statement hides its password", () => {
+  const stored = attributes([
+    { key: "db.statement", value: { stringValue: "AUTH bob hunter2\nPING" } },
+    { key: "db.query.text", value: { stringValue: "HELLO 3 AUTH bob hunter2" } },
+    { key: "log.message", value: { stringValue: "AUTH failed twice" } },
+  ]);
+
+  expect(stored).toEqual({
+    "db.statement": "AUTH [redacted]\nPING",
+    "db.query.text": "HELLO 3 AUTH [redacted]",
+    "log.message": "AUTH failed twice",
   });
 });

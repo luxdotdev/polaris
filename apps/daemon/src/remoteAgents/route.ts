@@ -15,6 +15,7 @@ import {
   type RemoteAgentRouteConfig,
   RemoteAgentRouteError,
   RemoteAgentRouteStatus,
+  sameRemoteAgentGrant,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Predicate, Redacted } from "effect";
 import { GatewayPeer, RelayRoute } from "../linkedDevices/route.ts";
@@ -37,6 +38,8 @@ export interface Admitted {
   readonly config: RemoteAgentRouteConfig;
 }
 
+type GrantChoice = Pick<RemoteAgentRouteConfig, "grant" | "permissionMode">;
+
 export class RemoteAgentRoute extends Context.Service<
   RemoteAgentRoute,
   {
@@ -47,7 +50,9 @@ export class RemoteAgentRoute extends Context.Service<
     readonly disable: Effect.Effect<RemoteAgentRouteStatus, RemoteAgentRouteError>;
     readonly setGrant: (
       grant: RemoteAgentGrant,
-      permissionMode: PermissionMode | null
+      permissionMode: PermissionMode | null,
+      /** Writes only while the route holds this; otherwise answers what it holds. */
+      expected?: GrantChoice
     ) => Effect.Effect<RemoteAgentRouteStatus, RemoteAgentRouteError>;
     /** The config now; null while off. */
     readonly config: () => RemoteAgentRouteConfig | null;
@@ -91,6 +96,12 @@ const configRefusal = (config: RemoteAgentRouteConfig): RemoteAgentRouteError | 
   return grantRefusal(config.grant);
 };
 
+const saveFailed = () =>
+  new RemoteAgentRouteError({
+    reason: "failed",
+    message: "The Remote Agents setting could not be saved",
+  });
+
 const grantRefusal = (grant: RemoteAgentGrant) =>
   grant.includes("read") ? null : invalid("The Grant must include read");
 
@@ -109,15 +120,20 @@ const makeRoute = Effect.fn("makeRemoteAgentRoute")(function* (options: {
   let sessionsOf: (clientId: string) => number = () => 0;
   const savedAt = new Map<string, number>();
 
-  const save = (next: RemoteAgentsSetting) =>
+  /** Decides from the setting held now and writes in one step; null writes nothing. */
+  const change = (decide: (held: RemoteAgentsSetting) => RemoteAgentsSetting | null) =>
     Effect.try({
-      try: () => writeRemoteAgents(options.root, next),
-      catch: () =>
-        new RemoteAgentRouteError({
-          reason: "failed",
-          message: "The Remote Agents setting could not be saved",
-        }),
-    }).pipe(Effect.tap(() => Effect.sync(() => (setting = next))));
+      try: () => {
+        const next = decide(setting);
+
+        if (next === null) return;
+        writeRemoteAgents(options.root, next);
+        setting = next;
+      },
+      catch: saveFailed,
+    });
+
+  const save = (next: RemoteAgentsSetting) => change(() => next);
 
   const status = Effect.gen(function* () {
     const link = yield* Effect.mapError(
@@ -224,10 +240,8 @@ const makeRoute = Effect.fn("makeRemoteAgentRoute")(function* (options: {
 
       return yield* status;
     }),
-    setGrant: Effect.fn("RemoteAgentRoute.setGrant")(function* (grant, permissionMode) {
-      const config = setting.config;
-
-      if (config === null)
+    setGrant: Effect.fn("RemoteAgentRoute.setGrant")(function* (grant, permissionMode, expected) {
+      if (setting.config === null)
         return yield* new RemoteAgentRouteError({
           reason: "route-off",
           message: "Turn Remote Agents on before choosing what they may do",
@@ -235,7 +249,12 @@ const makeRoute = Effect.fn("makeRemoteAgentRoute")(function* (options: {
       const refusal = grantRefusal(grant);
 
       if (refusal !== null) return yield* refusal;
-      yield* save({ ...setting, config: { ...config, grant, permissionMode } });
+      yield* change((held) =>
+        held.config === null ||
+        (expected !== undefined && !sameRemoteAgentGrant(held.config, expected))
+          ? null
+          : { ...held, config: { ...held.config, grant, permissionMode } }
+      );
 
       return yield* status;
     }),

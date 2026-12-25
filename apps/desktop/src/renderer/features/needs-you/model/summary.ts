@@ -1,5 +1,6 @@
-import { turnNotifies } from "@polaris/protocol";
 /** The inbox as the main process needs it: the count, who is waiting on what, and who is working. */
+import { type ApprovalRequest, turnNotifies } from "@polaris/protocol";
+import { hasUnseen, needsYouBody, showsRequest } from "@polaris/protocol/relay";
 import { harnessHue } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
 import type {
@@ -164,6 +165,15 @@ export const notificationsOf = ({
   );
 };
 
+/**
+ * A command's exact text, else the detail. A secret's reason, a write's SQL and reason stay in
+ * their card: the OS shows this when locked.
+ */
+const notifiedDetail = (request: ApprovalRequest) =>
+  request.kind === "secret" || request.dataWrite !== undefined
+    ? null
+    : (request.commandText ?? request.detail);
+
 export const toSummary = ({
   inbox,
   focused,
@@ -179,16 +189,20 @@ export const toSummary = ({
     sessionId: w.entry.session.id,
     title: w.entry.session.title,
     harness: harnessHue(w.entry.session.harness).name,
-    requests: w.requests.map((r) => ({
-      ownerSessionId: r.sessionId,
-      requestId: r.id,
-      kind: r.kind,
+    requests: w.requests.map((r) => {
       // A Data Source Approval reads as its card does: "Backfill currency wants to read analytics".
-      title: dataWantsLine(w.entry.session.title, r) ?? r.title,
-      // A secret's reason, a write's SQL and reason stay in their card: the OS shows this when locked.
-      detail: r.kind === "secret" || r.dataWrite !== undefined ? null : r.detail,
-      options: r.options,
-    })),
+      const title = dataWantsLine(w.entry.session.title, r) ?? r.title;
+
+      return {
+        ownerSessionId: r.sessionId,
+        requestId: r.id,
+        kind: r.kind,
+        title,
+        detail: notifiedDetail(r),
+        options: r.options,
+        whole: showsRequest(needsYouBody(r), r) && (r.kind === "command" || !hasUnseen(title)),
+      };
+    }),
   }));
 
   const interrupted = inbox.also

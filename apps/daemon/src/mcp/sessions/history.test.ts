@@ -385,7 +385,8 @@ test("a pair's worker can't read or search its sibling's session, the Lead's or 
 
   expect(sibling).toBe(`Withheld ${ONE} (SR)`);
   expect(lead).toBe(`Withheld ${LEAD} (SR)`);
-  expect(byTitle).toBe("Withheld security review · codex (SR)");
+  // Its private title answers as no title at all (V-522).
+  expect(byTitle).toBe("NotFound security review · codex");
   expect(searched).toBe(`Withheld ${ONE} (SR)`);
   expect(own).toContain("The tenant id check is missing on export.");
 });
@@ -407,8 +408,38 @@ test("a name its own session shares with one held from it opens its own, and lis
 
   expect(shared).toContain(`Session ${TWO}`);
   expect(shared).toContain("The tenant id check is missing on export.");
-  // Two sessions held from it carry the name: it learns neither which nor how many.
-  expect(heldOnly).toBe("Withheld groceries (SR)");
+  // Two sessions held from it carry the name: it learns not even that one does (V-522).
+  expect(heldOnly).toBe("NotFound groceries");
+});
+
+test("an agent that is no pair finds a held session by its shown title or id, never its own (V-522)", async () => {
+  const [bySecret, byUnknown, searched, byShown, byId] = await run(
+    Effect.gen(function* () {
+      const tools = yield* pairedWorld;
+
+      const read = (session: string) =>
+        tools.readHistory(NEIGHBOUR, { session, turns: 2, since: null }).pipe(Effect.map(textOf));
+
+      const search = (session: string) =>
+        tools
+          .searchHistory(NEIGHBOUR, { query: "tenant", scope: "session", session, limit: 20 })
+          .pipe(Effect.map(textOf));
+
+      return [
+        yield* read("security review · codex"),
+        yield* read("no such title"),
+        yield* search("Security review · codex"),
+        yield* read("Paired Sweep for SR"),
+        yield* read(ONE),
+      ];
+    })
+  );
+
+  expect(bySecret).toBe("NotFound security review · codex");
+  expect(byUnknown).toBe("NotFound no such title");
+  expect(searched).toBe("NotFound Security review · codex");
+  expect(byShown).toBe("Withheld Paired Sweep for SR (SR)");
+  expect(byId).toBe(`Withheld ${ONE} (SR)`);
 });
 
 test("its Workspace and Host searches, its list and a Turn id reach its own session only", async () => {
@@ -446,7 +477,7 @@ test("its Workspace and Host searches, its list and a Turn id reach its own sess
   expect(turnOfSibling).toStartWith("NotFound");
 });
 
-test("the Lead reads every pair's session while they sweep", async () => {
+test("the Lead reads no pair's session while they sweep (V-403)", async () => {
   const text = await run(
     Effect.gen(function* () {
       const tools = yield* pairedWorld;
@@ -455,7 +486,7 @@ test("the Lead reads every pair's session while they sweep", async () => {
     })
   );
 
-  expect(text).toContain("The tenant id comes from the query string.");
+  expect(text).toBe(`Withheld ${ONE} (SR)`);
 });
 
 const direct = (sessionId: SessionId) => ShareTarget.cases.Session.make({ sessionId });

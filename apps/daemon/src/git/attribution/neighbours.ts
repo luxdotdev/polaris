@@ -3,7 +3,8 @@
  * the read model. Loaded with the Daemon: a session alone in its checkout costs only this.
  */
 import { existsSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, sep } from "node:path";
 import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
 import { isWithin, realPathOrNull } from "../../files/fs.ts";
 import { dotGitsAbove } from "../git.ts";
@@ -98,6 +99,56 @@ export const existingFolder = (path: string): string => {
 /** The `.git` that decides a directory's checkout; undefined outside any. */
 const checkoutOf = (dir: string) => dotGitsAbove(dir).at(-1);
 
+/** The folder a session's checkout is rooted at: its own directory outside any. */
+export const checkoutRoot = (cwd: string): string => {
+  const here = resolvedPath(cwd);
+  const found = checkoutOf(here);
+  const colon = found?.indexOf(":") ?? -1;
+
+  // `kind:folder`, or a word when the environment decides it.
+  return found === undefined || colon < 0 ? here : found.slice(colon + 1);
+};
+
+/** The ways a command may write `path`: with either slash on Windows. */
+export const spellings = (path: string): ReadonlyArray<string> =>
+  sep === "/" ? [path] : [path, path.replaceAll(sep, "/")];
+
+/** How a command may write the checkout of a session at `cwd`: its root, or `cwd` as it was given. */
+export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
+  // A checkout's root is a real path, and the home folder may be a symlink to one.
+  const homes = [...new Set([homedir(), resolvedPath(homedir())])];
+
+  const names = [...new Set([root, cwd])].flatMap((path) => {
+    const home = homes.find((folder) => path !== folder && isWithin(folder, path));
+
+    return home === undefined
+      ? [path]
+      : [path, ...["~", "$HOME", "${HOME}"].map((name) => join(name, relative(home, path)))];
+  });
+
+  return names.flatMap(spellings);
+};
+
+/** Whether `record` is another session of the user's or an agent's with a Turn during `window`. */
+const during = (record: SessionTurns, viewer: SessionTurns, window: Window): boolean =>
+  record.session.id !== viewer.session.id &&
+  record.session.origin == null &&
+  (record.turns.some((turn) => overlaps(turn, window)) || reachesBack(record, window));
+
+/** The sessions at work during `window` that `neighbours` leaves out: they started elsewhere. */
+export const farDuring = (
+  sessions: Sessions,
+  viewer: SessionTurns,
+  nearby: ReadonlyArray<SessionTurns>,
+  window: Window
+): ReadonlyArray<SessionTurns> => {
+  const near = new Set(nearby);
+
+  return [...sessions.values()].filter(
+    (record) => !near.has(record) && during(record, viewer, window)
+  );
+};
+
 /**
  * The sessions whose Turns may overlap `window` in `viewer`'s checkout, by directory: its own, one
  * inside it or around it, or another folder of the same checkout. Its Polaris Subagents come too; a Reviewer's session writes nothing.
@@ -108,7 +159,7 @@ export const neighbours = (
   viewer: SessionTurns,
   window: Window
 ): ReadonlyArray<SessionTurns> => {
-  const { id, cwd } = viewer.session;
+  const { cwd } = viewer.session;
   let here: { readonly path: string; readonly checkout: string | undefined } | null = null;
 
   const near = (other: string) => {
@@ -129,9 +180,7 @@ export const neighbours = (
 
   return [...sessions.values()].filter(
     (record) =>
-      record.session.id !== id &&
-      record.session.origin == null &&
-      (record.turns.some((turn) => overlaps(turn, window)) || reachesBack(record, window)) &&
+      during(record, viewer, window) &&
       !apart(worktrees, viewer, record) &&
       near(record.session.cwd)
   );

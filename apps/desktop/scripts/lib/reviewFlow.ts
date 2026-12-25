@@ -47,9 +47,9 @@ export async function deliver(hook: Hook, body: string, attempt = 0) {
 
 /**
  * A bare `acme/widgets` with \`main\` and pull request #42 (three files, as the fake lists
- * them), and the smoke repo's GitHub remote pointed at it with \`insteadOf\`.
+ * them), and the user's git config pointing GitHub at it with \`insteadOf\`.
  */
-export const setupCodeHost = (repo: string, home: string) => {
+export const setupCodeHost = (home: string, userHome: string) => {
   const host = join(home, "codehost");
   const bare = join(host, "acme", "widgets.git");
   const work = mkdtempSync(join(home, "codehost-work-"));
@@ -79,7 +79,8 @@ export const setupCodeHost = (repo: string, home: string) => {
   git(work, "add", ".");
   git(work, "commit", "-qm", "Retry webhook deliveries with backoff");
   git(work, "push", "-q", bare, "HEAD:refs/pull/42/head");
-  git(repo, "config", `url.${host}/.insteadOf`, "git@github.com:");
+  // The user's config, not the repository's: Polaris refuses a rewrite a repository brings itself.
+  writeFileSync(join(userHome, ".gitconfig"), `[url "${host}/"]\n\tinsteadOf = git@github.com:\n`);
 
   return {
     root: host,

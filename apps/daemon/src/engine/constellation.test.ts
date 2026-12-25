@@ -317,7 +317,7 @@ describe("Constellation decider", () => {
         constellationId: CID,
         attemptId: attempt.id,
         question: new ConstellationQuestion({
-          id: "q",
+          id: "q1",
           to: "user",
           text: "Choose?",
           blocking: true,
@@ -330,7 +330,7 @@ describe("Constellation decider", () => {
       constellationId: CID,
       action: AnswerAction.cases.Question.make({
         attemptId: attempt.id,
-        questionId: "q",
+        questionId: "q1",
         text: "yes",
       }),
     });

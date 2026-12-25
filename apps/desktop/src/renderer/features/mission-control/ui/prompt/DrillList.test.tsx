@@ -131,7 +131,7 @@ describe("the drill-in's list", () => {
   });
 
   test("the footer inside a Lead drops the prefix hints, which don't apply there", () => {
-    render(<DrillFooter />);
+    render(<DrillFooter kind="lead" />);
 
     expect(document.body.textContent).not.toContain("workspace");
     expect(document.body.textContent).toContain("back");

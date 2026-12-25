@@ -43,6 +43,8 @@ An agent names a data source but never sees its credentials. What an agent can d
 | Local: a database server on the host itself | Without asking | Writes are allowed. Each write asks you first. |
 | Remote: anywhere else | After you approve the data source | Writes are off until you allow them. Then each write asks you first. |
 
+Polaris hides values that can be credentials from agents and shows `[redacted]` instead. In MySQL, a database user needs the `SHOW VIEW` privilege to read how a view is defined. Without it, Polaris cannot check the view, so it hides all the view's columns from agents. Polaris also hides what a stored function returns when the function reads a table and the database user can see only some of that table's columns. The result tells the agent which privilege to ask for. When an agent's query fails, Polaris gives it the error's code and Polaris's own description, and shows the database's message only when the message is about the agent's SQL. A database can quote a stored value in its error. Your own queries in Data show every value and the database's full message.
+
 When an agent wants to write, the agent session needs you. The approval shows the SQL, the result of a dry run that Polaris rolled back, and the rows before and after the change. To allow writes or to turn them off, click the connection bar above the tabs and set **Writes**. SQLite data sources are read-only: agents can read a local SQLite file, but nobody can change it from Data.
 
 Choose where a database runs and how its writes are set, and the figure shows what happens when an agent reads or writes:

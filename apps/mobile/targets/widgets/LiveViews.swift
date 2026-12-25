@@ -199,6 +199,31 @@ struct LiveTakeover: View {
   let needs: Int
   let palette: ThemePalette
 
+  private var canAnswer: Bool {
+    need.kind == "approval" && !need.line.hasSuffix("…")
+  }
+
+  private func requestWell<Line: View>(_ line: Line) -> some View {
+    line.padding(.horizontal, 12).padding(.vertical, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(palette.well.color, in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private var preview: some View {
+    Text(need.line).font(mono(13)).foregroundStyle(palette.textDefault.color)
+  }
+
+  private func requestAndAnswer(inline: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if inline {
+        requestWell(preview.fixedSize(horizontal: true, vertical: true))
+      } else {
+        requestWell(preview.lineLimit(2))
+      }
+      LiveAnswers(hostId: host.id, need: need, palette: palette, inline: inline)
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
@@ -219,12 +244,15 @@ struct LiveTakeover: View {
           Text(host.name).font(mono(13)).foregroundStyle(palette.textSubtle.color).lineLimit(1)
             .truncationMode(.middle).frame(maxWidth: 132, alignment: .trailing).layoutPriority(1)
         }
-        Text(need.line).font(mono(13)).foregroundStyle(palette.textDefault.color).lineLimit(2)
-          .padding(.horizontal, 12).padding(.vertical, 8)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(palette.well.color, in: RoundedRectangle(cornerRadius: 12))
+        if canAnswer {
+          ViewThatFits(in: .horizontal) {
+            requestAndAnswer(inline: true)
+            requestAndAnswer(inline: false)
+          }
+        } else {
+          requestAndAnswer(inline: false)
+        }
       }
-      LiveAnswers(hostId: host.id, need: need, palette: palette)
     }
   }
 }
@@ -233,6 +261,7 @@ private struct LiveAnswers: View {
   let hostId: String
   let need: LiveNeed
   let palette: ThemePalette
+  let inline: Bool
 
   private func pill(_ title: String, _ text: ThemeColour, _ fill: ThemeColour) -> some View {
     Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(text.color).lineLimit(1)
@@ -246,8 +275,7 @@ private struct LiveAnswers: View {
   }
 
   var body: some View {
-    // A line the Daemon cut to fit can't be checked against the request: answer it in the app.
-    if need.kind == "approval" && !need.line.hasSuffix("…") {
+    if inline {
       HStack(spacing: 8) {
         Button(intent: answer(.approve)) { pill("Approve", palette.panel, palette.textStrong) }
         Button(intent: answer(.always)) { pill("Always here", palette.textStrong, palette.raised) }

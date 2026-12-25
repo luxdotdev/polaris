@@ -15,6 +15,7 @@ import { awayLabel } from "../home/model/away.ts";
 import { age, harnessName, shortHostName } from "../home/model/format.ts";
 import { answers, answerViewOf, isLive, sendAnswer, showsFailure } from "../home/model/answer.ts";
 import { approvalDetail, quickQuestion } from "../home/model/lines.ts";
+import { HiddenNote } from "../home/ui/HiddenNote.tsx";
 import { type Reply, respond } from "../home/model/respond.ts";
 import { haptics } from "../motion/index.ts";
 import { useHosts } from "../runtime/hosts.tsx";
@@ -23,6 +24,7 @@ import { themedStyles } from "../theme/index.ts";
 import {
   Below,
   belowOf,
+  choicesOf,
   isNight,
   onHomeLine,
   skyLine,
@@ -51,25 +53,6 @@ const DEV_NIGHT: boolean | null = (() => {
 const DEV_TOGGLE_ROOM = 48;
 
 type Send = (row: SessionRow, approval: ApprovalRequest, reply: Reply) => Promise<void>;
-
-interface Choice {
-  readonly label: string;
-  readonly reply: Reply;
-}
-
-const choicesOf = (approval: ApprovalRequest): ReadonlyArray<Choice> => {
-  if (approval.kind === "question")
-    return (quickQuestion(approval)?.choices ?? [])
-      .slice(0, 2)
-      .map((text) => ({ label: text, reply: { kind: "answer", text } }));
-
-  return approvalDetail(approval)?.tooLong === true
-    ? []
-    : [
-        { label: "Approve", reply: { kind: "approve" } },
-        { label: "Always here", reply: { kind: "always" } },
-      ];
-};
 
 /** This request's answer, from Home's store keyed by the request (17-11, 18-1). */
 const useAnswer = (row: SessionRow, approval: ApprovalRequest | null, send: Send) => {
@@ -116,6 +99,7 @@ const Permission = ({
           {wantsDetail(detail?.text ?? approval.title)}
         </Text>
       </View>
+      <HiddenNote note={detail?.note ?? null} />
       <View style={styles.buttons}>
         {choices.map((choice, index) => (
           <Pressable

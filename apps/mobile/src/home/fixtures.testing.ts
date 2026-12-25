@@ -25,7 +25,12 @@ export const NOW = Date.parse(AT);
 
 export const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-export const workspace = (id: string, name = id, missing = false) =>
+export const workspace = (
+  id: string,
+  name = id,
+  missing = false,
+  placed: { readonly position?: number; readonly hidden?: boolean } = {}
+) =>
   new Workspace({
     id: WorkspaceId.make(id),
     path: `/code/${name}`,
@@ -35,6 +40,7 @@ export const workspace = (id: string, name = id, missing = false) =>
     hidden: false,
     missing,
     registeredAt: AT,
+    ...placed,
   });
 
 export interface SessionInput {
@@ -96,8 +102,29 @@ export const commandApproval = (
     kind,
     title: command,
     detail: command,
+    ...(kind === "command" ? { commandText: command } : undefined),
+    textExact: true,
     options: [],
     openedAt,
+  });
+
+/** An agent's Send to a Remote Origin, waiting for its Origin Approval; a POST is a write. */
+export const originApproval = (sessionId: string, id: string, method: "GET" | "POST") =>
+  new ApprovalRequest({
+    id: RequestId.make(id),
+    sessionId: SessionId.make(sessionId),
+    turnId: TurnId.make(`${sessionId}-t1`),
+    kind: "tool",
+    title: `${method} /v1/items`,
+    detail: `${method} /v1/items`,
+    options: [],
+    openedAt: AT,
+    origin: {
+      origin: "https://api.example.com",
+      method,
+      path: "/v1/items",
+      write: method === "POST",
+    },
   });
 
 /** A Secret Request: the agent's label as its title, its reason as the detail. */

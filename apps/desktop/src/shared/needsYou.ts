@@ -16,6 +16,8 @@ export interface NeedsYouRequest {
   readonly detail: string | null;
   /** A question's numbered answers. */
   readonly options: ReadonlyArray<string>;
+  /** Its title and detail are all it asks, so a notification may offer Approve (V-542). */
+  readonly whole?: boolean;
 }
 
 /** A session waiting on the user, on any Host. */

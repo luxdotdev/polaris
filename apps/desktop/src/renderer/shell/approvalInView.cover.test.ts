@@ -3,7 +3,7 @@ import "../test/dom.testing.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { APPROVAL_PART, APPROVAL_VIEWPORT, writeSeen } from "./approvalInView.ts";
 
-const OWN = ["visibilityState", "hasFocus", "elementFromPoint"] as const;
+const OWN = ["visibilityState", "hasFocus", "elementFromPoint", "elementsFromPoint"] as const;
 
 const saved = new Map(OWN.map((name) => [name, Object.getOwnPropertyDescriptor(document, name)]));
 
@@ -18,6 +18,19 @@ let card: HTMLElement;
 let cover: HTMLElement;
 
 let coverAt: (x: number, y: number) => boolean;
+
+/** The page paints the cover under the card, as a sibling behind it is. */
+let behind: boolean;
+
+const within = (element: Element, x: number, y: number) => {
+  const r = element.getBoundingClientRect();
+
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+};
+
+/** As Chromium hit-tests: not an inert element, nor one an important rule takes events from. */
+const hittable = () =>
+  cover.closest("[inert]") === null && cover.style.getPropertyPriority("pointer-events") === "";
 
 beforeEach(() => {
   const viewport = document.createElement("div");
@@ -42,6 +55,7 @@ beforeEach(() => {
   cover = document.createElement("div");
   document.body.append(viewport, cover);
   coverAt = () => false;
+  behind = false;
 
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
   Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true });
@@ -49,6 +63,14 @@ beforeEach(() => {
     configurable: true,
     value: (x: number, y: number) =>
       coverAt(x, y) ? cover : card.querySelector(`[${APPROVAL_PART}="statement"]`),
+  });
+  Object.defineProperty(document, "elementsFromPoint", {
+    configurable: true,
+    value: (x: number, y: number) => {
+      const over = hittable() && within(cover, x, y) ? [cover] : [];
+
+      return behind ? [card, ...over] : [...over, card];
+    },
   });
 });
 
@@ -70,22 +92,92 @@ test("a cover over the statement between its centre and corners hides it", () =>
   expect(writeSeen(card)).toBe(false);
 });
 
-test.each(["tooltip", "popover"])(
-  "a %s layer over the statement that takes no pointer events hides it",
-  (slot) => {
-    cover.dataset["slot"] = `${slot}-content`;
-    cover.getBoundingClientRect = box(40, 140, 80, 30);
+// 6 by 6 px between two probes, with no pointer events and no known slot or role.
+const small = () => {
+  cover.style.pointerEvents = "none";
+  cover.getBoundingClientRect = box(45, 145, 6, 6);
+};
 
-    expect(writeSeen(card)).toBe(false);
-  }
-);
+test("anything drawn over the statement hides it, however small and whatever it is", () => {
+  small();
+  cover.style.backgroundColor = "rgb(20, 20, 20)";
+
+  expect(writeSeen(card)).toBe(false);
+});
+
+test.each([
+  ["is inert", () => cover.setAttribute("inert", "")],
+  [
+    "sits in an inert part",
+    () => {
+      const leaving = document.createElement("div");
+
+      leaving.setAttribute("inert", "");
+      cover.replaceWith(leaving);
+      leaving.append(cover);
+    },
+  ],
+  [
+    "has pointer events off, important",
+    () => cover.style.setProperty("pointer-events", "none", "important"),
+  ],
+] as const)("a cover that %s hides the statement (V-533)", (_case, dress) => {
+  cover.getBoundingClientRect = box(45, 145, 6, 6);
+  cover.style.backgroundColor = "rgb(20, 20, 20)";
+  dress();
+
+  expect(writeSeen(card)).toBe(false);
+});
+
+test("text drawn over the Run row hides it", () => {
+  cover.getBoundingClientRect = box(10, 330, 40, 12);
+  cover.textContent = "Saved";
+
+  expect(writeSeen(card)).toBe(false);
+});
+
+// The card's round corner shows what is behind it: the probes there used to refuse every card.
+test("what lies over the Run row's padding alone doesn't hide it", () => {
+  const run = card.querySelector<HTMLElement>(`[${APPROVAL_PART}="run"]`);
+
+  if (run === null) throw new Error("no Run row");
+  run.style.padding = "12px 18px";
+  coverAt = (x, y) => x < 10 && y > 350;
+
+  expect(writeSeen(card)).toBe(true);
+});
+
+test.each([
+  ["draws nothing", (): void => undefined],
+  [
+    "is invisible",
+    () => {
+      cover.style.backgroundColor = "rgb(20, 20, 20)";
+      cover.style.visibility = "hidden";
+    },
+  ],
+  [
+    "is painted behind the card",
+    () => {
+      cover.style.backgroundColor = "rgb(20, 20, 20)";
+      behind = true;
+    },
+  ],
+] as const)("an element over the statement that %s doesn't hide it", (_case, dress) => {
+  small();
+  dress();
+
+  expect(writeSeen(card)).toBe(true);
+});
 
 test("a layer elsewhere on the page, or the dialog the card sits in, doesn't", () => {
   cover.setAttribute("role", "dialog");
+  cover.style.backgroundColor = "rgb(20, 20, 20)";
   cover.getBoundingClientRect = box(0, 400, 600, 100);
   const host = document.createElement("div");
 
   host.setAttribute("role", "dialog");
+  host.style.backgroundColor = "rgb(20, 20, 20)";
   host.getBoundingClientRect = box(0, 0, 600, 600);
   document.body.append(host);
   host.append(card.parentElement ?? card);

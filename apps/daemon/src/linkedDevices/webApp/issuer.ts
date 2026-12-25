@@ -4,6 +4,7 @@ import {
   type SignedWebAppHostRegistration,
   WEB_APP_MAX_BROWSERS,
   WEB_APP_RECOVERY_LIFETIME_S,
+  WEB_APP_STATEMENT_LIFETIME_S,
   WebAppRecoveryChallenge,
   WebAppRecoveryApproval,
   webAppRecoveryMessage,
@@ -208,19 +209,91 @@ const poll = async (endpoint: Endpoint, signal: AbortSignal, etag: string | null
   return { etag: response.headers.get("etag"), feed };
 };
 
+/** The clock and timers the poll runs on; its model steps its own. */
+export interface PollClock {
+  readonly now: () => number;
+  /** Runs `run` after `ms`; the result cancels it. */
+  readonly after: (run: () => void, ms: number) => () => void;
+}
+
+const systemClock: PollClock = {
+  now: () => Date.now(),
+  after: (run, ms) => {
+    const timer = setTimeout(run, ms);
+
+    return () => clearTimeout(timer);
+  },
+};
+
+/** How long the last answer from the Account Server admits browsers: one statement's life (ADR 0148). */
+export const ISSUER_SILENCE_MS = WEB_APP_STATEMENT_LIFETIME_S * 1000;
+
+/**
+ * Whether the Account Server has answered within `ISSUER_SILENCE_MS`; building it counts as an
+ * answer. `lapsed` runs once per silence. The timer can stop while the Host sleeps, so `fresh`
+ * reads the clock.
+ */
+const issuerContact = (clock: PollClock, signal: AbortSignal, lapsed: () => void) => {
+  let last = 0;
+  let quiet = false;
+  let cancel = () => {};
+
+  const lapse = () => {
+    if (quiet || signal.aborted) return;
+    quiet = true;
+    cancel();
+    lapsed();
+  };
+
+  const answered = () => {
+    cancel();
+
+    if (signal.aborted) return;
+    last = clock.now();
+    quiet = false;
+    cancel = clock.after(lapse, ISSUER_SILENCE_MS);
+  };
+
+  answered();
+  signal.addEventListener(
+    "abort",
+    function cancelLapse() {
+      cancel();
+    },
+    { once: true }
+  );
+
+  return {
+    answered,
+    fresh: () => {
+      if (clock.now() - last >= ISSUER_SILENCE_MS) lapse();
+
+      return !quiet;
+    },
+  };
+};
+
 /** One outstanding request. The signal also fences a late answer after disable or a change of Account. */
 export const watchIssuer = (
   endpoint: Endpoint,
   signal: AbortSignal,
   apply: (feed: WebAppHostFeed | null) => void,
-  gone: () => void
+  gone: () => void,
+  lapsed: () => void,
+  clock: PollClock = systemClock
 ) => {
   let etag: string | null = null;
   let backoff = 1000;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel = () => {};
+
+  // The browsers were dropped, so the next answer must list them again, not say "unchanged".
+  const contact = issuerContact(clock, signal, () => {
+    etag = null;
+    lapsed();
+  });
 
   const next = async () => {
-    const started = Date.now();
+    const started = clock.now();
 
     try {
       const answer = await poll(endpoint, signal, etag);
@@ -233,14 +306,22 @@ export const watchIssuer = (
         return;
       }
 
+      // A lapse during this request dropped the browsers: ask again for the whole list.
+      if (answer.feed === null && etag === null) {
+        cancel = clock.after(next, 0);
+
+        return;
+      }
+
+      contact.answered();
       apply(answer.feed);
       etag = answer.etag;
       backoff = 1000;
       // A server that ignores wait or If-None-Match must not turn this into a busy loop.
-      timer = setTimeout(next, Math.max(0, 1000 - (Date.now() - started)));
+      cancel = clock.after(next, Math.max(0, 1000 - (clock.now() - started)));
     } catch {
       if (signal.aborted) return;
-      timer = setTimeout(next, backoff);
+      cancel = clock.after(next, backoff);
       backoff = Math.min(60_000, backoff * 2);
     }
   };
@@ -248,9 +329,11 @@ export const watchIssuer = (
   signal.addEventListener(
     "abort",
     function cancelPoll() {
-      clearTimeout(timer);
+      cancel();
     },
     { once: true }
   );
   void next();
+
+  return contact;
 };

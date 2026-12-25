@@ -241,3 +241,48 @@ export const findingNow = Effect.flatMap(EventStore, (store) =>
     (summary) => summary?.findings[0]
   )
 );
+
+const BALLAST = 26;
+
+/** Two sessions in `cwd` fill about 7.3 MiB of its book, each inside its share of it (V-402). */
+export const ballast = Effect.fnUntraced(function* (
+  workspaceId: WorkspaceId,
+  cwd: string,
+  worktreeId: WorktreeId | null = null
+) {
+  const store = yield* EventStore;
+  const text = "\u0001".repeat(8000);
+
+  for (const id of [SessionId.make("ballast-one"), SessionId.make("ballast-two")]) {
+    yield* store.commit({
+      commandId: null,
+      decide: () =>
+        Effect.succeed([
+          DomainEvent.cases.SessionCreated.make({
+            session: fixtureSession(id, workspaceId, "codex", null, { cwd, worktreeId }),
+          }),
+        ]),
+    });
+    yield* start(id);
+
+    for (let n = 0; n < BALLAST; n += 1) {
+      const heavy = {
+        ...draft(`${id} ${n}`, "low", `src/${id}-${n}.ts`),
+        description: text,
+        attackScenario: text,
+        suggestedFix: text,
+      };
+
+      yield* as(
+        id,
+        VulnerabilityCommand.Record({
+          draft: heavy,
+          fingerprints: fingerprintsOf(heavy, null),
+          known: null,
+        })
+      );
+    }
+
+    yield* finish(id);
+  }
+});

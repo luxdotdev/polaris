@@ -5,8 +5,9 @@
  */
 import type { HostInfo } from "@polaris/protocol";
 import { Data, Effect, Exit, Scope, Stream } from "effect";
+import type { ApprovalRef, ApprovalResponse } from "./approvals.ts";
 import {
-  type ApprovalResponse,
+  type InterruptOptions,
   openPolaris,
   type Polaris,
   type PolarisOptions,
@@ -43,10 +44,10 @@ export interface PolarisClient {
   respondToApproval(
     hostId: string,
     sessionId: string,
-    requestId: string,
+    approval: ApprovalRef,
     response: ApprovalResponse
   ): Promise<void>;
-  interrupt(hostId: string, sessionId: string): Promise<void>;
+  interrupt(hostId: string, sessionId: string, options?: InterruptOptions): Promise<void>;
   continue(hostId: string, sessionId: string): Promise<void>;
   /** Resolves with the new session's id. */
   startSession(hostId: string, input: StartSessionInput): Promise<string>;
@@ -69,9 +70,10 @@ export const promiseClient = (polaris: Polaris, scope: Scope.Closeable): Polaris
     Stream.toAsyncIterable(polaris.subscribeSession(hostId, sessionId, options)),
   sendTurn: (hostId, sessionId, prompt, options) =>
     Effect.runPromise(polaris.sendTurn(hostId, sessionId, prompt, options)),
-  respondToApproval: (hostId, sessionId, requestId, response) =>
-    Effect.runPromise(polaris.respondToApproval(hostId, sessionId, requestId, response)),
-  interrupt: (hostId, sessionId) => Effect.runPromise(polaris.interrupt(hostId, sessionId)),
+  respondToApproval: (hostId, sessionId, approval, response) =>
+    Effect.runPromise(polaris.respondToApproval(hostId, sessionId, approval, response)),
+  interrupt: (hostId, sessionId, options) =>
+    Effect.runPromise(polaris.interrupt(hostId, sessionId, options)),
   continue: (hostId, sessionId) => Effect.runPromise(polaris.continue(hostId, sessionId)),
   startSession: (hostId, input) => Effect.runPromise(polaris.startSession(hostId, input)),
   transcribe: (hostId, audio) =>

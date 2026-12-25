@@ -75,11 +75,11 @@ const registerWorkspace = Effect.gen(function* () {
 });
 
 /** A session whose first Turn completed; returns that Turn's id. */
-const idleSession = (workspace: Workspace) =>
+const idleSession = (workspace: Workspace, id = sessionId) =>
   Effect.gen(function* () {
     yield* dispatch(
       Command.cases.StartSession.make({
-        sessionId,
+        sessionId: id,
         workspaceId: workspace.id,
         harness: "claude",
         placement: SessionPlacement.cases.InPlace.make({}),
@@ -93,11 +93,11 @@ const idleSession = (workspace: Workspace) =>
 
     const model = yield* waitFor(
       (m) =>
-        m.sessions.get(sessionId)?.session.state === "idle" &&
-        m.sessions.get(sessionId)?.turns[0]?.checkpointAfter != null
+        m.sessions.get(id)?.session.state === "idle" &&
+        m.sessions.get(id)?.turns[0]?.checkpointAfter != null
     );
 
-    return model.sessions.get(sessionId)!.turns[0]!.id;
+    return model.sessions.get(id)!.turns[0]!.id;
   });
 
 const lines = (turnId: TurnId, start: number, end: number, side: "new" | "old" = "new") =>
@@ -209,6 +209,50 @@ describe("Comments (ADR 0113)", () => {
       [CommentId.make("c-ana"), ana],
       [CommentId.make("c-owner"), OWNER],
     ]);
+  });
+
+  test("V-424: two sessions may use one Comment id, and neither's changes touch the other's", async () => {
+    const layer = setup();
+    const other = SessionId.make("s-other");
+    const commentId = CommentId.make("c-1");
+
+    const edit = (id: SessionId, body: string) =>
+      dispatch(Command.cases.EditComment.make({ sessionId: id, commentId, body }));
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        const workspace = yield* registerWorkspace;
+        const first = yield* idleSession(workspace);
+        const second = yield* idleSession(workspace, other);
+
+        const addTo = (id: SessionId, turnId: TurnId) =>
+          Command.cases.AddComment.make({
+            sessionId: id,
+            commentId,
+            anchor: lines(turnId, 1, 1),
+            body: "Mine",
+          });
+
+        yield* dispatch(addTo(sessionId, first));
+        yield* dispatch(addTo(other, second));
+        expect(yield* rejection(addTo(other, second))).toBe("Comment c-1 already exists");
+        yield* edit(other, "Edited in the second");
+        yield* edit(sessionId, "Edited in the first");
+      })
+    );
+
+    // A restart loads both from the comments table.
+    const model = await run(
+      layer,
+      Effect.flatMap(EventStore, (store) => store.model)
+    );
+
+    const bodies = (id: SessionId) =>
+      [...commentsOf(model.sessions.get(id)!).values()].map((c) => c.body);
+
+    expect(bodies(sessionId)).toEqual(["Edited in the first"]);
+    expect(bodies(other)).toEqual(["Edited in the second"]);
   });
 
   test("a Client without actor.teammate reads a Teammate's Comment as a Client's; one without session.comments gets none", async () => {

@@ -33,14 +33,14 @@ import {
 } from "../constellation/taskSources.ts";
 import { initialRecord } from "../constellation/initialRecord.ts";
 import { releasedToUser } from "./releasedQuestions.ts";
-import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
+import { attemptData, declaredTaskData, graphData, graphStateData } from "../constellation/data.ts";
 import { queueLeadNotification } from "../constellation/delivery/leadDigest.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { reviewSources, settlementSources } from "../constellation/logbookSources.ts";
-import { answerNotificationSources, operatorSources } from "./operatorSources.ts";
+import { answerNotificationSources, operatorSources, withOutcome } from "./operatorSources.ts";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
 import { inspectionPatch } from "./inspectionPatch.ts";
 
@@ -250,7 +250,7 @@ export const foldConstellation = (
   ConstellationEvent.match(event, {
     ConstellationStarted: () => {},
     ConstellationStateChanged: (e) => {
-      graph = new Constellation({ ...graphData(graph), state: e.state });
+      graph = new Constellation(graphStateData(graph, e.state, e.by));
     },
     LeadHandoverRequested: (e) => {
       next = { ...next, handoverRequest: e };
@@ -328,6 +328,8 @@ export const foldConstellation = (
       graph = new Constellation({
         ...graphData(graph),
         attempts: replace(graph.attempts, started),
+        pausedStarts:
+          graph.state === "paused" ? [...(graph.pausedStarts ?? []), started.id] : undefined,
       });
     },
     AttemptProgressed: (e) => {
@@ -421,6 +423,7 @@ export const foldConstellation = (
       next = { ...next, stale };
     },
     AttemptAccepted: (e) => {
+      next = withOutcome(next, e.attemptId, planSources(graph, e.by));
       graph = new Constellation({
         ...graphData(graph),
         attempts: patchAttempt(next, e, {
@@ -439,10 +442,7 @@ export const foldConstellation = (
       });
     },
     AttemptRejected: (e) => {
-      next = {
-        ...next,
-        outcomeSources: new Map(next.outcomeSources).set(e.attemptId, reviewSources(record, e)),
-      };
+      next = withOutcome(next, e.attemptId, reviewSources(record, e));
       graph = new Constellation({
         ...graphData(graph),
         attempts: patchAttempt(next, e, {
@@ -502,10 +502,7 @@ export const foldConstellation = (
       });
     },
     AttemptSettled: (e) => {
-      next = {
-        ...next,
-        outcomeSources: new Map(next.outcomeSources).set(e.attemptId, settlementSources(graph, e)),
-      };
+      next = withOutcome(next, e.attemptId, settlementSources(graph, e));
 
       if (e.reason === "stopped by handover")
         next = { ...next, handoverStopped: new Set([...next.handoverStopped, e.attemptId]) };

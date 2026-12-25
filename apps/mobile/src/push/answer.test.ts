@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ApprovalDecision, Command, LinkedDeviceId, RequestId, SessionId } from "@polaris/protocol";
+import { Result } from "effect";
+import { commandApproval, originApproval } from "../home/fixtures.testing.ts";
 import {
-  answerOf,
+  answerTo,
+  askedOf,
   browserUnlinkOf,
   DEFAULT_ACTION,
   PUSH_CATEGORIES,
@@ -16,8 +19,16 @@ const approval = {
 const respond = (
   actionIdentifier: string,
   userInfo: ReadonlyArray<unknown> = [approval],
-  category: string | null = "approval"
-) => answerOf({ actionIdentifier, category, userInfo });
+  category: string | null = "approval",
+  body: string | null = "git push"
+) => askedOf({ actionIdentifier, category, body, userInfo });
+
+/** What an action sends once its Host says the request is a command. */
+const sent = (actionIdentifier: string, category = "approval") => {
+  const asked = respond(actionIdentifier, [approval], category);
+
+  return asked && Result.getOrThrow(answerTo(asked, commandApproval("s1", "r1", "git push")));
+};
 
 describe("the approval category", () => {
   test("offers Approve, Always here and Deny, Deny destructive, each behind authentication", () => {
@@ -44,7 +55,7 @@ describe("answers from a notification", () => {
     [PushAction.always, ApprovalDecision.cases.Allow.make({ remember: true })],
     [PushAction.deny, ApprovalDecision.cases.Deny.make({ reason: null })],
   ])("%s answers the request on its Host", (action, decision) => {
-    const answer = respond(action);
+    const answer = sent(action);
 
     expect(answer?.hostId).toBe("h1");
     expect(answer?.dispatch.command).toEqual(
@@ -57,9 +68,35 @@ describe("answers from a notification", () => {
   });
 
   test("the same request answered twice is one command", () => {
-    expect(respond(PushAction.approve)?.dispatch.commandId).toBe(
-      respond(PushAction.deny)?.dispatch.commandId
+    expect(sent(PushAction.approve)?.dispatch.commandId).toBe(
+      sent(PushAction.deny)?.dispatch.commandId
     );
+  });
+
+  test.each([
+    ["POST", "reads-and-writes"],
+    ["GET", "reads"],
+  ] as const)(
+    "Approve of a %s names %s and remembers nothing (ENG-1628)",
+    (method, originScope) => {
+      const asked = respond(PushAction.approve, [approval], "approval-once", `${method} /v1/items`);
+
+      if (asked === null) throw new Error("Approve answers");
+      expect(Result.getOrThrow(answerTo(asked, originApproval("s1", "r1", method)))).toMatchObject({
+        dispatch: {
+          command: {
+            decision: ApprovalDecision.cases.Allow.make({ remember: false, originScope }),
+          },
+        },
+      });
+    }
+  );
+
+  test("Always here on an origin, from an older Daemon's push, is left to the app", () => {
+    const asked = respond(PushAction.always, [approval], "approval", "GET /v1/items");
+
+    if (asked === null) throw new Error("Always here asks");
+    expect(answerTo(asked, originApproval("s1", "r1", "GET"))).toEqual(Result.fail("in-app"));
   });
 
   test("the target is found in the push payload when data doesn't carry it", () => {
@@ -89,6 +126,7 @@ describe("opening a notification", () => {
     routeOf({
       actionIdentifier: action,
       category: "question",
+      body: "Which base?",
       userInfo: [{ polaris: { ...approval.polaris, ...polaris } }],
     });
 
@@ -121,15 +159,15 @@ describe("opening a notification", () => {
   });
 });
 
-test("P9-10: attach notification offers and accepts only one-time approval or denial", () => {
+test("P9-10: the approval-once category offers and accepts only one-time approval or denial", () => {
   expect(
     PUSH_CATEGORIES.find((c) => c.identifier === "approval-once")?.actions.map((a) => a.identifier)
   ).toEqual([PushAction.approve, PushAction.deny]);
   expect(respond(PushAction.always, [approval], "approval-once")).toBeNull();
-  expect(respond(PushAction.approve, [approval], "approval-once")?.dispatch.command).toMatchObject({
+  expect(sent(PushAction.approve, "approval-once")?.dispatch.command).toMatchObject({
     decision: ApprovalDecision.cases.Allow.make({ remember: false }),
   });
-  expect(respond(PushAction.deny, [approval], "approval-once")?.dispatch.command).toMatchObject({
+  expect(sent(PushAction.deny, "approval-once")?.dispatch.command).toMatchObject({
     decision: ApprovalDecision.cases.Deny.make({ reason: null }),
   });
 });
@@ -146,6 +184,7 @@ describe("a new Web App browser", () => {
   const response = {
     actionIdentifier: PushAction.unlink,
     category: "web-app-access",
+    body: "Safari signed in",
     userInfo: [{}, { polaris: target }],
   };
 
@@ -174,7 +213,7 @@ describe("a new Web App browser", () => {
       hostId: "mac",
       deviceId: LinkedDeviceId.make("safari"),
     });
-    expect(answerOf(response)).toBeNull();
+    expect(askedOf(response)).toBeNull();
     expect(routeOf(response)).toBeNull();
   });
   test.each([DEFAULT_ACTION, PushAction.devices])(

@@ -26,7 +26,7 @@ export const withShell = async (
 
   const oldEnv = {
     HOME: process.env.HOME,
-    POLARIS_SHELL_INTEGRATION_NONCE: process.env.POLARIS_SHELL_INTEGRATION_NONCE,
+    POLARIS_SHELL_NONCE_FILE: process.env.POLARIS_SHELL_NONCE_FILE,
     ZDOTDIR: process.env.ZDOTDIR,
     XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
     XDG_DATA_HOME: process.env.XDG_DATA_HOME,
@@ -40,7 +40,7 @@ export const withShell = async (
     mkdirSync(nextRc, { recursive: true });
     Object.assign(process.env, {
       HOME: home,
-      POLARIS_SHELL_INTEGRATION_NONCE: "inherited-fixture",
+      POLARIS_SHELL_NONCE_FILE: "/inherited-fixture",
       ZDOTDIR: rc,
       XDG_CONFIG_HOME: home,
       XDG_DATA_HOME: home,

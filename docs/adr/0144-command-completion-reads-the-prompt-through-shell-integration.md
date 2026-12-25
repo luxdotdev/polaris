@@ -68,13 +68,14 @@ OSC 7 cwd report and OSC 6973 buffer report. The Desktop App compares the suffix
 nonce from the Daemon, not one learned from the PTY. Plain program output and remote shells
 cannot authorize Host generators by printing unauthenticated marks or reports.
 
-The zsh and Bash shims copy the startup environment variable into a non-exported variable and
-unset the original before sourcing user rc files. Fish runs its init command after configuration,
-so its nonce is in a per-Terminal `0600` file inside the Daemon's `0700` integration directory,
-not in its environment or command line. The Fish shim removes the file immediately after reading
-it; Daemon cleanup also removes an unread file when the Terminal ends. The nonce protects against
-output forgery, not arbitrary code inside the login shell or same-user access to its process or
-Daemon state.
+The nonce reaches zsh, Bash and Fish in a per-Terminal `0600` file inside the Daemon's `0700`
+integration directory, never in an environment or command line. The shell's environment names the
+file. The shim reads it into a non-exported variable, removes it and unsets the name: zsh and Bash
+before they source user rc files, Fish in its init command after configuration. Daemon cleanup also
+removes an unread file when the Terminal ends. One stays unread when the shim never runs, as when
+`/etc/zshenv` sets ZDOTDIR: children then inherit the file's name, but not the nonce (V-169). The
+nonce protects against output forgery, not arbitrary code inside the login shell or same-user access
+to its process or Daemon state.
 
 A Host generator requires a cwd from an authenticated OSC 7 in the startup or post-command
 prompt window. An authenticated `133;C` clears both the previous cwd and any pending report.
@@ -90,14 +91,20 @@ unknown.
 Authorship restarts only when the user's own keys empty a prompt that began at an authenticated
 `133;B`, and a restart is the only way a line reaches "" with credit. On a line the user wrote, a
 tracked key such as Ctrl+U, Ctrl+W, Alt+Backspace, Backspace or Delete must take the line to "";
-Ctrl+W and Alt+Backspace erase whitespace alone, as the shells do. On a line whose author is
+Ctrl+W and Alt+Backspace erase whitespace alone, as the shells do. They count only on text every
+shell erases whole (one word of letters and digits, at most one other character after it, then
+spaces), because some keep `foo/` of `foo/bar`; on other text the shell's own buffer report must
+show the empty line (V-185). So in Bash and Fish, which send no report, erasing a lone `foo/bar`
+that way stops Host generators until the next prompt or a Ctrl+U that empties the line. On a line whose author is
 unknown only Ctrl+U counts, since output may have repainted the drawn text a shorter key acts on.
 The prompt is then fresh again, so clearing a recalled line and typing re-enables Host generators.
 Keys typed after the clearing key, which the shell may not have echoed yet, replay from the empty
 line; keys before it, accepts, and keys that change nothing on an empty line do not. Any other
 reading of "" (background output, a shell's word rule that removes more than a word, a widget the
-parser doesn't know) makes the author unknown and drops the tracked keys. Ctrl+C, Ctrl+D, Ctrl+O
-and Enter drop them too, a pending accept included. A prompt that never had an authenticated
+parser doesn't know) makes the author unknown and drops the tracked keys. Enter, Ctrl+C, Ctrl+D
+and every other key that isn't text or a line edit drop them too, a pending accept included. An
+accept's redraw keeps credit across its `133;B` only when the line it shows is the accept's; an
+empty line there is a new prompt (V-192). A prompt that never had an authenticated
 `133;B` does not restart.
 
 A paste never makes a line the user's. Data that reaches the Terminal without a key behind it (a
@@ -119,7 +126,24 @@ A request that reaches something other than the prompt it was meant for is the r
 One that waits in the input queue while a command runs is read by the shell at the next prompt,
 where the expected text no longer matches. One read by a running program arrives as an unknown
 escape sequence. The Desktop App therefore sends a request only at a prompt that announced the
-binding, in a single write.
+binding, in a single write. It also stops for the rest of that prompt after any key that isn't
+text, a line edit, a history step or the shell's own completion, because the key may submit the
+line (Ctrl+O, a CSI-u Enter), start a program that reads the terminal (fzf's Ctrl+T, `bind -x`)
+or take the next byte literally (Ctrl+V) (V-170, V-172). A lone Esc counts too: it may prefix a Meta
+binding (Esc then C is fzf's Alt+C) or enter vi command mode, where some keys wait for a character.
+Tab and Enter then go to the shell until the next announcement. Residual: input from another Client
+and a program started by the shell's own Tab (fzf-tab) look like normal editing from here.
+
+A request that reaches the line editor late or with a stray control byte in it is read to its end
+and dropped or applied whole, so its nonce is never typed on the line: a byte may take 2 seconds
+to arrive in zsh and Bash. Fish 3 still ends a request at a stray byte.
+
+Bash 4.0 to 4.3 reports `133;C` only from a DEBUG trap. There the binding is announced only while
+that trap is Polaris's own (V-171).
+
+Suggestions from a generator are escaped as data. Inside an open `` `...` `` the shell removes the
+backslash before `` ` ``, `$` and `\` once more, so values that hold one of those are not offered
+there (V-184); `$(...)` needs no such rule.
 
 ## Acceptance moved into the shell
 

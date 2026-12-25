@@ -3,7 +3,7 @@ import type { TransactionSQL } from "bun";
 import type { DataValue } from "@polaris/protocol";
 import { bindValues, cursorRead, mysqlRead, knownCredentials, type Active } from "./execution.ts";
 import { decodeResult, type RawResult } from "./values.ts";
-import { identifier, sqlTokens, writeError, type writePlan } from "./writeSql.ts";
+import { identifier, QUERY, sqlTokens, writeError, type writePlan } from "./writeSql.ts";
 import type { WriteInput } from "./writeExecution.ts";
 import type { WriteTable } from "./writeTable.ts";
 import type { LexicalMode } from "./guard.ts";
@@ -113,7 +113,10 @@ export function explicitInsertColumns(
       "Omit database-filled columns from the INSERT column list."
     );
 
-  if (tokens[0]?.word !== "(") return [...columns];
+  // A bracket that opens a query, not a list of columns: every column takes its value from it.
+  const listed = tokens[0]?.word === "(" && tokens[1]?.word !== "(" && !QUERY.has(tokens[1]!.word);
+
+  if (!listed) return [...columns];
   const end = tokens.findIndex((token) => token.word === ")");
   const quote = mode.engine === "postgres" ? '"' : "`";
 

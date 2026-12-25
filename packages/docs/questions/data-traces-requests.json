@@ -44,16 +44,16 @@
     ]
   },
   "what-agents-can-do-with-a-data-source": {
-    "hash": "a86e3338f1167ad0",
+    "hash": "60e5ce8978e093be",
     "questions": [
       "can the agent write to my production database",
       "does the agent see my database password",
       "let the agent read the staging db",
       "turn off writes for agents",
-      "agent asks before every insert",
+      "agent only gets a vague error when its sql fails",
       "why can't i edit my sqlite database",
       "ssh tunnel database treated as remote",
-      "asked to approve the database again"
+      "agent sees redacted instead of the values in a mysql view"
     ]
   },
   "the-query-log-and-schema-changes": {

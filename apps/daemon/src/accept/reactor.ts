@@ -4,7 +4,7 @@
  * `TurnsReverted` records it. Another Agent Session in the same checkout that
  * changed those files refuses it (`shared.ts`), at admission and again here.
  */
-import { type Command, DomainEvent, type Turn } from "@polaris/protocol";
+import { type Command, DomainEvent, harnessTriggered, type Turn } from "@polaris/protocol";
 import { Effect } from "effect";
 import { findRepoRoot, resolveCommit } from "../git/git.ts";
 import { finishingGit, interruptibleGit } from "../git/interrupt.ts";
@@ -72,12 +72,16 @@ const planRevert = (store: Store, command: AcceptTurns) =>
 
         if (root === null || target === null) return null;
         const commits: Array<LaterTurn> = [];
+        let previous = target;
 
         for (const turn of later) {
-          const before = await commitOf(root, turn.checkpointBefore);
+          const own = await commitOf(root, turn.checkpointBefore);
+          // A Turn the Harness started has no before-checkpoint: it goes on from the Turn before it.
+          const before = own ?? (harnessTriggered(turn.trigger) ? previous : null);
           const after = await commitOf(root, turn.checkpointAfter);
 
           if (before !== null && after !== null) commits.push({ before, after });
+          previous = after ?? previous;
         }
 
         return { root, target, commits };

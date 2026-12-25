@@ -1,12 +1,14 @@
 import {
   type Attempt,
   type Constellation,
+  type ConstellationId,
   type ConstellationEvent,
   LoopReading,
   type NotificationItem,
   type SessionId,
   type TaskDefinition,
   type TaskId,
+  TaskSweep,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { ConstellationRecord } from "../store/constellation.ts";
@@ -23,12 +25,25 @@ export const localWorkerSources = (
 /** Only the strings still in the Task's description are retained; identical text keeps its author on edit. */
 export type TaskSources = ReadonlyMap<TaskId, ReadonlyMap<string, TextSources>>;
 
+/** A review Task's scope, and each pair's part of it. */
+const sweepScopes = (sweep: TaskSweep | null) =>
+  sweep === null
+    ? []
+    : TaskSweep.match(sweep, {
+        Paired: ({ scope, pairs }) => [
+          scope,
+          ...pairs.flatMap((pair) => (pair.scope === undefined ? [] : [pair.scope])),
+        ],
+        Pair: ({ scope }) => [scope],
+      });
+
 const description = (task: TaskDefinition) => [
   task.title,
   task.brief,
   ...task.criteria,
   ...task.area,
   ...(task.group === null ? [] : [task.group]),
+  ...sweepScopes(task.sweep),
 ];
 
 export const combinedSources = (sources: ReadonlyArray<TextSources>): TextSources =>
@@ -130,7 +145,8 @@ export const foldLoopSources = (
 /** The authors of the commands a Loop's Lead update quotes: its condition and two readings. */
 export const loopNotificationSources = (
   record: ConstellationRecord,
-  item: Extract<NotificationItem, { _tag: "Loop" }>
+  item: Extract<NotificationItem, { _tag: "Loop" }>,
+  constellations?: ReadonlyMap<ConstellationId, ConstellationRecord>
 ): TextSources => {
   const loop = loopOf(record.graph, item.taskId);
 
@@ -147,5 +163,17 @@ export const loopNotificationSources = (
 
   const quoted = "command" in loop.until ? [loop.until.command, ...read] : read;
 
-  return combinedSources(quoted.map((command) => commands?.get(command)));
+  // An exit line names each other Constellation whose Lead dismissed a record.
+  const reading = loop.rounds.find((r) => r.round === item.round)?.reading;
+
+  const named =
+    item.outcome === "exited" && reading != null && LoopReading.guards.Count(reading)
+      ? (reading.leadDismissed ?? []).flatMap(({ by }) => {
+          const other = by === undefined ? undefined : constellations?.get(by);
+
+          return other === undefined ? [] : [other.nameSources];
+        })
+      : [];
+
+  return combinedSources([...quoted.map((command) => commands?.get(command)), ...named]);
 };

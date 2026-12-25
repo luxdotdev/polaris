@@ -330,7 +330,7 @@ export const dataTools = (sessionId: SessionId, sessions: SessionTools): BoundTo
     ),
     make(
       "query",
-      "Run one SQL statement in a read-only transaction with a 30 s timeout. Binds params; limit defaults to 200 and cannot exceed 200. Remote sources need the user's approval. MySQL SHOW/DESCRIBE/EXPLAIN are refused; use describe for metadata.",
+      "Run one read-only SQL statement with a 30 s timeout. Binds params; limit defaults to 200. Remote sources need the user's approval. Catalog reads show only schema facts. MySQL supports basic SHOW TABLES, SHOW COLUMNS and DESCRIBE, but not EXPLAIN.",
       QueryInput,
       (input, data, started) =>
         withSource(data, input.source, (source) =>

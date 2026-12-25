@@ -4,7 +4,12 @@
  * either goes through RespondToApproval and settles both.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
-import type { ApprovalDecision, ApprovalRequest, OriginApproval } from "@polaris/protocol";
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  neededScope,
+  type OriginApproval,
+} from "@polaris/protocol";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import { decide as send } from "../../needs-you/respond.ts";
 import {
@@ -14,15 +19,16 @@ import {
   ApprovalWell,
 } from "../../data/approval/ApprovalAnatomy.tsx";
 import {
+  allowOnce,
+  approveLabel,
   setOriginApprovalScope,
   useDecidedHere,
   useOriginApprovalScope,
 } from "../../data/approval/decide.ts";
-import { denyDecision, rememberedOn } from "../../data/approval/model.ts";
+import { denyDecision, rememberedOn, TEAMMATE_REMEMBERED } from "../../data/approval/model.ts";
 import {
   approveOrigin,
   byLine,
-  neededScope,
   ORIGIN_SETTLED,
   originBody,
   originNote,
@@ -40,6 +46,8 @@ export interface OriginApprovalCardProps {
   /** The asking Turn's number, when the view knows it. */
   readonly turn: number | null;
   readonly hostLabel: string;
+  /** The Host is shared with you: only its owner allows more than this request. */
+  readonly theirs: boolean;
 }
 
 export const OriginApprovalCard = ({
@@ -49,6 +57,7 @@ export const OriginApprovalCard = ({
   who,
   turn,
   hostLabel,
+  theirs,
 }: OriginApprovalCardProps) => {
   const key = hostApprovalKey(hostKey, request);
   const scope = useOriginApprovalScope(key, neededScope(target));
@@ -64,19 +73,22 @@ export const OriginApprovalCard = ({
       testId="origin-approval"
       title={originTitle(target)}
       body={originBody(who, target)}
-      remembered={rememberedOn(hostLabel)}
+      remembered={theirs ? TEAMMATE_REMEMBERED : rememberedOn(hostLabel)}
       settled={decided === null ? null : ORIGIN_SETTLED[decided]}
       onDeny={() => decide(denyDecision())}
-      onApprove={() => decide(approveOrigin(scope))}
+      onApprove={() => decide(theirs ? allowOnce(request) : approveOrigin(scope))}
+      {...(theirs ? { approveLabel: approveLabel(request) } : {})}
     >
       <ApprovalWell rows={originRows(target, byLine(who, turn))} testId="origin-approval-target" />
-      <ApprovalScope
-        options={originScopes(target)}
-        value={scope}
-        disabled={decided !== null}
-        onChange={(s) => setOriginApprovalScope(key, s)}
-      />
-      <ApprovalNote>{originNote(target)}</ApprovalNote>
+      {theirs ? null : (
+        <ApprovalScope
+          options={originScopes(target)}
+          value={scope}
+          disabled={decided !== null}
+          onChange={(s) => setOriginApprovalScope(key, s)}
+        />
+      )}
+      <ApprovalNote underWell={theirs}>{originNote(target, theirs)}</ApprovalNote>
     </ApprovalFrame>
   );
 };

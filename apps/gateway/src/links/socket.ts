@@ -5,18 +5,17 @@
  */
 import {
   decodeDataFrame,
+  decodeNonce,
   decodeRelayControl,
   encodeControl,
   encodeDataFrame,
-  fromBase64Url,
   type RelayAddress,
   RelayOp,
-  toBase64Url,
 } from "@polaris/protocol/relay";
 import {
   addressOf,
   proveGatewayKey,
-  proveRelayKey,
+  proveToRelay,
   type RelayIdentity,
 } from "@polaris/protocol/relay/party";
 import { Option, Predicate, Schema } from "effect";
@@ -81,8 +80,7 @@ const authenticate = async (ws: WebSocket, options: DialOptions, nonce: Uint8Arr
   const auth = {
     t: "auth" as const,
     role: "device" as const,
-    key: toBase64Url(options.identity.publicKey),
-    sig: toBase64Url(proveRelayKey(options.identity, nonce, "device")),
+    ...proveToRelay(options.identity, nonce, "device", options.url),
   };
 
   const { gatewayKey } = options;
@@ -143,7 +141,7 @@ const dialOnce = (options: DialOptions): Promise<Attempt> =>
       }
 
       if (message.t === "challenge") {
-        const nonce = Option.getOrNull(fromBase64Url(message.nonce));
+        const nonce = Option.getOrNull(decodeNonce(message.nonce));
 
         if (nonce === null) return ws.close();
         void authenticate(ws, options, nonce);

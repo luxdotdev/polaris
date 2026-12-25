@@ -1,3 +1,5 @@
+import { approvalText, type Asked, hasUnseen, statesRequest } from "./push.ts";
+
 /**
  * A command as a short line (ENG-590): a leading `cd <the session's own directory> &&` goes, since
  * the command already runs there; what still doesn't fit is cut in the middle, keeping both ends.
@@ -40,3 +42,27 @@ export const commandLine = (
   dirs: ReadonlyArray<string>,
   points = LIVE_COMMAND_POINTS
 ): string => middleCut(withoutOwnCd(command.trim(), dirs), points);
+
+/** The takeover can only answer for an unchanged line; the widget also measures the fit. */
+export const showsLiveRequest = (line: string, request: Asked): boolean =>
+  line === approvalText(request) &&
+  statesRequest(request) &&
+  line.length > 0 &&
+  line.length <= LIVE_COMMAND_POINTS &&
+  !hasUnseen(line) &&
+  !line.endsWith("…");
+
+const liveLine = (request: Asked, dirs: ReadonlyArray<string>): string => {
+  if (request.kind !== "command") return request.title;
+
+  if (request.commandText !== undefined) return middleCut(request.commandText, LIVE_COMMAND_POINTS);
+
+  return commandLine(request.title, dirs);
+};
+
+/** A takeover preview and whether the phone can answer the request from it. */
+export const liveRequest = (request: Asked, dirs: ReadonlyArray<string>) => {
+  const line = liveLine(request, dirs);
+
+  return { line, whole: showsLiveRequest(line, request) };
+};

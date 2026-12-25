@@ -13,6 +13,7 @@
  */
 import {
   CONSTELLATION_WITNESSES,
+  CRASH_WITNESSES,
   FEED_WITNESSES,
   FINDINGS,
   MUTANTS,
@@ -217,7 +218,7 @@ run("Data write safety", [
   "--max-steps=60",
 ]);
 
-for (const mutant of ["default", "once", "cards"]) {
+for (const mutant of ["default", "once", "cards", "teammate", "revoke", "earlier"]) {
   const main = `data_approvals_${mutant}_mutant`;
   run(`Data approval ${mutant} regression witness`, ["test", "polaris.qnt", `--main=${main}`]);
   run(
@@ -471,9 +472,10 @@ run("Shares and Comments safety", [
   "witnessNotGranted",
   "witnessTeammateAnswered",
   "witnessTeammateNeedsYou",
+  "witnessQueuedLostAccess",
 ]);
 
-for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert"]) {
+for (const mutant of ["unscoped", "resend", "remember", "commenters", "revert", "stale_role"]) {
   const main = `shares_${mutant}_mutant`;
   run(`Shares ${mutant} regression witness`, ["test", "shares.qnt", `--main=${main}`]);
   run(
@@ -512,7 +514,15 @@ run("Queued Turns safety", [
   "witnessResumed",
 ]);
 
-for (const mutant of ["lifo", "cancel", "keeps", "barred", "interrupt"]) {
+for (const mutant of [
+  "lifo",
+  "cancel",
+  "keeps",
+  "barred",
+  "interrupt",
+  "feedback",
+  "review_edit",
+]) {
   const main = `turn_queue_${mutant}_mutant`;
   run(`Queued Turns ${mutant} regression witness`, ["test", "turn-queue.qnt", `--main=${main}`]);
   run(
@@ -568,7 +578,11 @@ const VULNERABILITY_MUTANTS = [
   "lead_former_sweep",
   "lead_other_loop",
   "loop_own_only",
+  "lead_resumes",
 ];
+
+// A run stops at its first violation; `lead_reopen` needs more than 3000 traces to reach one.
+const VULNERABILITY_MUTANT_SAMPLES = Math.max(Number(samples), 30_000);
 
 for (const mutant of VULNERABILITY_MUTANTS) {
   const main = `vulnerabilities_${mutant}_mutant`;
@@ -584,15 +598,15 @@ for (const mutant of VULNERABILITY_MUTANTS) {
       "vulnerabilities.qnt",
       `--main=${main}`,
       "--invariant=safety",
-      `--max-samples=${samples}`,
+      `--max-samples=${VULNERABILITY_MUTANT_SAMPLES}`,
       "--max-steps=30",
     ],
     true
   );
 }
 
-// Rare violations: the scripted earlierSweepReopensTest and sweepInBetweenReopensTest assert them.
-for (const mutant of ["any_find", "merge_sweep"]) {
+// Rare violations: each mutant's scripted test asserts it.
+for (const mutant of ["any_find", "merge_sweep", "same_chain"]) {
   run(`Vulnerabilities ${mutant} regression witness`, [
     "test",
     "vulnerabilities.qnt",
@@ -747,6 +761,8 @@ simulateWitnessed("review", REVIEW_WITNESSES);
 simulateWitnessed("removal", REMOVAL_WITNESSES);
 
 simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
+
+simulateWitnessed("current", CRASH_WITNESSES, "polaris.qnt", "crashStep");
 
 simulateWitnessed("current", FEED_WITNESSES, "polaris.qnt", "feedStep");
 

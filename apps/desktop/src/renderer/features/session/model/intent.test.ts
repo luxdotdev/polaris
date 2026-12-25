@@ -175,9 +175,17 @@ describe("composer commands", () => {
     expect(submitCommand({ kind: "steer" }, sessionId, { text: " ", attachments: [] })).toBeNull();
   });
 
-  test("esc interrupts only a Turn in flight", () => {
-    expect(interruptCommand(sessionId, "working")).toEqual(Commands.Interrupt({ sessionId }));
-    expect(interruptCommand(sessionId, "completed")).toBeNull();
+  test("esc interrupts only the Turn on screen, by name, while it is in flight", () => {
+    const id = TurnId.make("t7");
+
+    expect(interruptCommand(sessionId, { id, status: "working" })).toEqual(
+      Commands.Interrupt({ sessionId, turnId: id })
+    );
+    expect(interruptCommand(sessionId, { id: null, status: "working" })).toEqual(
+      Commands.Interrupt({ sessionId })
+    );
+    expect(interruptCommand(sessionId, { id, status: "completed" })).toBeNull();
+    expect(interruptCommand(sessionId, null)).toBeNull();
   });
 
   test("rename trims and refuses empty titles", () => {

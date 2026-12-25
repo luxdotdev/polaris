@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import type { SharedSessionView, ShareView } from "../../../../shared/sharingContract.ts";
+import type {
+  SharedSessionView,
+  ShareLogView,
+  ShareView,
+} from "../../../../shared/sharingContract.ts";
 import {
   inviteFrom,
   expiresAtFor,
   initialsOf,
+  logLine,
   ownerGroups,
   shareLine,
   shareLog,
   shareRefusal,
+  shareTerm,
 } from "./copy.ts";
 
 const NOW = Date.parse("2026-11-16T15:00:00.000Z");
@@ -60,6 +66,13 @@ describe("sharing copy", () => {
     );
   });
 
+  test("beside its role control, a Share's line leaves the role out and still says it waits", () => {
+    expect(shareTerm(share({}), NOW)).toBe("Invited · lapses Nov 22");
+    expect(
+      shareTerm(share({ log: [{ kind: "accepted", at: "", actor: null, detail: null }] }), NOW)
+    ).toBe("Expires in 6 days");
+  });
+
   test("the default expiry sends null, so the Host's default applies", () => {
     expect(expiresAtFor(7, NOW)).toBeNull();
     expect(expiresAtFor(30, NOW)).toBe(new Date(NOW + 30 * DAY).toISOString());
@@ -76,7 +89,10 @@ describe("sharing copy", () => {
       share({
         id: "sh2",
         person: { login: "jlee", name: "Jordan Lee", avatar: null },
-        log: [{ kind: "revoked", at: "2026-11-10T09:00:00.000Z", actor: "You", detail: null }],
+        log: [
+          { kind: "granted", at: "2026-11-09T09:00:00.000Z", actor: "You", detail: "commenter" },
+          { kind: "revoked", at: "2026-11-10T09:00:00.000Z", actor: "You", detail: null },
+        ],
       }),
     ]);
 
@@ -84,7 +100,29 @@ describe("sharing copy", () => {
       "Alex Rivera joined",
       "You invited Alex Rivera as commenter",
       "You revoked Jordan Lee",
+      "You made Jordan Lee a commenter",
     ]);
+  });
+
+  test("a refused device says why; a name another person chose stays inside its own line", () => {
+    const line = (kind: ShareLogView["kind"], detail: string | null) =>
+      logLine({ kind, at: "", actor: null, detail }, "Maya Chen");
+
+    expect(
+      ["person", "device", "signature", "malformed", "expired"].map((r) =>
+        line("device-refused", r)
+      )
+    ).toEqual([
+      "Polaris refused a device for Maya Chen: it belongs to someone else",
+      "Polaris refused a device for Maya Chen: its sign-in is for another device",
+      "Polaris refused a device for Maya Chen: its sign-in couldn't be verified",
+      "Polaris refused a device for Maya Chen: its sign-in couldn't be read",
+      "Polaris refused a device for Maya Chen: its sign-in had expired",
+    ]);
+    // A reason a newer Host gives still reads as a refusal.
+    expect(line("device-refused", "quarantined")).toBe("Polaris refused a device for Maya Chen");
+    expect(line("device-added", "MacBook Air")).toBe("New device for Maya Chen: MacBook Air");
+    expect(line("device-added", null)).toBe("New device for Maya Chen");
   });
 
   test("initials come from the name, else the login", () => {

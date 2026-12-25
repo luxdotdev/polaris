@@ -7,9 +7,9 @@ import { DevicesAnswer, fetchDevices, type IssuerDevice } from "./issuer.ts";
 import type { Fetch, StatementVerifier, VerifiedStatement } from "./statement.ts";
 import type { StoredShare } from "./store.ts";
 import type { TeammateDevice } from "./connection.ts";
-import type { ShareId } from "@polaris/protocol";
+import { DeviceRefusal, type ShareId } from "@polaris/protocol";
 import type { RelayAddress } from "@polaris/protocol/relay";
-import { Predicate } from "effect";
+import { Option, Predicate, Schema } from "effect";
 
 export interface PollTiming {
   /** Seconds the issuer may hold a poll (the contract's default and maximum is 60). */
@@ -43,6 +43,8 @@ export interface DeviceTableOptions {
   readonly capabilityOf: (id: ShareId) => Promise<string | null>;
   /** The issuer's verified word on the Share's person: the Invite was accepted. */
   readonly onStatement: (id: ShareId, statement: VerifiedStatement) => void;
+  /** The issuer listed a device on a live Share that the Host refused, on every answer that does. */
+  readonly onRefused: (id: ShareId, deviceKey: string, reason: DeviceRefusal) => void;
   /** A poll changed the devices: peers to list, sessions to end, a lapse to wait for. */
   readonly onChange: () => void;
   readonly log: (message: string) => void;
@@ -69,6 +71,9 @@ export interface DeviceTable {
   readonly prune: () => void;
   readonly stop: () => void;
 }
+
+/** What a failed check says of the device; null when the Host couldn't check it at all. */
+const refusalOf = Option.liftPredicate(Schema.is(DeviceRefusal));
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -100,20 +105,28 @@ export const deviceTable = (options: DeviceTableOptions): DeviceTable => {
 
   /** The device as the Share's issuer vouches for it, or null when its statement doesn't. */
   const vouched = async ({ share }: StoredShare, listed: IssuerDevice): Promise<Entry | null> => {
-    const refuse = (why: string) => {
+    const refuse = (why: string, reason: DeviceRefusal | null) => {
       options.log(`refused a device of Share ${share.id}: ${why}`);
+
+      // The Share may have ended while the statement was checked; its log is then closed.
+      if (reason !== null && polls.has(share.id))
+        options.onRefused(share.id, listed.noiseKey, reason);
 
       return null;
     };
 
-    if (listed.personId !== share.person.id) return refuse("it belongs to another person");
+    if (listed.personId !== share.person.id)
+      return refuse("it belongs to another person", "person");
     const statement = await options.verifier.check(share.issuer, listed.statement);
 
-    if (Predicate.isString(statement)) return refuse(`its statement is ${statement}`);
+    if (Predicate.isString(statement))
+      return refuse(`its statement is ${statement}`, Option.getOrNull(refusalOf(statement)));
 
-    if (statement.personId !== share.person.id) return refuse("its statement names another person");
+    if (statement.personId !== share.person.id)
+      return refuse("its statement names another person", "person");
 
-    if (statement.noiseKey !== listed.noiseKey) return refuse("its statement names another device");
+    if (statement.noiseKey !== listed.noiseKey)
+      return refuse("its statement names another device", "device");
     options.onStatement(share.id, statement);
 
     return {

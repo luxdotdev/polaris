@@ -71,8 +71,16 @@ const harnessWait = (session: SessionRecord, turn: Ended) => {
     : null;
 };
 
-/** A wait the worker declared during the Turn that just ended; its next Turn clears it. */
-const declaredWait = (record: ConstellationRecord, attempt: Attempt, turn: Ended) => {
+/**
+ * A wait the worker declared during the Turn that just ended; its next Turn clears it. A Dormant
+ * worker has no Harness for that work to wake, so its wait has already run out (ENG-1172).
+ */
+const declaredWait = (
+  record: ConstellationRecord,
+  attempt: Attempt,
+  session: SessionRecord,
+  turn: Ended
+) => {
   const wait = record.waits.get(attempt.id);
 
   if (wait === undefined || wait.at < turn.startedAt) return null;
@@ -81,7 +89,10 @@ const declaredWait = (record: ConstellationRecord, attempt: Attempt, turn: Ended
   return {
     on: wait.on,
     since: wait.at,
-    until: Math.min(Date.parse(wait.until), at + WAIT_CEILING_MS) + WAIT_GRACE_MS,
+    until:
+      session.session.state === "dormant"
+        ? at
+        : Math.min(Date.parse(wait.until), at + WAIT_CEILING_MS) + WAIT_GRACE_MS,
   };
 };
 
@@ -98,7 +109,7 @@ export const workerWait = (
 
   if (turn === null) return null;
   const harness = harnessWait(session, turn);
-  const declared = declaredWait(record, attempt, turn);
+  const declared = declaredWait(record, attempt, session, turn);
 
   if (harness === null && declared === null) return null;
 

@@ -96,8 +96,10 @@ export const Auth = Schema.Struct({
   role: RelayRole,
   /** The party's Ed25519 public key, base64url. */
   key: Schema.String,
-  /** Ed25519 over `authMessage(nonce, role)`, base64url. */
+  /** Ed25519 over `boundAuthMessage(nonce, role, relay)`, or `authMessage` without `relay`; base64url. */
   sig: Schema.String,
+  /** The origin of the relay this proof is for, as the party dialled it (`relayOrigin`). */
+  relay: Schema.optionalKey(Schema.String),
   /** A host's linked devices; a device sends none. */
   peers: Schema.optionalKey(Schema.Array(RelayAddress)),
   /** A gateway's proof, which lifts the per-address socket cap for this socket. */
@@ -303,14 +305,40 @@ const decoder = new TextDecoder();
 
 const AUTH_CONTEXT = encoder.encode("polaris-relay/1 auth\0");
 
-/** The bytes a party signs to prove its key: a fixed context, the relay's nonce and the role. */
-export const authMessage = (nonce: Uint8Array, role: RelayRole): Uint8Array => {
-  const out = new Uint8Array(AUTH_CONTEXT.byteLength + nonce.byteLength + 1);
-  out.set(AUTH_CONTEXT);
-  out.set(nonce, AUTH_CONTEXT.byteLength);
-  out[out.byteLength - 1] = role === "host" ? 1 : 2;
+const roleByte = (role: RelayRole): number => (role === "host" ? 1 : 2);
 
-  return out;
+/**
+ * The bytes a party signs for a relay that doesn't take bound proofs: a fixed context, the
+ * relay's nonce and the role. Good at any such relay, so `proveToRelay` decides when to use it.
+ */
+export const authMessage = (nonce: Uint8Array, role: RelayRole): Uint8Array =>
+  Uint8Array.from([...AUTH_CONTEXT, ...nonce, roleByte(role)]);
+
+const BOUND_AUTH_CONTEXT = encoder.encode("polaris-relay/1 bound-auth\0");
+
+/** The bytes a party signs for one relay only: `authMessage`'s, then the relay's origin. */
+export const boundAuthMessage = (nonce: Uint8Array, role: RelayRole, origin: string): Uint8Array =>
+  Uint8Array.from([...BOUND_AUTH_CONTEXT, ...nonce, roleByte(role), ...encoder.encode(origin)]);
+
+/**
+ * How the nonce of a relay that takes bound proofs starts. The offer is in the nonce so that a
+ * relay passing it on can't remove it without spoiling the nonce (ADR 0154).
+ */
+export const BOUND_NONCE_PREFIX: Uint8Array = encoder.encode("PLRBIND1");
+
+/** Whether the relay that made `nonce` takes bound proofs. */
+export const asksForBoundProof = (nonce: Uint8Array): boolean =>
+  BOUND_NONCE_PREFIX.every((byte, i) => nonce[i] === byte);
+
+/** A challenge's nonce, or none when it isn't exactly `NONCE_BYTES`: a party signs nothing else. */
+export const decodeNonce = (text: string): Option.Option<Uint8Array> =>
+  Option.filter(fromBase64Url(text), (nonce) => nonce.byteLength === NONCE_BYTES);
+
+/** The origin a party dialled, e.g. `wss://relay.example.com`: lowercase, no default port, no path. */
+export const relayOrigin = (url: string): string => {
+  const { protocol, host } = new URL(url);
+
+  return `${protocol}//${host}`;
 };
 
 /** The algorithm prefix on a gateway key; another algorithm (ML-DSA, say) gets its own. */
@@ -436,13 +464,19 @@ export const decodeDataFrame = (bytes: Uint8Array): Option.Option<DataFrame> => 
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/**
- * A relay URL any party may dial: wss://, or ws:// only to this machine (development and
- * tests). Control and push metadata travel outside Noise, so they need TLS (RX1-10).
- */
-export const secureRelayUrl = (url: string): boolean => {
-  if (!URL.canParse(url)) return false;
+/** Parse the relay address once, before passing its canonical href to another URL parser. */
+export const parseRelayUrl = (url: string): URL | null => {
+  if (/[\s\p{Cc}\\]/u.test(url) || !/^wss?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(url)) return null;
+
+  if (!URL.canParse(url)) return null;
   const parsed = new URL(url);
 
-  return parsed.protocol === "wss:" || (parsed.protocol === "ws:" && LOOPBACK.has(parsed.hostname));
+  if (parsed.username !== "" || parsed.password !== "") return null;
+
+  return parsed.protocol === "wss:" || (parsed.protocol === "ws:" && LOOPBACK.has(parsed.hostname))
+    ? parsed
+    : null;
 };
+
+/** A relay must use TLS (RX1-10), except for ws:// on loopback for development and tests. */
+export const secureRelayUrl = (url: string): boolean => parseRelayUrl(url) !== null;

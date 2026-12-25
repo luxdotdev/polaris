@@ -55,13 +55,13 @@ export const WORKER = SessionId.make("worker");
 
 export const STANDALONE = SessionId.make("standalone");
 
-export const session = (id: SessionId, harness: HarnessKind = "codex") =>
+export const session = (id: SessionId, harness: HarnessKind = "codex", cwd = "/tmp") =>
   new AgentSession({
     id,
     workspaceId: WS,
     harness,
     title: id,
-    cwd: "/tmp",
+    cwd,
     worktreeId: null,
     state: "idle",
     permissionMode: "supervised",
@@ -165,7 +165,9 @@ export const finishObserved = Effect.fnUntraced(function* (...args: Parameters<t
 const liveClock = Clock.Clock.defaultValue();
 
 /** Polls a condition that must come true; the test's own timeout is the only limit. */
-export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<boolean>) {
+export const wait = Effect.fnUntraced(function* <R>(
+  predicate: () => Effect.Effect<boolean, never, R>
+) {
   while (!(yield* predicate()))
     yield* Effect.sleep("5 millis").pipe(Effect.provideService(Clock.Clock, liveClock));
 });
@@ -357,10 +359,9 @@ export const world = (
       ? ConstellationDelivery.layer.pipe(Layer.provideMerge(inspectionRunner))
       : ConstellationDelivery.layer;
 
-  const layer = Layer.mergeAll(
-    Constellations.layer,
-    delivery.pipe(Layer.provideMerge(deliveryObservation))
-  ).pipe(
+  const layer = delivery.pipe(
+    Layer.provideMerge(deliveryObservation),
+    Layer.provideMerge(Constellations.layer),
     Layer.provideMerge(
       (options.runtime ?? Layer.succeed(ConstellationRuntime)(runtime)).pipe(
         Layer.provide(configured)

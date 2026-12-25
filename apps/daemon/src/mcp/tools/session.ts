@@ -110,12 +110,12 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
   return options.annotations === undefined ? tool : { ...tool, annotations: options.annotations };
 };
 
-/** The answer for a session `pairingVisibility` withholds from the caller (read_history, V-408). */
+/** The answer for a session `transcriptHold` keeps from the caller (read_history, V-403, V-408). */
 export const withheld = (reference: string, review: string) =>
   rejection(
     "E-SWEEP-INDEPENDENT",
-    `"${reference}" is not yours to read while ${review}'s paired Sweeps run: each pair sweeps without the others' work`,
-    `Leave session out to read your own history; the rest opens when ${review} settles.`
+    `"${reference}" is not yours to read while ${review}'s paired Sweeps run: no agent reads a pair's Turns before they settle`,
+    `Read its state with sessions, or status as Lead; its Turns open when ${review} settles.`
   );
 
 const notHere = rejection(
@@ -133,7 +133,7 @@ export const readWorkerTool = (
 ) =>
   sessionTool(
     "read_worker",
-    "Read a worker's recent Turns as text: its prompts, replies, commands with their output tails, and file changes. Name it by short Task id or worker session name. turns is how many (default 2, at most 10); since starts from that Turn number to page back.",
+    "Read a worker's recent Turns as text: its prompts, replies, commands with their output tails, and file changes. Name it by short Task id or worker session name. turns is how many (default 2, at most 10); since starts from that Turn number to page back. Turns are numbered as the user sees them: one the Harness started by itself is (continued) and comes with the Turn before it. A paired Sweep's Turns stay closed until its review settles; status shows its state.",
     Schema.Struct({
       task: Schema.NonEmptyString.annotate({
         description: "The worker's short Task id (A1) or its session name.",

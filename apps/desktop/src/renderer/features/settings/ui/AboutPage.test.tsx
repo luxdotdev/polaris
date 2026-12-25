@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../../shared/api.ts";
 import type { AppUpdateView } from "../../../../shared/appUpdates.ts";
@@ -9,9 +9,15 @@ import { hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
+import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { updatesStore } from "../updates/store.ts";
-import { DEFAULT_DEVELOPER_MODE, DeveloperMode, WorkspaceId } from "@polaris/protocol";
+import {
+  DEFAULT_DEVELOPER_MODE,
+  DeveloperMode,
+  type PolarisWorkspaceSetting,
+  WorkspaceId,
+} from "@polaris/protocol";
 import { DEFAULT_SESSION_PREFS } from "../../../../shared/sessionPrefs.ts";
 import { developerModes } from "../developerModeSync.ts";
 import { settingsStore } from "../store.ts";
@@ -283,4 +289,70 @@ test("each host shows its Polaris workspace and how it was found", () => {
   expect(card.getByText("polaris · by git remote")).not.toBeNull();
   expect(card.getByText("No Polaris workspace found")).not.toBeNull();
   expect(card.queryByText("old")).toBeNull();
+});
+
+describe("a host's Polaris workspace is the user's to turn off (ENG-1402)", () => {
+  const studio: HostView = (() => {
+    const base = hostView("studio");
+
+    return { ...base, status: { ...base.status, capabilities: ["developer-mode"] } };
+  })();
+
+  const mode = (setting?: PolarisWorkspaceSetting) => {
+    const base = {
+      stored: false,
+      leases: 0,
+      fromSource: false,
+      effective: false,
+      polarisWorkspaceId: null,
+      polarisWorkspaceSource: null,
+    };
+
+    return DeveloperMode.make(
+      setting === undefined ? base : { ...base, polarisWorkspaceSetting: setting }
+    );
+  };
+
+  const show = (current: DeveloperMode) => {
+    developerModes.setState({ studio: { kind: "mode", mode: current } });
+    mount(view(), [studio]);
+
+    return within(screen.getByTestId("about-developer-mode"));
+  };
+
+  const options = async (card: ReturnType<typeof show>) => {
+    await act(async () => {
+      fireEvent.keyDown(card.getByRole("combobox"), { key: "ArrowDown" });
+    });
+
+    return screen.getAllByRole("option").map((option) => option.textContent);
+  };
+
+  test("Off asks that host for none, and the row says so", async () => {
+    const bridge = installFakeBridge();
+    bridge.answer("developerMode.setWorkspace", () => ({ ok: true, value: mode("off") }));
+    const card = show(mode("remote"));
+
+    expect(await options(card)).toEqual(["Find by git remote", "Off"]);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("option", { name: "Off" }), { key: "Enter" });
+    });
+
+    expect(bridge.sent("developerMode.setWorkspace")).toEqual([
+      { hostKey: "studio", workspaceId: null, off: true },
+    ]);
+    expect(card.getByText("No workspace is treated as Polaris's own")).not.toBeNull();
+    expect(card.getByRole("combobox").textContent).toContain("Off");
+  });
+
+  test("a daemon that can't turn it off doesn't offer it", async () => {
+    expect(await options(show(mode()))).toEqual(["Find by git remote"]);
+  });
+
+  test("a chosen workspace that was removed says so instead of reading as found by remote", () => {
+    const card = show(mode("chosen"));
+
+    expect(card.getByText("The chosen workspace isn't on this host now")).not.toBeNull();
+    expect(card.getByRole("combobox").textContent).toContain("Removed workspace");
+  });
 });

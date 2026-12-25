@@ -55,6 +55,8 @@ module constellations {
     | MessageHeld({ id: int, task: int, after: int })
     | MessageRouted({ id: int, session: int, attempt: int })
     | ConstellationStateChanged(str)
+    | ConstellationPaused(str)
+    | OperatorWorkerInput({ id: int, by: str, shared: bool })
     | NotificationQueued({ id: int, kind: str })
     | LeadNotified({ ids: Set[int], lead: int, steered: bool, audit: Set[int], slots: Set[int] })
     | OutboxApplied(int)
@@ -113,8 +115,9 @@ module constellations {
   type Hold = { task: int, after: int, session: int, attempt: int }
   type Event = { host: str, kind: EventKind }
   type View = {
-    tasks: int -> Task, attempts: List[Attempt], lead: int, state: str,
+    tasks: int -> Task, attempts: List[Attempt], lead: int, state: str, pausedBy: str, pausedStarts: Set[int],
     handoverRequest: int, handoverFrom: int, stale: Set[int], inputs: List[{ id: int, session: int }],
+    operatorInputs: int -> bool,
     approvals: List[int], handups: List[int], nudges: List[int], firstTurns: List[int], earlyInputs: Set[int],
     blocks: int -> Set[int],
     promotions: List[int], notes: int -> str, deliveries: List[Delivery], steers: int, audited: Set[int],
@@ -146,8 +149,8 @@ module constellations {
     key: { id: -1, navigator: -1, turn: -1, turns: Set() }, ends: Map(), questions: Set(), signals: 0, at: 0, proof: false, more: false,
   }
   pure val empty: View = {
-    tasks: TASKS.mapBy(_ => emptyTask), attempts: [], lead: 0, state: "planning",
-    handoverRequest: -1, handoverFrom: -1, stale: Set(), inputs: [],
+    tasks: TASKS.mapBy(_ => emptyTask), attempts: [], lead: 0, state: "planning", pausedBy: "", pausedStarts: Set(),
+    handoverRequest: -1, handoverFrom: -1, stale: Set(), inputs: [], operatorInputs: Map(),
     approvals: [], handups: [], nudges: [], firstTurns: [], earlyInputs: Set(),
     blocks: Map(),
     proofs: Set(),
@@ -192,7 +195,9 @@ module constellations {
     | TaskCanceled(t) => { ...v, tasks: v.tasks.set(t, {
         ...v.tasks.get(t), canceled: true, revision: v.tasks.get(t).revision + 1,
       }), blocks: v.blocks.keys().mapBy(a => v.blocks.get(a).exclude(Set(t))) }
-    | AttemptStarted(p) => { ...v, attempts: v.attempts.append({
+    | AttemptStarted(p) => { ...v,
+      pausedStarts: if (v.state == "paused") v.pausedStarts.union(Set(v.attempts.length())) else v.pausedStarts,
+      attempts: v.attempts.append({
         task: p.task, session: p.session, ref: p.ref, status: "working", revision: 1, claimRev: -1, sha: -1, rejectionReason: "", mergeBase: p.mergeBase,
         round: if (holder(v, p.task) >= 0) v.loops.get(holder(v, p.task)).round else 0,
       }) }
@@ -231,7 +236,10 @@ module constellations {
     | MessageHeld(p) => { ...v, holds: v.holds.put(p.id, { task: p.task, after: p.after, session: -1, attempt: -1 }) }
     | MessageRouted(p) => if (v.holds.keys().contains(p.id))
         { ...v, holds: v.holds.set(p.id, { ...v.holds.get(p.id), session: p.session, attempt: p.attempt }) } else v
-    | ConstellationStateChanged(s) => { ...v, state: s }
+    | ConstellationStateChanged(s) => { ...v, state: s, pausedBy: "", pausedStarts: Set() }
+    | ConstellationPaused(by) => { ...v, state: "paused", pausedBy: by,
+        pausedStarts: if (v.state == "paused") v.pausedStarts else Set() }
+    | OperatorWorkerInput(p) => { ...v, operatorInputs: v.operatorInputs.put(p.id, p.by == "user" and not(p.shared)) }
     | NotificationQueued(p) => { ...v, notes: v.notes.put(p.id, p.kind),
         routed: if (p.kind == "navigator_question" and v.navigator >= 0) v.routed.union(Set(p.id)) else v.routed,
         leases: if (p.kind == "stopped") v.leases.union(Set(p.id - STOPPED)) else v.leases }
@@ -519,7 +527,7 @@ module constellations {
     and (v.attempts[a].revision == rev
       or v.attempts[a].status == "review" and v.attempts[a].claimRev <= rev and rev <= v.attempts[a].revision)
   pure def promote(v: View): List[EventKind] = TASKS.fold([], (acc, t) =>
-    if (v.tasks.get(t).gate and ready(v, t) and not(has(v.promotions, t))) acc.append(GatePromoted(t)) else acc)
+    if (v.state != "paused" and v.tasks.get(t).gate and ready(v, t) and not(has(v.promotions, t))) acc.append(GatePromoted(t)) else acc)
   // A promoted Gate nobody carries: the audit names it to the Lead once per stalled state.
   pure def stalledGates(v: View): Set[int] = TASKS.filter(t =>
     v.tasks.get(t).gate and not(v.tasks.get(t).canceled) and has(v.promotions, t) and not(accepted(v, t))
@@ -551,19 +559,24 @@ module constellations {
       [read, exited, loopNote(v)].concat(promote(apply(apply(v, read), exited)))
     }
     else if (loop.round >= loop.cap) [read, LoopStopped({ task: l, round: loop.round, cause: "cap" }), loopNote(v)]
+    else if (v.state == "paused") [read]
     else [read, LoopRoundStarted({ task: l, round: loop.round + 1 }), loopNote(v)]
   }
   // A Loop whose condition reads the Round's Claims is checked in the commit that completes its Round.
   pure def advance(before: View, events: List[EventKind], met: bool): List[EventKind] =
     TASKS.fold({ view: events.foldl(before, (acc, e) => apply(acc, e)), events: events }, (acc, l) =>
-      if (isLoop(acc.view, l) and acc.view.loops.get(l).auto and checkDue(acc.view, l)) {
-        val more = checkEvents(acc.view, l, met, true, -1, roundBasis(acc.view, l), -1)
+      if (acc.view.state != "paused" and isLoop(acc.view, l)) {
+        val loop = acc.view.loops.get(l)
+        val more = if (loop.status == "running" and loop.checked)
+          [LoopRoundStarted({ task: l, round: loop.round + 1 }), loopNote(acc.view)]
+          else if (loop.auto and checkDue(acc.view, l)) checkEvents(acc.view, l, met, true, -1, roundBasis(acc.view, l), -1)
+          else []
         { view: more.foldl(acc.view, (view, e) => apply(view, e)), events: acc.events.concat(more) }
       } else acc).events
   // The Daemon records a command run before anything is spawned, naming the run it replaces: after a
   // restart the replaced run's process is settled first, so one Round never has two live checks.
   pure def startCheckEvents(v: View, l: int, tip: int): List[EventKind] =
-    if (not(checkDue(v, l)) or not(v.loops.get(l).command) or tip < 0) []
+    if (v.state == "paused" or not(checkDue(v, l)) or not(v.loops.get(l).command) or tip < 0) []
     else [LoopCheckStarted({ task: l, round: v.loops.get(l).round, runId: v.loops.get(l).runs,
       basis: roundBasis(v, l), tip: tip, replaces: v.loops.get(l).runId })]
   // The recorded run's process, held until this commits: taken while the run is the Round's,
@@ -634,14 +647,17 @@ module constellations {
   }
   // A verdict from Inspection `i`'s own Inspector. `merged`: Polaris merged the Claim for a granted
   // Accept. A send-back is an ordinary one: the Claim is rejected and its worker starts the next Attempt.
+  pure def inspectionRetry(v: View, i: int, a: int, reason: str): List[EventKind] = [
+    AttemptRejected({ attempt: a, reason: reason }),
+    AttemptStarted({ task: v.attempts[a].task, session: v.attempts[a].session, ref: a, mergeBase: "" }),
+    inspectionNote(i, 2),
+  ]
   pure def inspectEvents(v: View, i: int, verdict: str, reason: str, merged: bool): List[EventKind] =
     if (not(holding(v, i)) or verdict == "send_back" and reason == "") [] else {
       val a = v.inspections[i].attempt
-      if (verdict == "send_back") [
-        InspectionRecorded({ inspection: i, route: "sent_back" }), AttemptRejected({ attempt: a, reason: reason }),
-        AttemptStarted({ task: v.attempts[a].task, session: v.attempts[a].session, ref: a, mergeBase: "" }),
-        inspectionNote(i, 2),
-      ] else if (v.inspections[i].accept and merged) {
+      if (verdict == "send_back") [InspectionRecorded({ inspection: i, route: "sent_back" })]
+        .concat(if (v.state == "paused") [] else inspectionRetry(v, i, a, reason))
+      else if (v.inspections[i].accept and merged) {
         val merge = AttemptAccepted({ attempt: a, sha: v.inspections[i].sha })
         advance(v, promote(apply(v, merge)).foldl(
           [InspectionRecorded({ inspection: i, route: "accepted" }), merge, inspectionNote(i, 1)], (acc, e) => acc.append(e)), false)
@@ -814,13 +830,22 @@ module constellations {
     if (view.holds.keys().contains(id) and view.holds.get(id).session >= 0 and active(view.attempts[view.holds.get(id).attempt])
       and not(view.inputs.indices().exists(i => view.inputs[i].id == id)))
       [WorkerInputDelivered({ id: id, session: view.holds.get(id).session })] else [])
+  // Only an owner-authored Message or Answer carries the remote pause bypass.
+  pure def remoteByUser(v: View, id: int): bool = v.operatorInputs.keys().contains(id) and v.operatorInputs.get(id)
+  pure def operatorInputReady(v: View, id: int, s: int): bool =
+    v.operatorInputs.keys().contains(id) and (v.state != "paused" or (s != v.lead and remoteByUser(v, id)))
+  action queueOperatorInput(id: int, by: str, shared: bool): bool = commit(OWNER,
+    if (constellationOpen(view.state) and not(view.operatorInputs.keys().contains(id)))
+      [OperatorWorkerInput({ id: id, by: by, shared: shared })] else [])
   pure def retryBrief(v: View, a: int): { reason: str, sha: int, mergeBase: str } = {
     val ref = v.attempts[a].ref
     { reason: if (ref >= 0) v.attempts[ref].rejectionReason else "",
       sha: if (ref >= 0) v.attempts[ref].sha else -1, mergeBase: v.attempts[a].mergeBase }
   }
+  pure def firstTurnAllowed(v: View, a: int): bool =
+    v.state == "running" or v.state == "paused" and v.pausedStarts.contains(a)
   action startFirstTurn(a: int): bool = commit(OWNER,
-    if (view.attempts.indices().contains(a) and view.attempts[a].status == "working"
+    if (firstTurnAllowed(view, a) and view.attempts.indices().contains(a) and view.attempts[a].status == "working"
       and not(view.stale.contains(a)) and not(has(view.firstTurns, a))) [FirstTurnStarted(a)] else [])
   pure def blockEvents(v: View, a: int, on: Set[int], rev: int): List[EventKind] =
     if (current(v, a, rev) and v.attempts[a].status == "working"
@@ -887,14 +912,23 @@ module constellations {
   action endLoop(l: int): bool = commit(OWNER, endLoopEvents(view, l))
   action recheck(l: int): bool = commit(OWNER, recheckEvents(view, l))
   action handUpLoop(l: int, caller: int): bool = commit(OWNER, handUpLoopEvents(view, l, caller))
-  action rejectWithReason(a: int, rev: int, reason: str): bool = commit(OWNER,
-    if (reviewable(view, a, rev) and Set("review", "blocked").contains(view.attempts[a].status))
+  action rejectAs(a: int, rev: int, reason: str, by: str): bool = commit(OWNER,
+    if ((view.state != "paused" or by == "user") and reviewable(view, a, rev) and Set("review", "blocked").contains(view.attempts[a].status))
     supersede(view, a, "review").append(AttemptRejected({ attempt: a, reason: reason })) else [])
+  action rejectWithReason(a: int, rev: int, reason: str): bool = rejectAs(a, rev, reason, "lead")
   action reject(a: int, rev: int): bool = rejectWithReason(a, rev, "fix")
   action approve(a: int, rev: int): bool = commit(OWNER,
     if (reviewable(view, a, rev) and view.attempts[a].status == "review" and not(has(view.approvals, a)))
     supersede(view, a, "review").concat([ClaimApproved(a), NotificationQueued({ id: 50000 + rev * 100 + a, kind: "approved" })]) else [])
   action inspect(i: int, verdict: str, reason: str, merged: bool): bool = commit(OWNER, inspectEvents(view, i, verdict, reason, merged))
+  action resumeInspection(i: int): bool = commit(OWNER,
+    if (view.state == "running" and view.inspections.indices().contains(i)) {
+      val h = view.inspections[i]
+      if (h.state == "sent_back" and view.attempts[h.attempt].status == "review"
+        and view.attempts[h.attempt].sha == h.sha and latest(view, view.attempts[h.attempt].task) == h.attempt
+        and not(view.inspections.indices().exists(j => j > i and view.inspections[j].attempt == h.attempt)))
+        inspectionRetry(view, i, h.attempt, "held verdict") else []
+    } else [])
   action inspectionLost(i: int): bool = commit(OWNER, inspectionLostEvents(view, i))
   action stop(a: int, rev: int): bool = commit(OWNER,
     if (reviewable(view, a, rev)) finish(view, a, AttemptSettled({ attempt: a, outcome: "lost", stale: offline.contains(view.attempts[a].session), commanded: true, kind: "" })) else [])
@@ -956,13 +990,23 @@ module constellations {
   pure def lifecycleTransition(previous: str, target: str): bool =
     previous == "planning" and target == "running" or previous == "running" and Set("paused", "completed").contains(target)
     or previous == "paused" and Set("running", "completed").contains(target) or previous == "completed" and target == "archived"
+  pure def recordsPause(v: View, by: str): bool = Set("lead", "user").contains(by)
+    and (v.state == "running" or (v.state == "paused" and by == "user" and v.pausedBy != "user"))
   // Leaving the open lifecycle releases the Navigator in the same decision.
-  pure def stateEvents(v: View, target: str): List[EventKind] =
-    if (not(lifecycleTransition(v.state, target))) []
+  pure def stateEvents(v: View, target: str, by: str): List[EventKind] =
+    if (by == "teammate") []
+    else if (target == "paused") {
+      if (recordsPause(v, by)) [ConstellationPaused(by)] else []
+    } else if (v.state == "paused" and v.pausedBy != "lead" and by != "user") []
+    else if (not(lifecycleTransition(v.state, target))) []
     else if (v.navigator >= 0 and not(constellationOpen(target)))
       [ConstellationStateChanged(target), NavigatorReleased({ session: v.navigator, reason: releaseReason(target), finalWatch: true })]
-    else [ConstellationStateChanged(target)]
-  action setState(s: str): bool = commit(OWNER, stateEvents(view, s))
+    else if (v.state == "paused" and target == "running") {
+      val resumed = advance(v, [ConstellationStateChanged(target)], false)
+      resumed.concat(promote(resumed.foldl(v, (acc, e) => apply(acc, e))))
+    } else [ConstellationStateChanged(target)]
+  action setStateAs(s: str, by: str): bool = commit(OWNER, stateEvents(view, s, by))
+  action setState(s: str): bool = setStateAs(s, "user")
   action recordInterruption(a: int, stopRequested: bool): bool = all {
     log' = log.append({ host: OWNER, kind: AttemptInterrupted({ attempt: a, interruption: if (interruptions.keys().contains(a)) interruptions.get(a) + 1 else 1, eligible: not(stopRequested) }) }), offline' = offline, appConnected' = appConnected, ownerAvailable' = ownerAvailable,
     outbox' = outbox, interruptions' = interruptions.put(a, if (interruptions.keys().contains(a)) interruptions.get(a) + 1 else 1),
@@ -970,12 +1014,12 @@ module constellations {
   }
   action interrupt(a: int): bool = recordInterruption(a, false)
   action recover(a: int): bool = commit(OWNER,
-    if (view.attempts.indices().contains(a) and view.attempts[a].status == "working"
+    if (view.state == "running" and view.attempts.indices().contains(a) and view.attempts[a].status == "working"
       and interruptions.keys().contains(a) and interruptions.get(a) == 1 and view.proofs.contains({ attempt: a, interruption: interruptions.get(a) }) and not(view.recoveries.indices().exists(i => view.recoveries[i].attempt == a)))
     [AttemptRecoveryContinued({ attempt: a, interruption: interruptions.get(a) })] else [])
   // The simulator samples the same eligible interruptions that runtime recovery examines.
   action recoverPending = {
-    val candidates = view.attempts.indices().filter(a => view.attempts[a].status == "working"
+    val candidates = view.attempts.indices().filter(a => view.state == "running" and view.attempts[a].status == "working"
       and interruptions.keys().contains(a) and interruptions.get(a) == 1
       and not(view.recoveries.indices().exists(i => view.recoveries[i].attempt == a)))
     nondet a = (if (candidates.size() > 0) candidates else Set(-1)).oneOf()
@@ -1107,6 +1151,7 @@ module constellations {
     val rev = if (view.attempts.indices().contains(a)) view.attempts[a].revision else 1
     val claimRev = if (view.attempts.indices().contains(a)) view.attempts[a].claimRev else 1
     nondet dep = TASKS.oneOf()
+    nondet by = Set("user", "lead", "teammate").oneOf()
     any {
       plan([Add({ task: t, deps: Set(), parent: -1, gate: t == 2 })]),
       plan([Edit({ task: t, deps: Set(dep), parent: -1, gate: t == 2, revision: rev })]),
@@ -1116,7 +1161,8 @@ module constellations {
       claim(a, rev, 42, true, true), accept(a, rev, 42), accept(a, rev, 43),
       accept(a, claimRev, 42), approve(a, rev), reject(a, rev), startFirstTurn(a), stop(a, rev), harnessFail(a),
       ask(a, id), deliver, deliverSteered, audit, auditSlot(a), harnessFailAs(a, "capacity"), handover(s), requestHandover(id), cancelHandover, finishHandover(id, s), setState("running"), setState("paused"),
-      all { TASKS.forall(task => accepted(view, task)), setState("completed") },
+      setStateAs("paused", by), setStateAs("running", by),
+      all { TASKS.forall(task => accepted(view, task)), setStateAs("completed", by) },
       setState("archived"), interrupt(a), recoverPending, watchStartupStep, nudge(a), silentEnd(a), leaseExpire(a), workerArchived(a),
       availability(false, true, Set(s)), availability(true, false, Set()), availability(true, true, Set()),
       holdMessage(id, t), deliverHeld(id),
@@ -1289,7 +1335,7 @@ module constellations {
   val graphAcyclic = validGraph(view)
   val firstTurnValid = log.indices().forall(i => match log[i].kind {
     | FirstTurnStarted(a) => { val before = foldEvents(log.slice(0, i));
-        before.attempts.indices().contains(a) and before.attempts[a].status == "working"
+        firstTurnAllowed(before, a) and before.attempts.indices().contains(a) and before.attempts[a].status == "working"
         and latest(before, before.attempts[a].task) == a and not(before.stale.contains(a))
         and not(before.earlyInputs.contains(a)) }
     | _ => true
@@ -1305,7 +1351,8 @@ module constellations {
   val taskFollowsLatestAttempt = TASKS.forall(t => latest(view, t) < 0 or view.tasks.get(t).canceled
     or taskState(view, t) == leafState(view, t))
   val gatePromotedOnlyAfterAccepted = log.indices().forall(i => match log[i].kind {
-    | GatePromoted(t) => ready(foldEvents(log.slice(0, i)), t) and view.tasks.get(t).gate
+    | GatePromoted(t) => { val before = foldEvents(log.slice(0, i));
+        before.state != "paused" and ready(before, t) and view.tasks.get(t).gate }
     | _ => true
   }) and view.promotions.length() == view.promotions.foldl(Set(), (acc, x) => acc.union(Set(x))).size()
   val handoverRequestOrdered = log.indices().forall(i => {
@@ -1388,7 +1435,7 @@ module constellations {
     | _ => log[i].host == OWNER
   })
   val recoveryHasEligibleProof = log.indices().forall(i => match log[i].kind {
-    | AttemptRecoveryContinued(p) => { val before = foldEvents(log.slice(0, i)); before.proofs.contains({ attempt: p.attempt, interruption: p.interruption }) }
+    | AttemptRecoveryContinued(p) => { val before = foldEvents(log.slice(0, i)); before.state == "running" and before.proofs.contains({ attempt: p.attempt, interruption: p.interruption }) }
     | _ => true
   })
   val recoveryAtMostOnce = view.recoveries.length() == view.recoveries.foldl(Set(), (acc, x) => acc.union(Set(x))).size()
@@ -1432,7 +1479,7 @@ module constellations {
       and events.indices().forall(k => k <= j or k >= i or not(attemptActive(events[k].kind, a, session))))
   val leaseSettlesOnlySilent = log.indices().forall(i => match log[i].kind {
     | AttemptSettled(p) => p.kind != "lease" or { val before = foldEvents(log.slice(0, i));
-        before.attempts[p.attempt].status == "working" and latest(before, before.attempts[p.attempt].task) == p.attempt
+        before.state == "running" and before.attempts[p.attempt].status == "working" and latest(before, before.attempts[p.attempt].task) == p.attempt
         and silentSinceLease(log, i, p.attempt, before.attempts[p.attempt].session)
         and not(before.stale.contains(p.attempt)) and not(p.stale) }
     | _ => true
@@ -1485,6 +1532,7 @@ module constellations {
   })
   val lifecycleValid = log.indices().forall(i => match log[i].kind {
     | ConstellationStateChanged(s) => lifecycleTransition(foldEvents(log.slice(0, i)).state, s)
+    | ConstellationPaused(by) => recordsPause(foldEvents(log.slice(0, i)), by)
     | _ => true
   })
   val resourceCapacity = log.indices().forall(i => {
@@ -1564,13 +1612,13 @@ module constellations {
           | AttemptAccepted(q) => q.attempt == h.attempt and q.sha == h.sha
           | _ => false
         })
-        else i + 2 < log.length() and (match log[i + 1].kind {
+        else before.state == "paused" or (i + 2 < log.length() and (match log[i + 1].kind {
           | AttemptRejected(q) => q.attempt == h.attempt and q.reason != ""
           | _ => false
         }) and (match log[i + 2].kind {
           | AttemptStarted(q) => q.ref == h.attempt and q.task == before.attempts[h.attempt].task
           | _ => false
-        }) }
+        })) }
     | InspectionEnded(p) => p.cause != "lost" or isSettle(log, i + 1)
     | _ => true
   })
@@ -1758,19 +1806,21 @@ module constellations {
     match log[i].kind {
       | LoopChecked(p) => checkDue(before, p.task) and before.loops.get(p.task).round == p.round and (p.ran or not(p.met))
         and currentReading(before, p)
-        and i + 1 < log.length() and (match log[i + 1].kind {
+        and (before.state == "paused" and p.ran and not(p.met) and p.round < before.loops.get(p.task).cap
+          or i + 1 < log.length() and (match log[i + 1].kind {
           | LoopExited(q) => q.task == p.task and q.round == p.round and p.met
           | LoopStopped(q) => q.task == p.task and q.round == p.round and (if (q.cause == "check") not(p.ran)
               else q.cause == "cap" and p.ran and not(p.met) and p.round >= before.loops.get(p.task).cap)
           | LoopRoundStarted(q) => q.task == p.task and p.ran and not(p.met) and p.round < before.loops.get(p.task).cap
           | _ => false
-        })
+        }))
       | LoopRoundStarted(p) => isLoop(before, p.task) and p.round == before.loops.get(p.task).round + 1
-        and p.round <= before.loops.get(p.task).cap and i > 0 and (match log[i - 1].kind {
+        and p.round <= before.loops.get(p.task).cap and i > 0 and
+        (before.state == "running" and before.loops.get(p.task).status == "running" and before.loops.get(p.task).checked or (match log[i - 1].kind {
           | LoopChecked(q) => q.task == p.task
           | LoopCapRaised(q) => q.task == p.task and before.loops.get(p.task).status == "capped"
           | _ => false
-        })
+        }))
       | LoopExited(p) => i > 0 and (match log[i - 1].kind { | LoopChecked(q) => q.task == p.task and q.met | _ => false })
       | LoopStopped(p) => i > 0 and (match log[i - 1].kind { | LoopChecked(q) => q.task == p.task | _ => false })
       | _ => true
@@ -1839,7 +1889,7 @@ module constellations {
       view.tasks.get(l).declared, 1 <= loop.round, loop.round <= loop.cap,
       Set("running", "exited", "capped", "unchecked", "ended").contains(loop.status),
       not(loop.handed) or Set("capped", "unchecked").contains(loop.status),
-      not(loop.auto) or not(checkDue(view, l)),
+      view.state == "paused" or not(loop.auto) or not(checkDue(view, l)),
     }
   }) and loopShapeValid(view)
     and view.attempts.indices().forall(a => view.attempts[a].round >= 0

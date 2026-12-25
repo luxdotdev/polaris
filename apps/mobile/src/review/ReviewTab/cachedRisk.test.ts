@@ -2,11 +2,8 @@ import { expect, test } from "bun:test";
 import type { DaemonClient } from "@polaris/client/rpc";
 import { type RiskSummary, RiskSummaryRef } from "@polaris/protocol";
 import { Effect } from "effect";
-import { mockNative } from "../../settings/telemetry/render.testing.ts";
 import { turn } from "../../thread/daemon.testing.ts";
 import { turnReview } from "../review.testing.ts";
-
-mockNative();
 
 const { cachedRisk } = await import("./useQueueTurns.tsx");
 

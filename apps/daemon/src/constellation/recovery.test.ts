@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { ConstellationEvent } from "@polaris/protocol";
+import { CommandId, ConstellationEvent, SetConstellationStateAction } from "@polaris/protocol";
 import { Effect } from "effect";
-import { CID, HOST, LEAD } from "../engine/constellation.testing.ts";
+import { C, CID, HOST, LEAD } from "../engine/constellation.testing.ts";
+import { Constellations } from "./service.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { observeWorkerHost, recoverWorkingAttempts, RECOVERY_PROMPT } from "./recovery.ts";
 import { setup, world, WORKER, STANDALONE, send, signal } from "./delivery/testing.ts";
@@ -95,6 +96,47 @@ test("a persisted eligible interruption cannot override a committed Stop", async
       );
       expect(w.turns).toHaveLength(0);
       expect((yield* store.model).sessions.get(WORKER)?.turns.at(-1)?.status).toBe("interrupted");
+    })
+  );
+});
+
+test("the owner's pause preserves the interrupted Turn and its one automatic Continue", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* send(WORKER);
+      const graphs = yield* Constellations;
+
+      const set = (action: SetConstellationStateAction) =>
+        graphs.command(
+          { kind: "user" },
+          CommandId.make(`recovery-${action._tag}`),
+          C.SetState.make({ constellationId: CID, action })
+        );
+
+      yield* set(SetConstellationStateAction.cases.Pause.make({}));
+      yield* recover(WORKER, new Date().toISOString());
+      const store = yield* EventStore;
+      const candidates = recoveryCandidates(yield* store.model);
+
+      const run = recoverWorkingAttempts(w.runtime, candidates).pipe(
+        Effect.provideService(importOwner, HOST)
+      );
+
+      yield* run;
+      expect(w.turns).toHaveLength(0);
+      const held = yield* store.model;
+      expect(held.sessions.get(WORKER)?.turns.at(-1)?.status).toBe("interrupted");
+      expect(held.constellations.get(CID)!.graph.attempts[0]!.state).toBe("working");
+      expect(held.constellations.get(CID)!.recoveries.size).toBe(0);
+      expect(candidates).toHaveLength(1);
+
+      yield* set(SetConstellationStateAction.cases.Resume.make({}));
+      yield* run;
+      yield* run;
+      expect(w.prompts).toEqual([RECOVERY_PROMPT]);
+      expect((yield* store.model).constellations.get(CID)!.recoveries.size).toBe(1);
     })
   );
 });

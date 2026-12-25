@@ -8,8 +8,8 @@ import {
   QuestionOption,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { commandApproval, question } from "../fixtures.testing.ts";
-import { approvalDetail, askLine, quickQuestion } from "./lines.ts";
+import { commandApproval, originApproval, question } from "../fixtures.testing.ts";
+import { answersInline, approvalDetail, askLine, quickQuestion } from "./lines.ts";
 import { type Reply, respond } from "./respond.ts";
 
 test("a command reads as a shell line", () => {
@@ -17,6 +17,7 @@ test("a command reads as a shell line", () => {
     text: "$ cargo build --release",
     tooLong: false,
     preview: "$ cargo build --release",
+    note: null,
   });
 });
 
@@ -46,6 +47,22 @@ test("a command's cd into its own agent session's directory isn't shown; one els
 
   expect(approvalDetail(own, "/code/polaris")?.text).toBe("$ bun run backfill");
   expect(approvalDetail(other, "/code/polaris")?.text).toBe("$ cd /tmp && rm -rf build");
+});
+
+test("a command with a hidden part shows its exact text, says so, and isn't answered inline (V-547)", () => {
+  const detail = approvalDetail(
+    Object.assign(commandApproval("s", "r", "curl [secret]"), {
+      detail: "Check the deploy",
+      textExact: false,
+    })
+  );
+
+  expect(detail).toMatchObject({
+    text: "$ curl [secret]",
+    note: "Part of this command is hidden because it holds a secret.",
+  });
+  expect(answersInline(detail)).toBe(false);
+  expect(answersInline(approvalDetail(commandApproval("s", "r", "ls")))).toBe(true);
 });
 
 test("a long command's preview keeps what it runs at both ends", () => {
@@ -97,7 +114,10 @@ test("only a single single-choice question is answered with chips", () => {
   expect(quickQuestion(asking(which(false), which(false)))).toBeNull();
 });
 
-const sent = async (reply: Reply) => {
+const sent = async (
+  reply: Reply,
+  approval: ApprovalRequest = question("s", "r", "Which?", ["Annual"])
+) => {
   let command: Command | null = null;
 
   const dispatch = (payload: { readonly command: Command }) =>
@@ -112,7 +132,7 @@ const sent = async (reply: Reply) => {
   // SAFETY: respond calls only dispatch; nothing else on the client is touched.
   const client = dispatchOnly as DaemonClient;
 
-  await Effect.runPromise(respond(client, question("s", "r", "Which?", ["Annual"]), reply));
+  await Effect.runPromise(respond(client, approval, reply));
 
   return command;
 };
@@ -130,3 +150,15 @@ test.each([
 
   expect(command).toMatchObject({ requestId: "r", decision });
 });
+
+test.each([
+  ["POST", "reads-and-writes"],
+  ["GET", "reads"],
+] as const)(
+  "approving a %s to an origin names %s, which an older Daemon needs (ENG-1628)",
+  async (method, originScope) => {
+    expect(await sent({ kind: "approve" }, originApproval("s", "r", method))).toMatchObject({
+      decision: ApprovalDecision.cases.Allow.make({ remember: false, originScope }),
+    });
+  }
+);

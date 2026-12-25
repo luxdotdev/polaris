@@ -3,7 +3,8 @@
  * under the Harness cards, only when there are any, on one sunken panel so the scene stays
  * behind it. A row loads into the composer for editing, or opens the session an agent's Schedule
  * sends its Turns into; its menu runs it now, pauses or resumes it, or deletes it after an in-place
- * confirmation. A paused row says why and offers Resume.
+ * confirmation. A paused row says why and offers Resume; one the user didn't pause also offers
+ * Keep paused, the user's own pause, which an agent can't resume.
  */
 import type { Schedule } from "@polaris/protocol";
 import {
@@ -57,7 +58,14 @@ const RowMenu = ({ schedule, onConfirm, ...actions }: RowProps) => (
     <DropdownMenuContent align="end">
       <DropdownMenuItem onSelect={() => actions.onRunNow(schedule)}>Run now</DropdownMenuItem>
       {schedule.state === "paused" ? (
-        <DropdownMenuItem onSelect={() => actions.onResume(schedule)}>Resume</DropdownMenuItem>
+        <>
+          <DropdownMenuItem onSelect={() => actions.onResume(schedule)}>Resume</DropdownMenuItem>
+          {schedule.pauseReason === "user" ? null : (
+            <DropdownMenuItem onSelect={() => actions.onPause(schedule)}>
+              Keep paused
+            </DropdownMenuItem>
+          )}
+        </>
       ) : (
         <DropdownMenuItem
           disabled={schedule.state === "done"}

@@ -46,6 +46,8 @@ export type StripNotice =
       readonly moonHarness: HarnessKind | null;
       /** Every line of the command, file or tool; null when the Harness named none. */
       readonly detail: string | null;
+      /** What the detail leaves out of what runs, in words. */
+      readonly note: string | null;
       /** Short plain text: Approve may sit beside it; the view still opens if it wraps. */
       readonly compact: boolean;
     }
@@ -68,16 +70,6 @@ export interface Strip {
   /** How the latest Turn's Secret Request ended, above the notice once nothing else is asked. */
   readonly settled: SecretOutcome | null;
 }
-
-/** Bidi controls and zero-width marks: they reorder or hide what a command really says. */
-const HIDDEN_MARKS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu;
-
-/** Names each hidden mark ("⟨U+202E⟩") so the text reads in the order it runs. */
-export const revealHidden = (text: string): string =>
-  text.replace(
-    HIDDEN_MARKS,
-    (mark) => `⟨U+${(mark.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`
-  );
 
 const fitsOneLine = (text: string) => PLAIN.test(text) && text.length <= COMPACT_CHARACTERS;
 
@@ -114,8 +106,9 @@ const noticeOf = (
 
   if (request.kind === "secret")
     return { kind: "secret", request, headline: `${asker} ${WANTS.secret}` };
-  const raw = approvalDetail(request)?.text ?? null;
-  const detail = raw === null ? null : revealHidden(raw);
+  const asked = approvalDetail(request);
+  const detail = asked?.text ?? null;
+  const note = asked?.note ?? null;
 
   return {
     kind: "approval",
@@ -124,7 +117,8 @@ const noticeOf = (
     asker,
     ...moonOf(request, subagents),
     detail,
-    compact: raw === null || fitsOneLine(raw),
+    note,
+    compact: note === null && (detail === null || fitsOneLine(detail)),
   };
 };
 

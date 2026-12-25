@@ -162,6 +162,14 @@ A git worktree of a Workspace, tracked by Polaris wherever it lives on disk (whe
 One message from the user plus everything the Harness does in response; the unit that gets a checkpoint, a diff, and a Review. Its changes are what its own Agent Session changed: files others changed meanwhile in the same checkout are listed apart.
 _Avoid_: Step, exchange
 
+**Queued Turn**:
+A Turn sent while another is in flight that waits in the Agent Session's queue, first in first out, and starts when the Turn before it completes. In a shared session every message waits this way; anywhere, one sent with Queue and a Review's feedback do. Its author or the owner can edit or cancel it until it starts.
+_Avoid_: Pending message, scheduled message, Steer (that reaches the Turn in flight at once)
+
+**Paused Queue**:
+Queued Turns waiting behind no Turn, because the one before them was interrupted. Nothing starts until someone resumes the queue, or continues the interrupted Turn and it completes; a Turn sent meanwhile joins the back.
+_Avoid_: Stopped queue, blocked queue
+
 **Suggested Reply**:
 A whole reply the composer offers when a Turn ends and the composer is empty, shown before anything is sent and used only when the user accepts it, with Tab or, on the Mobile App, a tap on its chip.
 _Avoid_: Autocomplete, prompt suggestion, ghost reply, Edit Prediction (that is the Editor's)
@@ -240,7 +248,7 @@ _Avoid_: Detached, external
 The state of an Agent Session whose Harness process is not running but which can be resumed on demand or automatically.
 
 **Failed**:
-The state of an Agent Session whose Harness process crashed or errored out of a Turn.
+The state of an Agent Session whose Harness process crashed during a Turn, errored out of one, or could not start. A crash while Idle leaves the session Dormant, with a line in the conversation saying so.
 _Avoid_: Errored, dead
 
 **Limited**:
@@ -264,6 +272,10 @@ _Avoid_: Plan, run, workflow, pipeline
 **Lead**:
 The Agent Session that owns a Constellation: it maps the Tasks, starts their Attempts, hears their outcomes and can hand the Constellation over to a new Lead.
 _Avoid_: Orchestrator (that is the view), conductor, parent
+
+**Leaderless**:
+A Constellation that hasn't completed or been archived while its Lead's Agent Session is archived. Its Attempts carry on and their Claims wait; unarchiving the Lead ends it.
+_Avoid_: Orphaned, abandoned
 
 **Navigator**:
 The Agent Session the user talks to about a Constellation it started but doesn't lead: it holds the user's intent, watches the Lead, settles what the user's instructions already settle, and brings the user only the decisions that remain. Its Lead belongs to it as a Worker belongs to its Constellation. Optional: without one, the user talks to the Lead directly.
@@ -300,7 +312,7 @@ _Avoid_: Retry, run
 An Attempt waiting on other Tasks, or on the Lead when no Tasks are named. Acceptance of every named Task or a Lead message starts its next Turn. This is distinct from Needs You, the Session State for user input.
 
 **Waiting on Background Work**:
-A working Attempt whose worker ended its Turn with its own background work out: background tasks its Harness wakes it for, or a wait it declared with `waiting_on`. It is derived from the log, not a Session State or an Attempt state; it isn't stopped or stalled, nobody nudges it, and it never Needs You. It ends with the worker's next Turn or its Claim; if no Turn starts by the time the wait runs out, the worker is nudged as after any silent end.
+A working Attempt whose worker ended its Turn with its own background work out: background tasks its Harness wakes it for, or a wait it declared with `waiting_on`. It is derived from the log, not a Session State or an Attempt state; it isn't stopped or stalled, nobody nudges it, and it never Needs You. It ends with the worker's next Turn or its Claim; if no Turn starts by the time the wait runs out, the worker is nudged as after any silent end. A declared wait runs out at once when the session goes Dormant, as when its Harness crashes while Idle.
 _Avoid_: Blocked (that waits on Tasks or the Lead), idle
 
 **Claim**:
@@ -565,6 +577,10 @@ _Avoid_: Mode, profile, layout
 **Developer Mode**:
 The setting that shows Polaris's own internals (its Self-Traces and its Daemon Sources) for the work of building Polaris itself; it is on or off for all of the user's Hosts at once. Off by default, but always on while a development build of Polaris is connected.
 _Avoid_: Debug mode, dev mode
+
+**Polaris Workspace**:
+The one Workspace on a Host that holds Polaris's own code, where Developer Mode shows Self-Traces and lets agents read them, profile the Daemon and read Daemon Sources. Found by its git remote unless the user chooses another or turns it off for that Host; an agent can't change it.
+_Avoid_: Dev workspace, Polaris repo
 
 ### Product Telemetry
 

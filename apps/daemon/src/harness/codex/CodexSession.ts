@@ -51,6 +51,7 @@ import {
   decodeError,
   decodeName,
 } from "./decoders.ts";
+import { sessionDirectories } from "../commandNotes.ts";
 import { type ApprovalPrompt, approvalPrompts } from "./approvalPrompts.ts";
 import { codexError, Incoming } from "./RpcConnection.ts";
 import { ReasoningTimes } from "./reasoning.ts";
@@ -62,7 +63,7 @@ import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat, resumeCompat } from "./compat.ts";
 import { checkOpen, codexPick, turnFailure, turnPick, chosenFor } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
-import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
+import { freshName, threadSandboxing, confinementRefusal } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
 import { memoryForCodexServer, withStartupMemory } from "./startupMemory.ts";
@@ -244,9 +245,9 @@ export const openSession = (
     const thread = decodeThread(threadResult);
 
     if (thread === null) return yield* codexError("Unexpected thread/start response from Codex");
-    const writable = writableThread(sandboxing.role, thread.sandbox);
+    const unconfined = confinementRefusal(sandboxing, thread);
 
-    if (writable !== null) return yield* codexError(writable);
+    if (unconfined !== null) return yield* codexError(unconfined);
     const threadId = thread.thread.id;
     const threadModel = thread.model ?? null;
     /** The Model and effort of the latest Turn Polaris sent; answers to async questions reuse them. */
@@ -328,6 +329,7 @@ export const openSession = (
 
     // --- Approvals --------------------------------------------------------
     const pending = new Map<RequestId, PendingRequest>();
+    const directories = sessionDirectories(options.cwd);
     const byRpcId = new Map<string, RequestId>();
 
     /**
@@ -356,6 +358,8 @@ export const openSession = (
           kind: prompt.kind,
           title: prompt.title,
           detail: prompt.detail,
+          commandText: prompt.commandText,
+          textWhole: prompt.textWhole,
           options: prompt.options,
           questions: prompt.questions ?? [],
         })
@@ -369,7 +373,7 @@ export const openSession = (
       // and Polaris never handles credentials.
       if (toPrompt === undefined)
         return conn.respondError(id, -32601, `Polaris does not handle ${method}`);
-      const request = toPrompt(params);
+      const request = toPrompt(params, directories);
 
       if (request === null)
         return conn.respondError(id, -32602, `Polaris could not read ${method}`);

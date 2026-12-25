@@ -106,6 +106,9 @@ interface RequestSeed {
   readonly kind: ApprovalRequest["kind"];
   readonly title: string;
   readonly detail: string | null;
+  /** A command's exact text, with part of it hidden when `textExact` is false. */
+  readonly commandText?: string;
+  readonly textExact?: boolean;
   readonly options?: ReadonlyArray<string>;
   readonly minutes: number;
 }
@@ -118,6 +121,8 @@ const request = (seed: RequestSeed) =>
     kind: seed.kind,
     title: seed.title,
     detail: seed.detail,
+    ...(seed.commandText === undefined ? undefined : { commandText: seed.commandText }),
+    ...(seed.textExact === undefined ? undefined : { textExact: seed.textExact }),
     options: [...(seed.options ?? [])],
     openedAt: ago(seed.minutes),
   });
@@ -189,8 +194,10 @@ export const MODELS = {
           id: "r-spike",
           sessionId: "spike",
           kind: "command",
-          title: "Run cargo build",
-          detail: "cargo build --release -p review-spike",
+          title: "Run cargo publish",
+          detail: "Publish the spike to the test registry",
+          commandText: "cargo publish -p review-spike --token [redacted]",
+          textExact: false,
           minutes: 42,
         }),
       ]),
@@ -235,7 +242,7 @@ export const MODELS = {
                 detail: "bun test --coverage",
                 minutes: 2,
               }),
-              resolvedBy: "Lucas's iPhone",
+              resolvedBy: "Vega iPhone",
               decision: "Allow",
               at: ago(0.2),
             },

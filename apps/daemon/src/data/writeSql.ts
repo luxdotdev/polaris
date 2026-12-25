@@ -118,35 +118,69 @@ export function topLevel(tokens: ReturnType<typeof sqlTokens>) {
   });
 }
 
+type Tokens = ReturnType<typeof sqlTokens>;
+
+/** What a query expression starts with. */
+export const QUERY = new Set(["SELECT", "WITH", "VALUES", "TABLE"]);
+
+const TABLES_IN = new Set(["FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "LOW_PRIORITY", "IGNORE"]);
+
+const TABLES_END = new Set([
+  "WHERE",
+  "GROUP",
+  "HAVING",
+  "ORDER",
+  "UNION",
+  "EXCEPT",
+  "INTERSECT",
+  "SET",
+  ";",
+]);
+
+/** Whether the bracket at `i` holds tables: `FROM (a, b)`, `JOIN ((a, b))`; not `FROM (SELECT …)`. */
+function opensTables(tokens: Tokens, i: number, inTables: boolean) {
+  const before = tokens[i - 1]?.word ?? "";
+
+  return (
+    !QUERY.has(tokens[i + 1]?.word ?? "") && (TABLES_IN.has(before) || (before === "(" && inTables))
+  );
+}
+
+/** A table list starts at FROM or UPDATE, but not at `FOR UPDATE` or `ON DUPLICATE KEY UPDATE`. */
+function startsTables(tokens: Tokens, i: number) {
+  const { word } = tokens[i]!;
+
+  return (
+    word === "FROM" || (word === "UPDATE" && !["FOR", "KEY"].includes(tokens[i - 1]?.word ?? ""))
+  );
+}
+
+/** The names in `db.group` and the hint `USE INDEX FOR GROUP BY (…)` don't end a table list. */
+const endsTables = (tokens: Tokens, i: number) =>
+  TABLES_END.has(tokens[i]!.word) && ![".", "FOR"].includes(tokens[i - 1]?.word ?? "");
+
 export function refuseCommaJoins(sql: string, mode: LexicalMode) {
   let depth = 0;
   const from = new Set<number>();
 
-  for (const token of sqlTokens(sql, mode)) {
-    if (token.word === "(") depth++;
+  const tokens = sqlTokens(sql, mode);
+
+  for (const [i, token] of tokens.entries()) {
+    if (token.word === "(") {
+      const tables = opensTables(tokens, i, from.has(depth));
+      depth++;
+
+      if (tables) from.add(depth);
+    }
 
     if (token.word === ")") {
       from.delete(depth);
       depth--;
     }
 
-    if (token.word === "FROM") from.add(depth);
+    if (startsTables(tokens, i)) from.add(depth);
 
-    if (
-      [
-        "WHERE",
-        "GROUP",
-        "HAVING",
-        "ORDER",
-        "UNION",
-        "EXCEPT",
-        "INTERSECT",
-        "SET",
-        "VALUES",
-        ";",
-      ].includes(token.word)
-    )
-      from.delete(depth);
+    if (endsTables(tokens, i)) from.delete(depth);
 
     if (token.word === "," && from.has(depth))
       throw writeError(
@@ -183,7 +217,11 @@ export function writePlan(sql: string, source: DataSource, mode: LexicalMode) {
   const target = explicitTarget(tokens, checked.keyword, source.engine);
   refuseCommaJoins(checked.sql, mode);
 
-  if (tokens.some((t) => ["RETURNING", "JOIN", "USING", "LIMIT", "ORDER", "WITH"].includes(t.word)))
+  if (
+    tokens.some((t) =>
+      ["RETURNING", "JOIN", "STRAIGHT_JOIN", "USING", "LIMIT", "ORDER", "WITH"].includes(t.word)
+    )
+  )
     throw writeError(
       "This write form cannot be safely previewed.",
       "Rewrite joins, aliases, CTEs, RETURNING and ORDER/LIMIT with a read-only subquery, or use your project's migration tool."

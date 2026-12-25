@@ -169,3 +169,15 @@ it with `GitOutputTooLarge`. `git.diff` and the Reviewer's diff stop at 64 MB, a
 `git.show` checks the blob's size with `cat-file -s` before reading any of it, also 64 MB;
 both say so in words the Desktop App's existing failed states show ("This diff is larger
 than 64 MB, too large to show"). Diff and show also have timeouts.
+
+Lost output is checked only where an empty answer would change what Polaris does or shows (ENG-1757),
+with something git always gives, at no extra process:
+
+- `gitStatus` needs its `# branch.oid` line, and `listWorktrees` the main worktree.
+- `runDiff` adds `--exit-code`, so git's exit code says whether there was a diff to print. It reads
+  `git.diff`, the attribution of a Turn, what Accept commits or reverts, the lines the Rules check and
+  what an install after a merge would run. A command's snapshots compare two trees known to differ.
+- Before a revert, an empty `ls-tree` is accepted only for the empty tree: what isn't listed is deleted.
+
+Each fails with `GitOutputLost`. Elsewhere an empty answer is ordinary and does no harm (no refs to
+prune, no remotes, an unborn HEAD), and output cut short partway isn't detected.

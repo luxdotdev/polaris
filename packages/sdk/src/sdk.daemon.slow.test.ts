@@ -10,6 +10,7 @@ import { Cause, Effect, Exit, Option, Scope } from "effect";
 import { connectPairing } from "./connection.ts";
 import { launchDaemon, type TestDaemon } from "./daemon.testing.ts";
 import {
+  CommandRejected,
   createPolaris,
   ExtensionTokenRejected,
   type HostView,
@@ -140,7 +141,7 @@ describe.each(["socket", "gateway"] as const)(
       const approval = waiting.approvals.find((a) => a.sessionId === sessionId);
 
       if (approval === undefined) throw new Error("no approval");
-      await polaris.respondToApproval(daemon.hostId, sessionId, approval.id, { kind: "allow" });
+      await polaris.respondToApproval(daemon.hostId, sessionId, approval, { kind: "allow" });
 
       const first = await until(
         polaris.subscribeSession(daemon.hostId, sessionId),
@@ -208,6 +209,44 @@ describe.each(["socket", "gateway"] as const)(
       const view = await idle(3);
 
       expect(view.turns.map((t) => t.turn.prompt)).toEqual(["hello", "same effect", "same effect"]);
+    }, 60_000);
+
+    test("Stop on an earlier Turn is refused; on the Turn the feed shows, it stops it (ENG-1760)", async () => {
+      const sessionId = await polaris.startSession(daemon.hostId, {
+        workspaceId,
+        harness: "claude",
+        prompt: "hello",
+      });
+
+      const shown = async (state: string) => {
+        const view = await until(polaris.subscribeHost(daemon.hostId), (v: HostView) =>
+          v.sessions.some((e) => e.session.id === sessionId && e.session.state === state)
+        );
+
+        return view.sessions.find((e) => e.session.id === sessionId)?.latestTurnId;
+      };
+
+      const earlier = await shown("idle");
+      await polaris.sendTurn(daemon.hostId, sessionId, APPROVAL_PROMPT);
+      // A fresh feed: the Turn comes from its Snapshot, as it does in Raycast.
+      const current = await shown("needs-you");
+
+      if (earlier === undefined || current === undefined) throw new Error("no Turn in the feed");
+
+      const refused = await rejection(
+        polaris.interrupt(daemon.hostId, sessionId, { turnId: earlier }),
+        CommandRejected
+      );
+
+      expect(refused.reason).toContain("no longer in flight");
+      await polaris.interrupt(daemon.hostId, sessionId, { turnId: current });
+
+      const stopped = await until(
+        polaris.subscribeSession(daemon.hostId, sessionId),
+        (v: SessionView) => v.turns.at(-1)?.turn.status !== "working"
+      );
+
+      expect(stopped.turns.map((t) => t.turn.status)).toEqual(["completed", "interrupted"]);
     }, 60_000);
 
     test("starts a session in plan mode and sees it planning, not supervised", async () => {

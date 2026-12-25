@@ -1,4 +1,5 @@
 import {
+  ApprovalRequest,
   ConstellationId,
   ConstellationSummary,
   HostId,
@@ -9,6 +10,7 @@ import {
 } from "@polaris/protocol";
 import { applyHostItem, emptyHostState, hostView } from "../../../../packages/sdk/src/hostView.ts";
 import { describe, expect, test } from "bun:test";
+import { Schema } from "effect";
 import type { HostView } from "@polaris/sdk";
 import {
   type AppState,
@@ -91,14 +93,15 @@ describe("the Sessions screen", () => {
 
 describe("the menu", () => {
   test("offers Approve and Deny for a command, and the options of a question with their full text", () => {
-    const command = menuFor(entry(session("s", "needs-you"), [approval("r1", "s")]), null);
+    const command = menuFor(entry(session("s", "needs-you"), [approval("r1", "s")]), null, true);
     const longOption = `Use ${"the long way ".repeat(8)}`;
 
     const question = menuFor(
       entry(session("s", "needs-you"), [
         approval("r2", "s", { kind: "question", options: ["Yes", longOption] }),
       ]),
-      null
+      null,
+      false
     );
 
     expect(command.map((item) => item.label)).toEqual(["Approve", "Deny", "Interrupt"]);
@@ -159,7 +162,7 @@ describe("the menu", () => {
   ] as const)("the actions for a session $case", ({ state, pending, last, expected }) => {
     const value = entry(session("s", state), pending ? [approval("r1", "s")] : []);
 
-    expect(menuFor(value, last).map((item) => item.label)).toEqual([...expected]);
+    expect(menuFor(value, last, true).map((item) => item.label)).toEqual([...expected]);
   });
 
   test("a chosen action runs against the session and returns to it", () => {
@@ -183,9 +186,8 @@ describe("computer use approvals (CU4)", () => {
     { kind: "app", line: "Use Simulator?" },
     { kind: "headed-input", line: "Take mouse and keyboard? · Simulator" },
   ] as const)("$kind asks '$line' and offers Allow once and Deny, never an always", (c) => {
-    const waiting = entry(session("s", "needs-you"), [
-      approval("r1", "s", { kind: c.kind, app: "Simulator" }),
-    ]);
+    const request = approval("r1", "s", { kind: c.kind, app: "Simulator" });
+    const waiting = entry(session("s", "needs-you"), [request]);
 
     const state = {
       ...onHosts(initialState(true), [host("h1", [waiting])]),
@@ -193,12 +195,23 @@ describe("computer use approvals (CU4)", () => {
     } as const;
 
     expect(layout(state).texts[0]?.content).toContain(c.line);
-    expect(menuFor(waiting, null).map((item) => [item.label, item.action])).toEqual([
-      ["Allow once", { kind: "allow", requestId: "r1" }],
+    expect(menuFor(waiting, null, true).map((item) => [item.label, item.action])).toEqual([
+      ["Allow once", { kind: "allow", approval: request }],
       ["Deny", { kind: "deny", requestId: "r1" }],
       ["Interrupt", { kind: "interrupt" }],
     ]);
   });
+});
+
+test("an origin's approval is allowed once, and the answer carries what it asked (ENG-1628)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("r1", "s")),
+    origin: { origin: "https://api.example.com", method: "POST", path: "/v1/items", write: true },
+  });
+
+  const [allow] = menuFor(entry(session("s", "needs-you"), [request]), null, true);
+
+  expect(allow).toEqual({ label: "Allow once", action: { kind: "allow", approval: request } });
 });
 
 describe("an approval arriving while the app is open", () => {
@@ -508,13 +521,13 @@ test("a Lead Approval opens with its own prompt and actions, not the Navigator's
   expect({
     body: layout(state)
       .texts[0]?.content.split("\n")
-      .find((line) => /^(Approval|Question):/u.test(line)),
+      .find((line) => /^(Run this command\?|Question:)/u.test(line)),
     action: press(state, click(), click()).acts[0],
     voice: press(state, { kind: "long-press" }).state.screen,
     onlyQuestion: press(press(before, click()).state, click()).state.screen,
   }).toMatchObject({
-    body: "Approval: Run cargo build",
-    action: { action: { kind: "allow", requestId: "a" } },
+    body: "Run this command?",
+    action: { action: { kind: "allow", approval: { id: "a" } } },
     voice: { kind: "voice", voice: { requestId: null } },
     onlyQuestion: { kind: "menu", items: [{ label: "Interrupt" }] },
   });

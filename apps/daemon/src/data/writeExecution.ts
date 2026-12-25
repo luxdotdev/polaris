@@ -5,39 +5,55 @@ import { Effect, Schema } from "effect";
 import {
   bindValues,
   configure,
-  cursorRead,
-  mysqlRead,
   executeTransaction,
   knownCredentials,
-  queryError,
+  agentStatement,
   type Active,
   type ReadInput,
 } from "./execution.ts";
 import type { DataPools } from "./pools.ts";
-import { decodeResult, mysqlValue, type RawResult, type Column } from "./values.ts";
-import { writePlan, sqlTokens, identifier, writeError, updatedColumns } from "./writeSql.ts";
+import { queryError } from "./queryError.ts";
+import { writePlan, writeError, updatedColumns } from "./writeSql.ts";
 import { writeTable, type WriteTable } from "./writeTable.ts";
 import { editStatements, type EditInput } from "./writeEdits.ts";
 import { checkEdits, readWritten, refuseFloatKeys } from "./writeEditCheck.ts";
 import type { LexicalMode } from "./guard.ts";
 import { cappedPreview } from "./writeDisplay.ts";
-import { writeParams, credentialColumn, credentialTable } from "./writeRedaction.ts";
-import { writePreflight } from "./writePreflight.ts";
+import { writeParams, credentialTable, definesRoutine, literalRanges } from "./writeRedaction.ts";
+import { approvalText, hiddenParams } from "./writeApprovalText.ts";
 import {
-  identityRows,
-  identityHash,
-  insertedRows,
-  explicitInsertColumns,
-  insertedPreview,
-  rawIdentity,
-} from "./writeRows.ts";
+  unverifiedTriggers,
+  verifyTriggerAccess,
+  writePreflight,
+  type WritePreflight,
+} from "./writePreflight.ts";
+import {
+  afterRows,
+  changesOf,
+  checkPreviewKeys,
+  fenced,
+  insertEvidence,
+  lockRows,
+  names,
+  returning,
+  shownRows,
+  whereParams,
+  writtenDigests,
+  type Param,
+  type ShownRows,
+} from "./writeProof.ts";
+import { identityRows, insertedPreview, rawIdentity } from "./writeRows.ts";
+import { varying } from "./writeVarying.ts";
 import { serverEngine } from "./engine.ts";
+
+type Plan = ReturnType<typeof writePlan>;
 
 export interface WriteInput extends Omit<ReadInput, "limit" | "catalogText"> {
   dryRun: boolean;
   signal?: AbortSignal;
   expected?: number;
   expectedIdentity?: string | undefined;
+  expectedChanges?: string | undefined;
   previewed?: boolean | undefined;
 }
 
@@ -45,187 +61,29 @@ export interface WritePreview {
   affected: number;
   previewed?: boolean | undefined;
   identity?: string;
+  /** A digest of the rows' values before and after. */
+  changes?: string;
   columns: string[];
   before: DataValue[][];
   after: DataValue[][];
   note: string;
   params?: DataValue[];
+  /** What the approval shows; only a dry run has one. */
+  statement?: ReturnType<typeof approvalStatement>;
   redactedCells?: Array<{ row: number; column: number; changed: boolean }>;
   databaseFilledColumns?: string[];
   previewFacts?: { capped: boolean; truncated: boolean; readByKey: boolean; sequences: boolean };
   target?: { schema: string; table: string };
 }
 
-type PreviewRaw = RawResult & {
-  truncated?: boolean;
-  clipped?: ReadonlyMap<string, { preview: string; bytes: number }>;
-};
-
-class RolledBack extends Error {
-  constructor(readonly result: WritePreview) {
-    super("Data preview rolled back");
-  }
-}
-
-async function rawRead(
-  tx: TransactionSQL,
-  active: Active,
-  sql: string,
-  params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
-  input: WriteInput
-) {
-  let raw: PreviewRaw;
-
-  if (input.source.engine === "postgres") raw = await cursorRead(tx, active, sql, params, 20);
-  else raw = await mysqlRead(tx, active, sql, params, 20);
-
-  for (const key of raw.clipped?.keys() ?? []) {
-    const column = Number(key.split(":")[1]);
-
-    if (credentialColumn(raw.columns[column]?.name ?? ""))
-      throw writeError(
-        "A credential column was clipped before its change could be compared.",
-        "Narrow the preview or use your project's migration tool."
-      );
-  }
-
-  return {
-    ...decodeResult(raw, serverEngine(input.source.engine), knownCredentials(input.connection)),
-    raw,
-  };
-}
-
-export function whereParams(
-  plan: ReturnType<typeof writePlan>,
-  mode: LexicalMode,
-  params: ReadonlyArray<DataValue>
-) {
-  if (mode.engine === "mysql") {
-    const preceding = sqlTokens(plan.sql.slice(0, plan.whereOffset), mode).filter(
-      (t) => t.word === "?"
-    ).length;
-
-    return { sql: plan.where, params: params.slice(preceding) };
-  }
-
-  const selected: DataValue[] = [];
-  let sql = "";
-  let end = 0;
-
-  for (const token of sqlTokens(plan.where, mode)) {
-    // PostgreSQL positional parameters are punctuation '$' followed by integer tokens.
-    if (token.raw !== "$") continue;
-    const match = plan.where.slice(token.start).match(/^\$(\d+)/);
-
-    if (!match) continue;
-    selected.push(params[Number(match[1]) - 1] ?? null);
-    sql += plan.where.slice(end, token.start) + `$${selected.length}`;
-    end = token.start + match[0].length;
-  }
-
-  return { sql: sql + plan.where.slice(end), params: selected };
-}
-
-async function beforeRows(
-  tx: TransactionSQL,
-  active: Active,
-  input: WriteInput,
-  plan: ReturnType<typeof writePlan>,
-  table: WriteTable,
-  mode: LexicalMode
-) {
-  if (!table.primaryKey.length || !["UPDATE", "DELETE"].includes(plan.keyword))
-    return { columns: [], rows: [], raw: undefined };
-  const where = whereParams(plan, mode, input.params ?? []);
-
-  return rawRead(
-    tx,
-    active,
-    `SELECT * FROM ${table.sql} ${where.sql} ORDER BY ${table.primaryKey.map((key) => identifier(key, input.source.engine)).join(",")} LIMIT 20 FOR UPDATE`,
-    bindValues(where.params, input.source.engine),
-    input
-  );
-}
-
-async function afterRows(
-  tx: TransactionSQL,
-  active: Active,
-  input: WriteInput,
-  table: WriteTable,
-  before: Awaited<ReturnType<typeof beforeRows>>
-) {
-  const rows: DataValue[][] = [];
-  let truncated = false;
-  const changes: boolean[][] = [];
-
-  for (const row of before.raw ?? []) {
-    const params = table.primaryKey.map((key) => {
-      const index = before.columns.findIndex((col) => col.name === key);
-      const value = row[index];
-
-      if (value == null) throw writeError("A primary key could not be read.");
-      const buffer = Buffer.from(value);
-
-      if (input.source.engine === "postgres") return buffer.toString();
-      const column = before.columns[index]!;
-
-      if ([16, 245, 249, 250, 251, 252, 253, 254].includes(column.type)) return buffer;
-
-      return bindValues([mysqlValue(buffer, column, false)], "mysql")[0]!;
-    });
-
-    const predicate = table.primaryKey
-      .map(
-        (key, i) =>
-          `${identifier(key, input.source.engine)}=${input.source.engine === "postgres" ? `$${i + 1}` : "?"}`
-      )
-      .join(" AND ");
-
-    const result = await rawRead(
-      tx,
-      active,
-      `SELECT * FROM ${table.sql} WHERE ${predicate} LIMIT 1`,
-      params,
-      input
-    );
-
-    if (result.rows.length !== 1)
-      throw writeError(
-        "An updated row could not be read by its original primary key.",
-        "Change primary keys through a migration or the app's own code, not execute."
-      );
-    changes.push(
-      result.raw.columns.map((_, i) => rawIdentity(row, [i]) !== rawIdentity(result.raw[0]!, [i]))
-    );
-    rows.push(...result.rows);
-    truncated ||= result.raw.truncated === true;
-  }
-
-  return { rows, truncated, changes };
-}
-
-export function checkPreviewKeys(raw: PreviewRaw | undefined, primaryKey: ReadonlyArray<string>) {
-  if (!raw) return;
-
-  for (const key of primaryKey) {
-    const column = raw.columns.findIndex((value) => value.name === key);
-
-    if (
-      column < 0 ||
-      raw.some((row, index) => row[column] == null || raw.clipped?.has(`${index}:${column}`))
-    )
-      throw writeError(
-        "A primary key was omitted or clipped in the preview.",
-        "Use your project's migration tool for this write."
-      );
-  }
-}
+/** Ends a finished preview's transaction; Polaris's own error, so every caller gets it unchanged. */
+const rolledBack = () => writeError("Data preview rolled back");
 
 export { cappedPreview } from "./writeDisplay.ts";
 
 function checkUpdatedKey(
   input: WriteInput,
-  plan: ReturnType<typeof writePlan>,
+  plan: Plan,
   table: WriteTable | undefined,
   mode: LexicalMode
 ) {
@@ -247,144 +105,272 @@ function checkUpdatedKey(
     );
 }
 
-async function insertEvidence(
-  tx: TransactionSQL,
-  active: Active,
-  input: WriteInput,
-  table: WriteTable,
-  plan: ReturnType<typeof writePlan>,
-  mode: LexicalMode,
-  identities: RawResult,
-  affected: number
-) {
-  const raw = insertedRows(
-    identities,
-    await identityRows(tx, active, input, table, { sql: "", params: [] }, true),
-    table
+const drifted = (message: string) =>
+  writeError(
+    `${message} The transaction was rolled back.`,
+    "Preview the changed data and request approval again."
   );
-
-  if (raw.length !== affected)
-    throw writeError(
-      "The inserted rows changed during the write. The transaction was rolled back."
-    );
-
-  const explicit = explicitInsertColumns(
-    plan,
-    mode,
-    raw.columns.map((c) => c.name)
-  );
-
-  const indexes = raw.columns.flatMap((col, i) =>
-    explicit.some((name) =>
-      input.source.engine === "mysql"
-        ? name.toLowerCase() === col.name.toLowerCase()
-        : name === col.name
-    )
-      ? [i]
-      : []
-  );
-
-  const databaseFilledColumns = raw.columns
-    .filter((_, i) => !indexes.includes(i))
-    .map((column) => column.name);
-
-  const sequenceRows: unknown =
-    input.source.engine === "postgres"
-      ? await tx`SELECT a.attname::text AS name FROM pg_attribute a WHERE a.attrelid=to_regclass(${table.sql}) AND a.attnum>0 AND NOT a.attisdropped AND pg_get_serial_sequence(${table.sql},a.attname) IS NOT NULL`
-      : await tx`SELECT CAST(COLUMN_NAME AS CHAR) AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=${table.schema} AND TABLE_NAME=${table.table} AND EXTRA LIKE '%auto_increment%'`;
-
-  const sequences = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ name: Schema.String })))(
-    sequenceRows
-  ).some((column) => databaseFilledColumns.includes(column.name));
-
-  return { raw, identity: identityHash(raw, indexes), databaseFilledColumns, sequences };
-}
 
 function checkDrift(input: WriteInput, affected: number, identity: string | undefined) {
   if (input.expected !== undefined && input.expected !== affected)
-    throw writeError(
-      `The write affected ${affected} rows; the dry run affected ${input.expected}. The transaction was rolled back.`,
-      "Preview the changed data and request approval again."
-    );
+    throw drifted(`The write affected ${affected} rows; the dry run affected ${input.expected}.`);
 
   if (input.expectedIdentity !== undefined && identity !== input.expectedIdentity)
-    throw writeError(
-      "The affected row identities changed after the preview. The transaction was rolled back.",
-      "Preview the changed data and request approval again."
-    );
+    throw drifted("The affected row identities changed after the preview.");
+}
+
+function checkChanges(input: WriteInput, changes: string) {
+  if (input.expectedChanges !== undefined && changes !== input.expectedChanges)
+    throw drifted("The rows' values are no longer the ones previewed.");
+}
+
+/** What a finished write did, as its preview shows it. */
+interface Change {
+  readonly affected: number;
+  readonly identity?: string | undefined;
+  readonly changes?: string | undefined;
+  readonly before: ShownRows;
+  readonly after: { rows: DataValue[][]; truncated: boolean; changes?: boolean[][] };
+  readonly insert?: Awaited<ReturnType<typeof insertEvidence>> | undefined;
 }
 
 export function writePreview(
   input: WriteInput,
-  affected: number,
-  triggers: boolean,
-  identity: string | undefined,
-  table: WriteTable | undefined,
-  before: { columns: ReadonlyArray<Column>; rows: DataValue[][]; raw?: PreviewRaw | undefined },
-  after: { rows: DataValue[][]; truncated: boolean; changes?: boolean[][] },
-  insert: Awaited<ReturnType<typeof insertEvidence>> | undefined,
-  params: DataValue[]
+  table: WriteTable,
+  { affected, identity, changes, before, after, insert }: Change,
+  params: DataValue[],
+  generated: ReadonlyArray<string> = []
 ) {
   const inserted = insert ? insertedPreview(insert.raw, input) : undefined;
-
-  const hidden = table !== undefined && credentialTable(table);
+  const hidden = credentialTable(table);
 
   const preview = inserted
     ? cappedPreview({ ...inserted, rows: [] }, inserted.rows, input, undefined, hidden)
     : cappedPreview(before, after.rows, input, after.changes, hidden);
 
+  const columns = insert?.raw.columns ?? before.columns;
+  const filled = [...(insert?.databaseFilledColumns ?? []), ...generated];
+
   return {
     affected,
-    previewed: !triggers,
+    previewed: true,
     ...(identity === undefined ? undefined : { identity }),
+    ...(changes === undefined ? undefined : { changes }),
     ...preview,
     params,
     databaseFilledColumns: preview.columns.filter((_, i) =>
-      insert?.databaseFilledColumns.includes(insert.raw.columns[i]?.name ?? "")
+      names(filled, columns[i]?.name ?? "", input.source.engine)
     ),
     previewFacts: {
       capped:
         affected > Math.max(preview.before.length, preview.after.length) &&
         (before.columns.length > 0 || inserted !== undefined),
       truncated: before.raw?.truncated === true || after.truncated || preview.truncated,
-      readByKey: !insert && (table?.primaryKey.length ?? 0) > 0,
+      readByKey: !insert && table.primaryKey.length > 0,
       sequences: insert?.sequences ?? false,
     },
     note: "",
-    ...(table ? { target: { schema: table.schema, table: table.table } } : undefined),
+    target: { schema: table.schema, table: table.table },
   };
 }
 
-async function readIdentities(
+function notPreviewedNote(ddl: boolean, preflight: WritePreflight) {
+  if (ddl) return "Not previewed: this statement changes the schema";
+
+  if (preflight === "unverified-triggers")
+    return `Not previewed: this database user can't see whether a table has triggers. ${verifyTriggerAccess}`;
+
+  if (preflight === "triggers") return "Not previewed: this table has triggers";
+
+  return undefined;
+}
+
+function checkPreviewApproval(input: WriteInput, preflight: WritePreflight) {
+  if (input.previewed === false) return;
+  const requestAgain = "Request approval to run without preview.";
+
+  if (preflight === "unverified-triggers") throw writeError(`${unverifiedTriggers}.`, requestAgain);
+
+  if (
+    preflight === "triggers" &&
+    (input.previewed === true ||
+      input.expected !== undefined ||
+      input.expectedIdentity !== undefined)
+  )
+    throw writeError(`This table now has triggers. ${requestAgain}`);
+}
+
+/** The statement as its approval shows it, refused when it can't be shown as it runs (V-556). */
+function approvalStatement(
+  input: WriteInput,
+  plan: Plan,
+  mode: LexicalMode,
+  table: WriteTable | undefined,
+  params: ReadonlyArray<DataValue>
+) {
+  const shown = approvalText(input.sql, mode, {
+    known: knownCredentials(input.connection),
+    credentials: literalRanges(plan, mode, table),
+    names: table ? [table.schema, table.table, ...table.columns] : [],
+    routine: definesRoutine(plan, mode),
+  });
+
+  return { ...shown, hiddenParams: hiddenParams(input.params ?? [], params) };
+}
+
+interface Prepared {
+  readonly plan: Plan;
+  readonly mode: LexicalMode;
+  readonly table: WriteTable | undefined;
+  /** Columns set when the statement runs, whose previewed value is provisional. */
+  readonly generated: ReadonlyArray<string>;
+}
+
+/** Runs the statement on its resolved table; `finish` adds the row fence and what it returns. */
+async function runStatement(
   tx: TransactionSQL,
   active: Active,
   input: WriteInput,
-  table: WriteTable | undefined,
-  plan: ReturnType<typeof writePlan>,
-  mode: LexicalMode,
-  triggers: boolean
+  { plan, table }: Prepared,
+  finish?: (sql: string) => { sql: string; params: ReadonlyArray<Param> }
 ) {
-  if (!table || triggers) return undefined;
+  if (active.stopped) throw writeError("The write was cancelled.");
 
-  return identityRows(
+  const named = table
+    ? plan.sql.slice(0, plan.targetStart) + table.sql + plan.sql.slice(plan.targetEnd)
+    : plan.sql;
+
+  const { sql, params } = finish?.(named) ?? { sql: named, params: [] };
+
+  const query = tx<
+    Array<unknown> & { count: number }
+  >`${tx.unsafe(sql, [...bindValues(input.params ?? [], input.source.engine), ...params])}`;
+
+  active.query = query;
+
+  const result = await query.catch(function refused(error) {
+    // Naming the target in full moved what follows it by this much.
+    const prefix = " ".repeat(Math.max(0, named.length - plan.sql.length));
+
+    throw queryError(error, [], { location: { sql: plan.sql, prefix }, agent: active.agent });
+  });
+
+  return {
+    rows: result,
+    affected: Schema.decodeUnknownSync(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))(
+      result.count ?? 0
+    ),
+  };
+}
+
+/** An UPDATE or DELETE held to the rows its WHERE picked, or undefined when it reached others. */
+async function changeRows(
+  tx: TransactionSQL,
+  active: Active,
+  input: WriteInput,
+  prepared: Prepared & { readonly table: WriteTable }
+) {
+  const { plan, mode, table, generated } = prepared;
+  const { engine } = input.source;
+
+  const written =
+    plan.keyword === "UPDATE"
+      ? updatedColumns(plan.sql, mode).filter((column) => !names(generated, column, engine))
+      : undefined;
+
+  // Fails as the database words it, at the statement's own position.
+  if (written?.some((column) => !names(table.columns, column, engine))) {
+    await runStatement(tx, active, input, prepared);
+
+    return undefined;
+  }
+
+  const locked = await lockRows(
     tx,
     active,
     input,
     table,
-    plan.keyword === "INSERT"
-      ? { sql: "", params: [] }
-      : whereParams(plan, mode, input.params ?? []),
-    plan.keyword === "INSERT"
+    whereParams(plan, mode, input.params ?? []),
+    written
   );
+
+  const before = await shownRows(tx, active, input, table, locked);
+
+  if (before === undefined) return undefined;
+  checkPreviewKeys(before.raw, table.primaryKey);
+
+  const { rows, affected } = await runStatement(tx, active, input, prepared, (sql) => {
+    // With no row to hold, the statement runs as written: it fails as itself, or must change none.
+    const fence = locked.count === 0 ? undefined : locked.fence?.(input.params?.length ?? 0);
+    const held = fence === undefined ? sql : fenced(sql, plan.where, fence);
+
+    return {
+      sql: engine === "postgres" ? held + returning(table, written) : held,
+      params: fence?.params ?? [],
+    };
+  });
+
+  checkDrift(input, affected, locked.identity);
+  const digests = await writtenDigests(tx, active, input, table, locked, written, rows);
+  const changes = changesOf(locked, affected, digests, written === undefined);
+
+  if (changes === undefined) return undefined;
+
+  const after =
+    written === undefined
+      ? { rows: [], truncated: false }
+      : await afterRows(tx, active, input, table, before);
+
+  return { affected, identity: locked.identity, changes, before, after };
 }
 
-function notPreviewedNote(ddl: boolean, triggers: boolean) {
-  if (ddl) return "Not previewed: this statement changes the schema";
+async function insertRows(
+  tx: TransactionSQL,
+  active: Active,
+  input: WriteInput,
+  prepared: Prepared & { readonly table: WriteTable }
+) {
+  const { plan, mode, table, generated } = prepared;
+  const existing = await identityRows(tx, active, input, table, { sql: "", params: [] }, true);
+  const { affected } = await runStatement(tx, active, input, prepared);
 
-  if (triggers) return "Not previewed: this table has triggers";
+  const insert = await insertEvidence(
+    tx,
+    active,
+    input,
+    table,
+    plan,
+    mode,
+    existing,
+    affected,
+    generated
+  );
 
-  return undefined;
+  checkDrift(input, affected, insert.identity);
+
+  return {
+    affected,
+    identity: insert.identity,
+    before: noRows,
+    after: { rows: [], truncated: false },
+    insert,
+  };
 }
+
+const noRows: ShownRows = { columns: [], rows: [] };
+
+const unpreviewed = (note: string, params: DataValue[]): WritePreview => ({
+  affected: 0,
+  columns: [],
+  before: [],
+  after: [],
+  previewed: false,
+  note,
+  params,
+});
+
+const VARIES =
+  "Not previewed: this statement can pick other rows or values each time it runs, so a preview wouldn't show what it does";
 
 async function write(tx: TransactionSQL, active: Active, input: WriteInput): Promise<WritePreview> {
   const mode = await configure(tx, serverEngine(input.source.engine), input.timeoutMs ?? 30000);
@@ -393,69 +379,54 @@ async function write(tx: TransactionSQL, active: Active, input: WriteInput): Pro
 
   checkUpdatedKey(input, plan, table, mode);
 
-  const triggers = await writePreflight(tx, input.source, table, plan.sql, mode);
-
-  const noPreview = notPreviewedNote(plan.ddl, triggers);
+  const preflight = await writePreflight(tx, input.source, table, plan.sql, mode);
+  const { unprovable, generated } = await varying(tx, plan, mode, table);
+  const noPreview = notPreviewedNote(plan.ddl, preflight) ?? (unprovable ? VARIES : undefined);
   const known = knownCredentials(input.connection);
   const params = writeParams(plan, mode, input.params ?? [], known, table);
 
-  if (noPreview && input.dryRun)
+  const statement = input.dryRun
+    ? { statement: approvalStatement(input, plan, mode, table, params) }
+    : undefined;
+
+  if (noPreview && input.dryRun) return { ...statement, ...unpreviewed(noPreview, params) };
+
+  checkPreviewApproval(input, preflight);
+
+  // The user approved this run without a preview, or it has no table to compare rows of.
+  if (table === undefined || input.previewed === false || preflight !== "clear") {
+    const { affected } = await runStatement(tx, active, input, { plan, mode, table, generated });
+    checkDrift(input, affected, undefined);
+
     return {
-      affected: 0,
-      columns: [],
-      before: [],
-      after: [],
-      previewed: false,
-      note: noPreview,
-      params,
+      ...unpreviewed("", params),
+      affected,
+      ...(table ? { target: { schema: table.schema, table: table.table } } : undefined),
     };
+  }
 
-  if (triggers && input.previewed !== false && input.expected !== undefined)
-    throw writeError("This table now has triggers. Request approval to run without preview.");
+  const prepared = { plan, mode, table, generated };
 
-  const before = table
-    ? await beforeRows(tx, active, input, plan, table, mode)
-    : { columns: [], rows: [], raw: undefined };
+  const change =
+    plan.keyword === "INSERT"
+      ? await insertRows(tx, active, input, prepared)
+      : await changeRows(tx, active, input, prepared);
 
-  if (table) checkPreviewKeys(before.raw, table.primaryKey);
+  if (change === undefined) {
+    if (input.dryRun) return { ...statement, ...unpreviewed(VARIES, params) };
+    throw drifted("The write reached other rows than the ones it previewed.");
+  }
 
-  const identities = await readIdentities(tx, active, input, table, plan, mode, triggers);
-  let identity = identities ? identityHash(identities) : undefined;
+  if ("changes" in change) checkChanges(input, change.changes);
 
-  if (active.stopped) throw writeError("The write was cancelled.");
-
-  const statement = table
-    ? plan.sql.slice(0, plan.targetStart) + table.sql + plan.sql.slice(plan.targetEnd)
-    : plan.sql;
-
-  const query = tx<
-    Array<never> & { count: number }
-  >`${tx.unsafe(statement, bindValues(input.params ?? [], input.source.engine))}`;
-
-  active.query = query;
-  const result = await query;
-
-  const affected = Schema.decodeUnknownSync(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))(
-    result.count ?? 0
-  );
-
-  const insert =
-    table && identities && plan.keyword === "INSERT"
-      ? await insertEvidence(tx, active, input, table, plan, mode, identities, affected)
-      : undefined;
-
-  if (insert) identity = insert.identity;
-  checkDrift(input, affected, identity);
-
-  const after =
-    table && plan.keyword === "UPDATE"
-      ? await afterRows(tx, active, input, table, before)
-      : { rows: [], truncated: false };
-
-  return writePreview(input, affected, triggers, identity, table, before, after, insert, params);
+  return { ...statement, ...writePreview(input, table, change, params, generated) };
 }
 
-export async function executeWrite(pools: DataPools, input: WriteInput, signal: AbortSignal) {
+/** Only agents call `execute`, so its errors never quote a row (V-525); grid edits are the user's. */
+const forAgent = (input: WriteInput): WriteInput => ({ ...input, redact: true });
+
+export async function executeWrite(pools: DataPools, call: WriteInput, signal: AbortSignal) {
+  const input = forAgent(call);
   let preview: WritePreview | undefined;
 
   try {
@@ -464,7 +435,7 @@ export async function executeWrite(pools: DataPools, input: WriteInput, signal: 
 
       if (input.dryRun) {
         preview = result;
-        throw new RolledBack(result);
+        throw rolledBack();
       }
 
       return result;
@@ -475,7 +446,7 @@ export async function executeWrite(pools: DataPools, input: WriteInput, signal: 
       preview !== undefined &&
       !signal.aborted &&
       error instanceof DataError &&
-      error.message === "Data preview rolled back"
+      error.message === rolledBack().message
     )
       return preview;
     throw error;
@@ -492,7 +463,10 @@ export function writeEffect(pools: DataPools, input: WriteInput) {
         input,
         input.signal ? AbortSignal.any([signal, input.signal]) : signal
       )),
-    catch: (error) => queryError(error, knownCredentials(input.connection)),
+    catch: (error) =>
+      queryError(error, knownCredentials(input.connection), {
+        agent: agentStatement(forAgent(input)),
+      }),
   }).pipe(
     Effect.onInterrupt(() =>
       Effect.promise(async () => {

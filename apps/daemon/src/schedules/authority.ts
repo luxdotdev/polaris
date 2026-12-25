@@ -18,6 +18,7 @@ import {
   type ScheduleFailureReason,
   type ScheduleId,
   ScheduleLimit,
+  SchedulePlacement,
   type ScheduleRule,
   type ScheduleTarget,
   ScheduleUnknown,
@@ -27,10 +28,12 @@ import {
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { countsAsRunning, type SessionAction, starterChain } from "../engine/sessionGrantPolicy.ts";
+import { oneLine } from "../engine/grantAction.ts";
 import { hostSettings } from "../settings/index.ts";
 import type { ReadModel } from "../store/model.ts";
 import { type Actor, unattributedReason } from "../transport/actor.ts";
 import type { ScheduleChange } from "./service.ts";
+import { defaultGrace } from "./time.ts";
 
 /** The fields a create settles for good: who made it and what its firings may do. */
 export type ScheduleOwner = Pick<Schedule, "creator" | "chain" | "authority">;
@@ -252,28 +255,64 @@ const exceedsRefusal = (
     : `This Schedule fires with the ${missing} Grant, which this session doesn't hold.`;
 };
 
+type Described = Pick<Schedule, "workspaceId" | "message" | "rule" | "zone" | "target"> & {
+  readonly endsAt?: Schedule["endsAt"] | undefined;
+  readonly graceSeconds?: Schedule["graceSeconds"] | undefined;
+};
+
 const ruleText = (rule: ScheduleRule, zone: string) =>
   Predicate.isTagged(rule, "Once") ? `Once at ${rule.at}` : `${rule.expression} (${zone})`;
 
-const targetText = (model: ReadModel, target: ScheduleTarget, caller?: SessionId) =>
-  Predicate.isTagged(target, "OwnSession")
-    ? caller === undefined || target.sessionId === caller
-      ? "Sends a Turn to this session"
-      : `Sends a Turn to ${model.sessions.get(target.sessionId)?.session.title || target.sessionId}`
-    : `Starts ${target.start.harness} · ${target.start.permissionMode}\nModel: ${target.start.model ?? "Harness default"}${startsWithDaybreak(target) ? " · Daybreak" : ""}`;
+/** How late it may still run, where that isn't the rule's default. */
+const graceText = ({ rule, graceSeconds }: Described) => {
+  if (graceSeconds === undefined || graceSeconds === defaultGrace(rule)) return [];
+
+  return [
+    graceSeconds === null
+      ? "Runs however late it is"
+      : `Runs only if at most ${graceSeconds} seconds late`,
+  ];
+};
+
+const placed = SchedulePlacement.match({
+  InPlace: () => [],
+  NewWorktree: ({ baseRef }) => [`In a new worktree${baseRef === null ? "" : ` from ${baseRef}`}`],
+  ExistingWorktree: ({ path }) => [`In ${path}`],
+});
+
+const targetText = (model: ReadModel, target: ScheduleTarget, caller?: SessionId) => {
+  if (Predicate.isTagged(target, "OwnSession"))
+    return caller === undefined || target.sessionId === caller
+      ? ["Sends a Turn to this session"]
+      : [
+          `Sends a Turn to ${model.sessions.get(target.sessionId)?.session.title || target.sessionId}`,
+        ];
+  const { start } = target;
+
+  return [
+    `Starts ${start.harness} · ${start.permissionMode}`,
+    ...placed(start.placement),
+    `Model: ${start.model ?? "Harness default"}${start.daybreak === true ? " · Daybreak" : ""}`,
+    ...(start.effort === null ? [] : [`Effort: ${start.effort}`]),
+  ];
+};
 
 /**
  * What the Grant Approval shows: when, in which Workspace, what it starts, and the whole
  * message, never cut: it fires later with no one watching.
  */
-export const scheduleDescription = (
-  model: ReadModel,
-  fields: Pick<Schedule, "workspaceId" | "message" | "rule" | "zone" | "target">,
-  caller?: SessionId
-) => {
+export const scheduleDescription = (model: ReadModel, fields: Described, caller?: SessionId) => {
   const workspace = model.workspaces.get(fields.workspaceId)?.name ?? fields.workspaceId;
 
-  return `${ruleText(fields.rule, fields.zone)} in ${workspace}\n${targetText(model, fields.target, caller)}\n${fields.message}`;
+  return [
+    `${ruleText(fields.rule, fields.zone)} in ${workspace}`,
+    ...(fields.endsAt == null ? [] : [`Until ${fields.endsAt}`]),
+    ...graceText(fields),
+    ...targetText(model, fields.target, caller),
+  ]
+    .map(oneLine)
+    .concat(fields.message)
+    .join("\n");
 };
 
 /** Leads the Approval of a create or change that asks because the user paused another Schedule. */
@@ -296,6 +335,15 @@ const ownerOf = (model: ReadModel, session: AgentSession): ScheduleOwner => {
       permissionMode: session.permissionMode,
     }),
   };
+};
+
+/** Says which action an Approval is for, above what the Schedule does. */
+const ACTION_TEXT: Readonly<Record<ScheduleAction, (id: string) => string>> = {
+  change: (id) => `Changes ${id} to:`,
+  pause: (id) => `Pauses ${id}`,
+  resume: (id) => `Resumes ${id}`,
+  cancel: (id) => `Cancels ${id}`,
+  runNow: (id) => `Runs ${id} now`,
 };
 
 /** Change, resume and run now send a Schedule's message; pause and cancel only narrow it. */
@@ -568,7 +616,7 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
 
   /** A create: an agent's needs the `schedule` Grant and may not exceed the agent. */
   const admit = Effect.fnUntraced(function* (
-    input: Pick<ScheduleCreateInput, "workspaceId" | "target" | "message" | "rule" | "zone">,
+    input: Omit<ScheduleCreateInput, "scheduleId">,
     by: Actor,
     model: ReadModel
   ) {
@@ -649,6 +697,11 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
         rule: options.change?.rule ?? schedule.rule,
         zone: options.change?.zone ?? schedule.zone,
         target: options.change?.target ?? schedule.target,
+        endsAt: options.change?.endsAt === undefined ? schedule.endsAt : options.change.endsAt,
+        graceSeconds:
+          options.change?.graceSeconds === undefined
+            ? schedule.graceSeconds
+            : options.change.graceSeconds,
       },
       session.id
     );
@@ -656,10 +709,7 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     yield* deps
       .authorizeSessionAction(session.id, {
         rpc,
-        detail:
-          action === "cancel"
-            ? `Cancels ${schedule.shortId}\n${described}`
-            : `${pausedNote(paused, `changing ${schedule.shortId}`)}${described}`,
+        detail: `${action === "cancel" ? "" : pausedNote(paused, `changing ${schedule.shortId}`)}${ACTION_TEXT[action](schedule.shortId)}\n${described}`,
         ask: paused.length > 0,
       })
       .pipe(Effect.catchTag("NotFound", () => Effect.fail(unknown)));

@@ -7,6 +7,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import type { HeldRefusal } from "../../constellation/sweeps/index.ts";
+import { isPolarisWorkspace } from "../../developerMode/service.ts";
 import type { DataSources } from "../../data/index.ts";
 import type { TraceRuntime, TraceSessions, TraceStore } from "../../traces/index.ts";
 import type { TraceSessionTools, TraceToolContext, TracesInput } from "../tools/traces.ts";
@@ -54,13 +55,7 @@ export const sessionTraceTools = (
   const selfReadable = (workspaceId: WorkspaceId) =>
     developerMode === undefined
       ? Effect.succeed(false)
-      : Effect.map(
-          developerMode,
-          (mode) =>
-            mode.effective &&
-            mode.polarisWorkspaceId !== null &&
-            mode.polarisWorkspaceId === workspaceId
-        );
+      : Effect.map(developerMode, (mode) => isPolarisWorkspace(mode, workspaceId));
 
   const checkoutContext = Effect.fnUntraced(function* (
     id: Parameters<TraceSessionTools["context"]>[0],

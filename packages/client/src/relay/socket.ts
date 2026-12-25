@@ -7,16 +7,16 @@
  */
 import {
   decodeDataFrame,
+  decodeNonce,
   decodeRelayControl,
   encodeControl,
   encodeDataFrame,
-  fromBase64Url,
+  parseRelayUrl,
   type RelayAddress,
   type RelayLimits,
   RelayOp,
-  toBase64Url,
 } from "@polaris/protocol/relay";
-import { proveRelayKey, type RelayIdentity } from "@polaris/protocol/relay/party";
+import { proveToRelay, type RelayIdentity } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
 import { Pacer } from "./pacer.ts";
 
@@ -84,7 +84,11 @@ export class RelaySocket {
   /** Why the last attempt ended, for a session that gives up waiting. */
   lastError = "not connected yet";
 
-  constructor(private readonly options: RelaySocketOptions) {}
+  private readonly url: string | null;
+
+  constructor(private readonly options: RelaySocketOptions) {
+    this.url = parseRelayUrl(options.url)?.href ?? null;
+  }
 
   get isReady(): boolean {
     return this.ready;
@@ -234,7 +238,14 @@ export class RelaySocket {
   }
 
   private dial(): void {
-    const ws = new WebSocket(this.options.url);
+    if (this.url === null) {
+      this.lastError = "invalid relay URL";
+      this.notify();
+
+      return;
+    }
+
+    const ws = new WebSocket(this.url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
@@ -247,7 +258,7 @@ export class RelaySocket {
     };
 
     ws.onerror = () => {
-      this.lastError = `could not reach the relay at ${this.options.url}`;
+      this.lastError = `could not reach the relay at ${this.url}`;
     };
 
     ws.onclose = (event) => {
@@ -302,9 +313,9 @@ export class RelaySocket {
   }
 
   private authenticate(ws: WebSocket, nonce: string, limits: RelayLimits): void {
-    const bytes = Option.getOrNull(fromBase64Url(nonce));
+    const bytes = Option.getOrNull(decodeNonce(nonce));
 
-    if (bytes === null) {
+    if (bytes === null || this.url === null) {
       ws.close();
 
       return;
@@ -315,8 +326,7 @@ export class RelaySocket {
       encodeControl({
         t: "auth",
         role: "device",
-        key: toBase64Url(this.options.identity.publicKey),
-        sig: toBase64Url(proveRelayKey(this.options.identity, bytes, "device")),
+        ...proveToRelay(this.options.identity, bytes, "device", this.url),
       })
     );
   }

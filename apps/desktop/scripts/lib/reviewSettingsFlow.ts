@@ -80,8 +80,9 @@ const acceptBranch = async (page: Page, step: ReviewSettingsFlowInput["step"]) =
     (await call(page, "settings.get", {})).sessions.workspaceAcceptBranch;
 
   await nav(page, "Sessions");
-  await page.getByRole("combobox", { name: /commit differently/ }).click();
-  await page.getByRole("option", { name: /^smoke-repo/ }).click();
+  // A Workspace joins the Accepting work card from its menu; each then has its own row.
+  await page.getByRole("button", { name: "Add a workspace…" }).click();
+  await page.getByRole("menuitem", { name: /^smoke-repo/ }).click();
   await until(
     async () => Object.values(await overrides()).includes("current"),
     "the smoke Workspace committing to its current branch"

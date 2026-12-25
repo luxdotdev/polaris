@@ -95,7 +95,9 @@ test("a write is approved once, consumed once, and preserves its completed recei
         decision: ApprovalDecision.cases.Allow.make({ remember: false }),
         resolvedBy: "test",
       });
-      expect(yield* approvals.awaitApproval(ids[0], 5)).toEqual({ status: "approved" });
+      expect(yield* approvals.awaitApproval(ids[0], 5, started.session.id)).toEqual({
+        status: "approved",
+      });
 
       const claimed = yield* Effect.all(
         [approvals.writes.claim(ids[0]), approvals.writes.claim(ids[0])],
@@ -150,7 +152,7 @@ for (const ending of endings)
             at: new Date().toISOString(),
           })
         );
-        const waiting = yield* startWaiting(approvals.awaitApproval(id, 1000));
+        const waiting = yield* startWaiting(approvals.awaitApproval(id, 1000, started.session.id));
         yield* decide(ending);
         const outcome = yield* Fiber.join(waiting);
 
@@ -200,7 +202,7 @@ test("denial keeps the user's reason and cannot be answered again", () =>
         decision: ApprovalDecision.cases.Allow.make({ remember: false }),
         resolvedBy: "test",
       });
-      expect(yield* approvals.awaitApproval(id, 5)).toEqual({
+      expect(yield* approvals.awaitApproval(id, 5, started.session.id)).toEqual({
         status: "denied",
         reason: "Use staging",
       });
@@ -244,8 +246,32 @@ test("a Harness cannot forge a write card and Answer cannot approve one", () =>
         decision: ApprovalDecision.cases.Answer.make({ text: "yes" }),
         resolvedBy: "test",
       });
-      expect(yield* letExpire(approvals.awaitApproval(id, 5))).toEqual({ status: "pending" });
+      expect(yield* letExpire(approvals.awaitApproval(id, 5, started.session.id))).toEqual({
+        status: "pending",
+      });
       expect(yield* approvals.writes.claim(id)).toBe(false);
+    })
+  ));
+
+test("a write's text names every bound value, and says which are hidden (V-556)", () =>
+  run(
+    Effect.gen(function* () {
+      yield* seedDataSession;
+      const approvals = yield* DataApprovals;
+      const text = "UPDATE items SET v=$1, w=$2 WHERE token=$3";
+
+      yield* approvals.writes.open(started.session.id, started.turns[0]!.id, {
+        ...writeCard("bound"),
+        statement: { text, hidden: [], hiddenParams: [2] },
+        params: ["hidden", null, "[redacted]"],
+      });
+
+      expect((yield* approvals.writes.lookup("bound"))!.request.detail?.split("\n")).toEqual([
+        "Dry run · rolled back · 2 rows",
+        text,
+        'Values: $1 = "hidden", $2 = null, $3 = hidden',
+        "Fix the count",
+      ]);
     })
   ));
 
@@ -274,7 +300,7 @@ test("F4/F14: not-previewed cards persist params and denial names the write", ()
         decision: ApprovalDecision.cases.Deny.make({ reason: null }),
         resolvedBy: "test",
       });
-      expect(yield* approvals.awaitApproval(id, 100)).toEqual({
+      expect(yield* approvals.awaitApproval(id, 100, started.session.id)).toEqual({
         status: "denied",
         reason: "The user denied this write.",
       });

@@ -11,6 +11,8 @@ import {
   type MenuEntryInput,
 } from "@polaris/ui";
 import type { ReactElement } from "react";
+import { expandHome } from "../../../../shared/hostPath.ts";
+import { useApp } from "../../../shell/hooks.ts";
 import { resolvePath } from "../../../routes/editor.ts";
 import { copyEntry } from "../../../shell/menu/index.ts";
 import { useEditorPlace, useOpenInEditor } from "../../editor-links/index.ts";
@@ -37,6 +39,10 @@ export const ReviewFileMenu = ({
 }: ReviewFileMenuProps) => {
   const place = useEditorPlace();
   const open = useOpenInEditor();
+
+  const home = useApp(
+    (s) => s.hosts.find((h) => h.key === place?.hostKey)?.status.host?.homeDir ?? null
+  );
 
   const entries: ReadonlyArray<MenuEntryInput> = [
     {
@@ -65,7 +71,7 @@ export const ReviewFileMenu = ({
             column: null,
           }),
       },
-    copyEntry("Copy path", place === null ? path : resolvePath(path, place.root)),
+    copyEntry("Copy path", place === null ? path : expandHome(resolvePath(path, place.root), home)),
   ];
 
   return (

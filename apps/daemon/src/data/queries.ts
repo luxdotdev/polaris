@@ -11,10 +11,11 @@ import {
   type SessionId,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema, Stream } from "effect";
-import { hostRecordsHeld } from "../constellation/sweeps/index.ts";
+import { turnRecordsHeld } from "../constellation/sweeps/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { DataSources, type DataQueries } from "./index.ts";
+import type { AgentQueryResult } from "./services.ts";
 import { DataApprovals } from "./approvals.ts";
 import { QueryLog } from "./queryLog.ts";
 import { DataPools } from "./pools.ts";
@@ -34,6 +35,21 @@ const noSession = () =>
     message: "This agent session no longer exists.",
     fix: "Select an agent session and list its data sources again.",
   });
+
+/** The wire result, with what an agent's tools show beside it. */
+const agentResult = ({
+  hidden,
+  hiddenNote,
+  ...result
+}: typeof QueryResult.Encoded & {
+  readonly hidden?: ReadonlyArray<boolean>;
+  readonly hiddenNote?: string;
+}): AgentQueryResult =>
+  Object.assign(
+    new QueryResult(result),
+    hidden === undefined ? undefined : { credentialsHidden: true },
+    hiddenNote === undefined ? undefined : { hiddenNote }
+  );
 
 export const queries = Effect.gen(function* () {
   const sources = yield* DataSources;
@@ -82,14 +98,14 @@ export const queries = Effect.gen(function* () {
         : Effect.void
     );
 
-  /** A pair's worker of running paired Sweeps reads no Daemon Source: it holds every pair's work. */
+  /** No agent reads a Daemon Source while paired Sweeps run: it holds every pair's work (V-403). */
   const alone = Effect.fnUntraced(function* (
     input: { readonly sessionId: SessionId; readonly tool?: unknown },
     source: DataSource
   ) {
     if (input.tool === undefined || !isDaemonSource(source)) return;
 
-    const held = hostRecordsHeld(yield* store.model, input.sessionId, "the Daemon's own databases");
+    const held = turnRecordsHeld(yield* store.model, input.sessionId, "the Daemon's own databases");
 
     if (held !== null) return yield* new DataError({ code: "E-DATA-DENIED", ...held });
   });
@@ -149,15 +165,23 @@ export const queries = Effect.gen(function* () {
         sql: input.sql,
         params: input.params ?? [],
         limit,
+        redact: input.tool !== undefined,
       });
 
-      let rows = result.rows;
+      const { hidden, hiddenNote } = result;
+
+      const shown =
+        hidden === undefined
+          ? result.rows
+          : result.rows.map((row) => row.map((cell, i) => (hidden[i] ? "[redacted]" : cell)));
+
+      let rows = shown;
 
       if (agentCap) {
         let used = JSON.stringify(result.columns).length + 256;
         rows = [];
 
-        for (const row of result.rows) {
+        for (const row of shown) {
           const size = JSON.stringify(row).length + 1;
 
           if (used + size > 16000) break;
@@ -186,6 +210,8 @@ export const queries = Effect.gen(function* () {
         returned: rows.length,
         truncated: result.truncated || rows.length < result.rows.length,
         elapsedMs,
+        ...(hidden === undefined ? undefined : { hidden }),
+        ...(hiddenNote === undefined ? undefined : { hiddenNote }),
       };
     });
 
@@ -265,7 +291,7 @@ export const queries = Effect.gen(function* () {
 
     return new TableDetail({
       ...Schema.decodeUnknownSync(Schema.Struct(TableDetail.fields))(result.detail),
-      sample: new QueryResult(sample),
+      sample: agentResult(sample),
     });
   });
 
@@ -285,16 +311,12 @@ export const queries = Effect.gen(function* () {
 
   return {
     ...writes,
-    query: (input) =>
-      query(input).pipe(
-        Effect.tap(annotateRead),
-        Effect.map((result) => new QueryResult(result))
-      ),
+    query: (input) => query(input).pipe(Effect.tap(annotateRead), Effect.map(agentResult)),
     describe,
     queryStream,
-    awaitApproval: (id, timeout) =>
+    awaitApproval: (id, timeout, sessionId) =>
       approvals
-        .awaitApproval(id, timeout)
+        .awaitApproval(id, timeout, sessionId)
         .pipe(Effect.catch(() => Effect.succeed({ status: "pending" as const }))),
     recordOutside: Effect.fnUntraced(function* (input) {
       const ctx = yield* context(input.sessionId);

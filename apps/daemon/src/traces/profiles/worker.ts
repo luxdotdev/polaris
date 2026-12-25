@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { Profile, ProfileDetail, ProfileError, Timestamp } from "@polaris/protocol";
+import { sameFile } from "../../files/sameFile.ts";
 import { parseProfileFrom, invalidProfile } from "./parser.ts";
 import { ProfileChanged, ProfileJob, type ProfileReply } from "./workerProtocol.ts";
 
@@ -56,21 +57,15 @@ const notFound = () =>
   });
 
 const read = (path: string): string => {
-  const before = lstatSync(path);
+  const before = lstatSync(path, { bigint: true });
 
   if (!before.isFile() || before.isSymbolicLink()) throw invalidProfile();
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
 
   try {
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
 
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1 ||
-      stat.size > MAX_ARTIFACT ||
-      stat.ino !== before.ino ||
-      stat.dev !== before.dev
-    )
+    if (!stat.isFile() || stat.nlink !== 1n || stat.size > MAX_ARTIFACT || !sameFile(stat, before))
       throw invalidProfile();
 
     fchmodSync(fd, 0o600);

@@ -4,6 +4,7 @@
  */
 import {
   type ApprovalRequest,
+  approveLabel,
   Command,
   type ConnectionState,
   ConstellationId,
@@ -14,9 +15,10 @@ import type { Session } from "../home/feed/fold.ts";
 import { awayLabel } from "../home/model/away.ts";
 import type { ConstellationRow, SessionRow } from "../home/model/home.ts";
 import { Match } from "effect";
-import { approvalDetail } from "../home/model/lines.ts";
+import { answersInline, approvalDetail } from "../home/model/lines.ts";
 import { type Reply, respondCommand } from "../home/model/respond.ts";
 import type { ForkOffer } from "../runtime/deviceMay.ts";
+import { offersAlwaysAllow } from "../thread/requests.ts";
 import type { StopTarget } from "../thread/subagentStop.ts";
 import type { ForkFrom } from "./fork.ts";
 
@@ -115,13 +117,17 @@ const opens = (hostId: string, session: Session): ReadonlyArray<MenuItem> => [
 const copyId = (session: Session): MenuItem =>
   item("copy-id", "Copy agent session ID", { kind: "copy", text: session.id });
 
-const ANSWERS: ReadonlyArray<{
+interface AnswerChoice {
   readonly id: string;
   readonly title: string;
   readonly reply: Reply;
-}> = [
-  { id: "approve", title: "Approve", reply: { kind: "approve" } },
-  { id: "always", title: "Always here", reply: { kind: "always" } },
+}
+
+const answersTo = (approval: ApprovalRequest): ReadonlyArray<AnswerChoice> => [
+  { id: "approve", title: approveLabel(approval), reply: { kind: "approve" } },
+  ...(offersAlwaysAllow(approval)
+    ? [{ id: "always", title: "Always here", reply: { kind: "always" } } as const]
+    : []),
   { id: "deny", title: "Deny", reply: { kind: "deny" } },
 ];
 
@@ -134,9 +140,9 @@ const answers = (row: SessionRow): ReadonlyArray<MenuItem> => {
 
   if (approval === null || approval.kind === "question" || approval.kind === "secret") return [];
 
-  if (approvalDetail(approval)?.tooLong === true) return [];
+  if (!answersInline(approvalDetail(approval))) return [];
 
-  return ANSWERS.map(({ id, title, reply }) => ({
+  return answersTo(approval).map(({ id, title, reply }) => ({
     ...item(id, title, { kind: "reply", hostId: row.hostId, approval, reply }),
     subtitle: row.stale ? awayLabel(row.connection, row.hostName) : null,
     disabled: row.stale,

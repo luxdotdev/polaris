@@ -1070,6 +1070,44 @@ module polaris_test {
         safety,
       })
 
+  /**
+   * ENG-1172: a Harness that crashes while Idle fails no Turn. The completed one keeps its status
+   * and gains the Notice, the session is Dormant, and the next message runs as usual.
+   */
+  run aCrashWhileIdleLeavesTheSessionDormantTest =
+    turnRunning
+      .then(harnessReports("s1", HTurnEnded))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(harnessReports("s1", HCrashed))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").turn == "completed",
+        viewOf(log, "s1").state == "dormant",
+        harness == Set(),
+        witnessIdleCrash,
+        safety,
+      })
+      .then(clientSends("mac", "k2", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(reactorRuns("s1"))
+      .expect(viewOf(log, "s1").turns == 2 and viewOf(log, "s1").state == "working" and safety)
+
+  /** ENG-1172: a crash with a Turn in flight still fails the Turn and the session. */
+  run aCrashWithATurnInFlightFailsItTest =
+    turnRunning
+      .then(harnessReports("s1", HCrashed))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").turn == "failed",
+        viewOf(log, "s1").state == "failed",
+        harness == Set(),
+        safety,
+      })
+
   /** ENG-1131: force is refused before a Stop and inside its grace; the grace is taken once. */
   run forceIsOnlyForATurnThatDidntStopTest =
     turnRunning

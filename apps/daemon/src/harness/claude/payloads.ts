@@ -89,6 +89,7 @@ const ToolFields = Schema.Struct({
   notebook_path: StringOrNull,
   edit_mode: StringOrNull,
   url: StringOrNull,
+  prompt: StringOrNull,
   query: StringOrNull,
   plan: StringOrNull,
   /** On a structured Write result: `create` for a new file. */
@@ -120,6 +121,7 @@ const NO_FIELDS: ToolFields = {
   notebook_path: null,
   edit_mode: null,
   url: null,
+  prompt: null,
   query: null,
   plan: null,
   type: null,

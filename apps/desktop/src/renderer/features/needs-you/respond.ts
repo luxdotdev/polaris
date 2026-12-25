@@ -3,7 +3,13 @@
  * and Take back, dispatched like the conversation does, with the refusal shown as a toast.
  */
 import { hostApprovalKey } from "../../../shared/approvalKey.ts";
-import type { ApprovalDecision, ApprovalRequest, RequestId, SessionId } from "@polaris/protocol";
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  hiddenNote,
+  type RequestId,
+  type SessionId,
+} from "@polaris/protocol";
 import { PixelHandIcon, showToast } from "@polaris/ui";
 import { Predicate } from "effect";
 import { createElement } from "react";
@@ -76,9 +82,7 @@ const reachesHost = async (
 
 /** An answer sent for the user lets this request go on and never leaves a rule on the Host. */
 const forOnce = (decision: ApprovalDecision): ApprovalDecision =>
-  Predicate.isTagged(decision, "Allow")
-    ? Decisions.Allow({ ...decision, remember: false })
-    : decision;
+  Predicate.isTagged(decision, "Allow") ? Decisions.Allow({ remember: false }) : decision;
 
 const unseenWrite = (key: string, request: ApprovalRequest, decision: ApprovalDecision) =>
   request.dataWrite !== undefined &&
@@ -116,33 +120,45 @@ export const decide = async (
   return sent;
 };
 
-/** Approve found no card of the write to show and nowhere to open it, so it says where to go. */
-const toastWriteNotShown = (write: DataWrite) =>
+/** Approve found no card to show and nowhere to open it, so it says where to go. */
+const toastNotShown = (title: string, message: string) =>
   showToast({
     source: "starlight",
     icon: createElement(PixelHandIcon, { size: 16 }),
-    title: `Review the ${writeName(write)} in its session`,
-    message: "A write runs only while its SQL and Run row are on screen.",
+    title,
+    message,
   });
 
+const writeNotShown = (write: DataWrite) =>
+  toastNotShown(
+    `Review the ${writeName(write)} in its session`,
+    "A write runs only while its SQL and Run row are on screen."
+  );
+
 /**
- * A Data Source Approval sends its card's scope, remembered, whatever `remember` says. A write
- * runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
- * card in view and uncovered); else `open` and the card show, or, with neither, a toast says so.
+ * Approves from outside the request's card, so a Data Source or an origin is allowed once, whatever
+ * `remember` says (V-382). A write runs only while its card's SQL, dry run and Run row are seen (the window shown and focused, the
+ * card in view and uncovered), and so does a request with a hidden part (V-547); else `open` and
+ * the card show, or, with neither, a toast says so.
  */
 export const approve = async (target: ApprovalTarget, remember = false, open?: () => void) => {
   const write = target.request.dataWrite;
   const key = hostApprovalKey(target.hostKey, target.request);
 
-  if (write !== undefined && !isApprovalOnScreen(key)) {
+  const hidden = hiddenNote(target.request);
+
+  if ((write !== undefined || hidden !== null) && !isApprovalOnScreen(key)) {
     open?.();
 
-    if (!revealApproval(key) && open === undefined) toastWriteNotShown(write);
+    if (!revealApproval(key) && open === undefined) {
+      if (write !== undefined) writeNotShown(write);
+      else toastNotShown("Review the request in its session", hidden ?? "");
+    }
 
     return false;
   }
 
-  return decide(target, allowFor(key, target.request, remember));
+  return decide(target, allowFor(target.request, remember));
 };
 
 /**

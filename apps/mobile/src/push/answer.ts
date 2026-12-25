@@ -4,13 +4,17 @@
  */
 import {
   ApprovalDecision,
+  type ApprovalRequest,
   Command,
   CommandId,
   LinkedDeviceId,
+  plainAlwaysAllowed,
   RequestId,
   SessionId,
 } from "@polaris/protocol";
-import { Option, Schema } from "effect";
+import { showsRequest, statesRequest } from "@polaris/protocol/relay";
+import { Option, Result, Schema } from "effect";
+import { decisionOf } from "../home/model/respond.ts";
 import type { Route } from "../navigation/route.ts";
 
 export const PushAction = {
@@ -78,14 +82,16 @@ export const PUSH_CATEGORIES: ReadonlyArray<{
   { identifier: "question", actions: [] },
 ];
 
-export const decisionOf = (actionId: string): ApprovalDecision | null => {
+type PushReply = "approve" | "always" | "deny";
+
+const replyOf = (actionId: string): PushReply | null => {
   switch (actionId) {
     case PushAction.approve:
-      return ApprovalDecision.cases.Allow.make({ remember: false });
+      return "approve";
     case PushAction.always:
-      return ApprovalDecision.cases.Allow.make({ remember: true });
+      return "always";
     case PushAction.deny:
-      return ApprovalDecision.cases.Deny.make({ reason: null });
+      return "deny";
     default:
       return null;
   }
@@ -110,6 +116,8 @@ export interface PushResponse {
   readonly actionIdentifier: string;
   /** The category the extension set, checked again for each action. */
   readonly category: string | null;
+  /** The body the notification showed. */
+  readonly body: string | null;
   /** The notification's userInfo, as expo-notifications reports it (data, or the push payload). */
   readonly userInfo: ReadonlyArray<unknown>;
 }
@@ -118,6 +126,27 @@ export interface Answer {
   readonly hostId: string;
   readonly dispatch: { readonly commandId: CommandId; readonly command: Command };
 }
+
+/**
+ * What an approval push's button asks for. Any linked Host can seal a push naming another's
+ * request, so `shown` is checked against the Host's own request before anything is sent (V-531).
+ */
+export interface AskedAnswer {
+  readonly hostId: string;
+  readonly sessionId: SessionId;
+  readonly requestId: RequestId;
+  readonly reply: PushReply;
+  /** The notification's body, as the user saw it. */
+  readonly shown: string;
+}
+
+/** The key of one request's answer, however it is answered. */
+export const askedKey = ({
+  hostId,
+  sessionId,
+  requestId,
+}: Pick<AskedAnswer, "hostId" | "sessionId" | "requestId">) =>
+  `push-answer:${JSON.stringify([hostId, sessionId, requestId])}`;
 
 /** A notification and the Live Activity share one command id for the same owned request. */
 export const approvalAnswer = (
@@ -128,10 +157,45 @@ export const approvalAnswer = (
 ): Answer => ({
   hostId,
   dispatch: {
-    commandId: CommandId.make(`push-answer:${JSON.stringify([hostId, sessionId, requestId])}`),
+    commandId: CommandId.make(askedKey({ hostId, sessionId, requestId })),
     command: Command.cases.RespondToApproval.make({ sessionId, requestId, decision }),
   },
 });
+
+/** Why a reply isn't sent: the request isn't the one shown, or only the app answers it. */
+export type Refusal = "settled" | "in-app";
+
+/**
+ * The Host's own `request`, when it is the one the user was shown and `reply` can answer it
+ * outside the app; `shows` requires the whole request text. Whatever the notification offered, a
+ * request whose text can't say all it asks is answered in the app (V-542, V-547, V-554).
+ */
+export const confirmRequest = (
+  request: ApprovalRequest | null,
+  reply: PushReply,
+  shows: (request: ApprovalRequest) => boolean
+): Result.Result<ApprovalRequest, Refusal> => {
+  if (request === null) return Result.fail("settled");
+
+  if (!statesRequest(request)) return Result.fail("in-app");
+
+  if (!shows(request)) return Result.fail("settled");
+
+  // A Daemon from before ENG-1793 offers these "Always here".
+  return reply === "always" && !plainAlwaysAllowed(request)
+    ? Result.fail("in-app")
+    : Result.succeed(request);
+};
+
+/** `asked` as an answer to `open`, its Host's request: Approve names what that asks and no more. */
+export const answerTo = (
+  { hostId, sessionId, requestId, reply, shown }: AskedAnswer,
+  open: ApprovalRequest | null
+): Result.Result<Answer, Refusal> =>
+  Result.map(
+    confirmRequest(open, reply, (request) => showsRequest(shown, request)),
+    (request) => approvalAnswer(hostId, sessionId, requestId, decisionOf(request, { kind: reply }))
+  );
 
 const targetOf = (response: PushResponse) =>
   Option.firstSomeOf(response.userInfo.map((info) => decodeTarget(info)));
@@ -197,13 +261,10 @@ export const routeOf = (response: PushResponse): Route | null => {
 };
 
 /** The answer an action asks for, or null for a tap or a push that isn't an approval. */
-export const answerOf = (response: PushResponse): Answer | null => {
-  const decision = decisionOf(response.actionIdentifier);
+export const askedOf = (response: PushResponse): AskedAnswer | null => {
+  const reply = replyOf(response.actionIdentifier);
 
-  if (
-    decision === null ||
-    (response.category !== "approval" && response.category !== "approval-once")
-  )
+  if (reply === null || (response.category !== "approval" && response.category !== "approval-once"))
     return null;
 
   if (response.category === "approval-once" && response.actionIdentifier === PushAction.always)
@@ -214,5 +275,5 @@ export const answerOf = (response: PushResponse): Answer | null => {
   if (Option.isNone(target) || target.value.polaris.requestId === null) return null;
   const { hostId, sessionId, requestId } = target.value.polaris;
 
-  return approvalAnswer(hostId, sessionId, requestId, decision);
+  return { hostId, sessionId, requestId, reply, shown: response.body ?? "" };
 };

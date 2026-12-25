@@ -25,7 +25,7 @@ import { draft, v } from "./decider.testing.ts";
 import { fingerprintsOf } from "./fingerprint.ts";
 import { LIST_BUDGET_BYTES, measureList } from "./listSize.ts";
 import { commit, run } from "./runningRound.testing.ts";
-import { as, AT, finish, fixtureSession, record, start } from "./service.testing.ts";
+import { as, AT, ballast, finish, fixtureSession, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
 
 /** `dispatched()`'s worker, in Worktree wt-1: its Attempt covers its Sweeps. */
@@ -124,6 +124,8 @@ const crowded = (alsoInWorkspace: boolean) =>
           fingerprints: [],
         }),
       ]);
+
+    yield* ballast(WS, "/code");
 
     let n = 0;
 

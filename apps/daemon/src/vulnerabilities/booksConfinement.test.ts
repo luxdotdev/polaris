@@ -363,9 +363,8 @@ test("a Subagent under a running pair inherits its parent's visibility, pairing 
           service.seenIn(SUB, HOME, VulnerabilityCheckout.cases.All.make({}))
         );
 
-        // Subagent writes in its own Worktree: inherits Pair 1's pairing so Pair 2 cannot see it.
-        yield* start(SUB, "sub sweep");
-        yield* record(SUB, "Subagent secret", "src/sub.ts");
+        // A Subagent reads as Pair 1 but runs no Sweep as it (V-401).
+        const subStart = yield* Effect.result(start(SUB, "sub sweep"));
         const pairTwoSees = yield* service.seenBy(PAIR_TWO, HOME);
 
         // Subagent cannot write across books via `home`.
@@ -395,7 +394,7 @@ test("a Subagent under a running pair inherits its parent's visibility, pairing 
           VulnerabilityCheckout.cases.All.make({})
         );
 
-        return { subSeesBefore, subSeenIn, pairTwoSees, subCrossWrite, finderAll };
+        return { subSeesBefore, subSeenIn, subStart, pairTwoSees, subCrossWrite, finderAll };
       })
     ).pipe(Effect.provide(served()))
   );
@@ -405,7 +404,9 @@ test("a Subagent under a running pair inherits its parent's visibility, pairing 
   expect(Result.isFailure(result.subSeenIn) ? result.subSeenIn.failure : null).toMatchObject({
     code: "E-SWEEP-INDEPENDENT",
   });
-  // Pair 2 sees only its own V-2, never Subagent's V-3.
+  expect(Result.isFailure(result.subStart) ? result.subStart.failure : null).toMatchObject({
+    code: "E-SWEEP-INDEPENDENT",
+  });
   expect([...result.pairTwoSees.vulnerabilities.keys()].map(String)).toEqual(["V-2"]);
   expect(
     Result.isFailure(result.subCrossWrite) ? result.subCrossWrite.failure : null

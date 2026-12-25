@@ -87,7 +87,14 @@ for (const mode of ["supervised", "auto-edits", "auto"] as const) {
               const allowed = yield* Effect.promise(() => result);
 
               if (allowed?.behavior !== "allow") throw new Error("Expected permission grant");
-              expect(seen).toEqual([{ title: input.description, detail: command }]);
+              expect(seen).toEqual([
+                {
+                  title: input.description,
+                  detail: command,
+                  commandText: command,
+                  textWhole: true,
+                },
+              ]);
 
               const child = Bun.spawn(
                 ["/bin/bash", "-c", resultInput(allowed.updatedInput).command],

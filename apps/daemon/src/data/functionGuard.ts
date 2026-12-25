@@ -1,7 +1,13 @@
 /** Catalog checks run on the same read-only reservation as the user's statement. */
-import type { TransactionSQL } from "bun";
+import type { SQL } from "bun";
 import { DataError } from "@polaris/protocol";
 import { Option, Schema } from "effect";
+import { catalogReadRefused } from "./catalogRead.ts";
+import { PURE_EXTENSIONS } from "./postgresMixedRead.ts";
+import {
+  allowedPostgresCatalogFunction,
+  reviewedPostgresFunctions,
+} from "./postgresCatalogFacts.ts";
 import {
   attributeNames,
   deniedFunction,
@@ -18,6 +24,7 @@ export const READ_VOLATILE = [
   "array_shuffle",
   "clock_timestamp",
   "timeofday",
+  "timezone",
   "gen_random_uuid",
   "uuidv4",
   "uuidv7",
@@ -84,38 +91,35 @@ interface Proc {
   schema: string;
   unsafe: boolean;
   attribute: boolean;
+  catalog: boolean;
+  /** It is SQL or procedural code that could read a catalog, or an aggregate that runs such code. */
+  written: boolean;
 }
 
-/** Extensions whose functions only compute; any other extension's functions are refused. */
-export const PURE_EXTENSIONS = [
-  "pgcrypto",
-  "uuid-ossp",
-  "citext",
-  "hstore",
-  "ltree",
-  "pg_trgm",
-  "unaccent",
-  "fuzzystrmatch",
-  "intarray",
-  "cube",
-  "earthdistance",
-  "isn",
-  "seg",
-  "btree_gin",
-  "btree_gist",
-  "postgis",
-  "vector",
-];
+/** What a checked PostgreSQL statement calls outside `pg_catalog`. */
+export interface OutsideCalls {
+  readonly any: boolean;
+  readonly written: boolean;
+}
 
 /** Volatile built-ins a write may also call; setval is refused since a dry run can't undo it. */
 export const WRITE_VOLATILE = [...READ_VOLATILE, "nextval"];
 
 /** unsafe: flagged for a direct call; attribute: callable as `(arg).name` with one argument. */
-const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolean) =>
+const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
   tx<Proc[]>`
     SELECT p.proname AS name, n.nspname AS schema,
       p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
+      (n.nspname = 'information_schema' OR (n.nspname = 'pg_catalog'
+        AND (p.provolatile <> 'i' OR p.proretset))) AS catalog,
+      (l.lanname NOT IN ('internal', 'c') OR EXISTS (SELECT 1 FROM pg_catalog.pg_aggregate a
+        JOIN pg_catalog.pg_proc s ON s.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn,
+          a.aggserialfn, a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn)
+        JOIN pg_catalog.pg_language sl ON sl.oid = s.prolang
+        WHERE a.aggfnoid = p.oid AND (sl.lanname NOT IN ('internal', 'c') OR (n.nspname <> 'pg_catalog'
+          AND s.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
+          AND (s.provolatile <> 'i' OR s.proretset) AND s.proname <> ALL(${reviewedPostgresFunctions()}::text[]))))) AS written,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
         OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
           OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)
@@ -126,6 +130,7 @@ const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolea
         AND left(p.proname, 12) <> 'pg_stat_get_') AS unsafe
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+    JOIN pg_catalog.pg_language l ON l.oid=p.prolang
     JOIN pg_catalog.pg_roles r ON r.oid=p.proowner
     JOIN pg_catalog.pg_roles me ON me.rolname=current_user
     LEFT JOIN LATERAL (SELECT e.extname AS name FROM pg_catalog.pg_depend d
@@ -137,7 +142,7 @@ const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolea
  * Called names matching a loadable function, or a stored function the read path refuses, under the
  * server's own identifier collation (utf8mb3_general_ci folds accents and trailing spaces).
  */
-const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: boolean) => {
+const mysqlUnsafe = async (tx: SQL, names: string[], builtinsOnly: boolean) => {
   const [ps] = await tx<
     Array<{ enabled: number | bigint | string }>
   >`SELECT @@performance_schema AS enabled`;
@@ -162,12 +167,17 @@ const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: bo
     LIMIT 1`.catch(unreadableCatalog);
 };
 
+/** `pg_temp` is an alias: the catalog lists each session's own schema as `pg_temp_<n>`. */
+const inSchema = (called: string, schema: string) =>
+  called === schema || (called === "pg_temp" && schema.startsWith("pg_temp_"));
+
 export async function guardFunctions(
-  tx: TransactionSQL,
+  tx: SQL,
   sql: string,
   mode: LexicalMode,
-  builtinsOnly = false
-) {
+  builtinsOnly = false,
+  agentCatalog = false
+): Promise<OutsideCalls | undefined> {
   guardFunctionCalls(sql, mode);
   const calls = functionCalls(sql, mode);
   const attributes = attributeNames(sql, mode);
@@ -185,18 +195,33 @@ export async function guardFunctions(
   const names = [...new Set([...calls.map((call) => call.name), ...attributes])];
   const procs = await postgresProcs(tx, names, builtinsOnly);
 
-  const called = procs.some(
-    (fn) =>
-      fn.unsafe &&
-      calls.some(
-        (call) => call.name === fn.name && (call.schema === undefined || call.schema === fn.schema)
-      )
-  );
+  const called = (fn: Proc) =>
+    calls.some(
+      (call) =>
+        call.name === fn.name && (call.schema === undefined || inSchema(call.schema, fn.schema))
+    );
+
+  const attribute = (fn: Proc) => fn.attribute && attributes.includes(fn.name);
+
+  if (
+    agentCatalog &&
+    procs.some(
+      (fn) =>
+        fn.catalog &&
+        (fn.schema !== "pg_catalog" || !allowedPostgresCatalogFunction(fn.name)) &&
+        (called(fn) || attribute(fn))
+    )
+  )
+    throw catalogReadRefused();
+  const callsUnsafe = procs.some((fn) => fn.unsafe && called(fn));
 
   const viaAttribute = procs.some(
-    (fn) =>
-      fn.attribute && attributes.includes(fn.name) && (fn.unsafe || deniedFunction(fn.name, mode))
+    (fn) => attribute(fn) && (fn.unsafe || deniedFunction(fn.name, mode))
   );
 
-  if (called || viaAttribute) refuse();
+  if (callsUnsafe || viaAttribute) refuse();
+
+  const outside = procs.filter((fn) => fn.schema !== "pg_catalog" && (called(fn) || attribute(fn)));
+
+  return { any: outside.length > 0, written: outside.some((fn) => fn.written) };
 }

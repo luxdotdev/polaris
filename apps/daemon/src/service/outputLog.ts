@@ -2,9 +2,17 @@
  * The service's stdout log (ENG-1151): lines carry the date, and `daemon.out.log` rolls over to
  * `daemon.out.1.log` past a size. The check runs as lines are written, never on a timer.
  */
-import { copyFileSync, fstatSync, ftruncateSync, type Stats, statSync, writeSync } from "node:fs";
+import {
+  type BigIntStats,
+  copyFileSync,
+  fstatSync,
+  ftruncateSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Cause, Logger, References } from "effect";
+import { liveRedaction, shownLogParts } from "../secrets/liveRedaction.ts";
 
 export const OUTPUT_LOG = "daemon.out.log";
 
@@ -39,11 +47,12 @@ export interface OutputRotationOptions {
 
 const NO_ROTATION: OutputRotation = { wrote: () => {} };
 
-const sameFile = (a: Stats, b: Stats) => a.isFile() && a.dev === b.dev && a.ino === b.ino;
+/** `files/sameFile.ts`, written out: the Daemon loads this file at startup, and not that one. */
+const sameFile = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
 
 const statsOf = (fd: number, path: string) => {
   try {
-    return { open: fstatSync(fd), named: statSync(path) };
+    return { open: fstatSync(fd, { bigint: true }), named: statSync(path, { bigint: true }) };
   } catch {
     return null;
   }
@@ -65,7 +74,7 @@ export const outputRotation = ({
   const stats = statsOf(fd, path);
 
   // Windows' `>>` doesn't append after a truncate, so the file would fill with zeros.
-  if (platform === "win32" || stats === null || !sameFile(stats.open, stats.named)) {
+  if (platform === "win32" || !stats?.open.isFile() || !sameFile(stats.open, stats.named)) {
     return NO_ROTATION;
   }
 
@@ -100,7 +109,7 @@ export const outputRotation = ({
   return { wrote };
 };
 
-/** Effect's default console logger with a dated stamp, telling `rotation` after each line. */
+/** Effect's default console logger with a dated stamp and live secrets redacted, telling `rotation` after each line. */
 export const daemonLogger = (rotation: OutputRotation): Logger.Logger<unknown, void> =>
   Logger.make(({ cause, date, fiber, logLevel, message }) => {
     const parts: Array<unknown> = Array.isArray(message) ? Array.from<unknown>(message) : [message];
@@ -118,8 +127,11 @@ export const daemonLogger = (rotation: OutputRotation): Logger.Logger<unknown, v
 
     const head = `[${logStamp(date)}] ${logLevel.toUpperCase()} (#${fiber.id})${spans}:`;
 
-    if (fiber.getRef(References.LogToStderr)) console.error(head, ...parts);
-    else console.log(head, ...parts);
+    // A live secret in any part, an error's own fields included, never reaches the file (ADR 0089).
+    const shown = liveRedaction() === null ? parts : [shownLogParts(parts)];
+
+    if (fiber.getRef(References.LogToStderr)) console.error(head, ...shown);
+    else console.log(head, ...shown);
 
     rotation.wrote();
   });

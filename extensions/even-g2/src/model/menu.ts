@@ -4,6 +4,7 @@
  */
 import {
   type ApprovalRequest,
+  approveLabel,
   attentionRequests,
   type SessionEntry,
   type Turn,
@@ -13,7 +14,7 @@ import { clip, MAX_ROW_BYTES, MAX_ROWS } from "./sessions.ts";
 export type TurnStatus = Turn["status"];
 
 export type MenuAction =
-  | { readonly kind: "allow"; readonly requestId: string }
+  | { readonly kind: "allow"; readonly approval: ApprovalRequest }
   | { readonly kind: "deny"; readonly requestId: string }
   | { readonly kind: "answer"; readonly requestId: string; readonly text: string }
   | { readonly kind: "interrupt" }
@@ -31,7 +32,7 @@ export const FIXED_REPLIES = ["Go ahead", "Run the tests", "Summarize where you 
 /** Computer use is allowed for this session only: an Extension can't always-allow (CU4). */
 const COMPUTER_USE = new Set<ApprovalRequest["kind"]>(["app", "headed-input"]);
 
-const approvalItems = (approval: ApprovalRequest): ReadonlyArray<MenuItem> =>
+const approvalItems = (approval: ApprovalRequest, whole: boolean): ReadonlyArray<MenuItem> =>
   approval.kind === "question"
     ? [
         ...approval.options.map((option) => ({
@@ -42,10 +43,14 @@ const approvalItems = (approval: ApprovalRequest): ReadonlyArray<MenuItem> =>
         { label: "Deny", action: { kind: "deny", requestId: approval.id } },
       ]
     : [
-        {
-          label: COMPUTER_USE.has(approval.kind) ? "Allow once" : "Approve",
-          action: { kind: "allow", requestId: approval.id },
-        },
+        ...(whole
+          ? [
+              {
+                label: COMPUTER_USE.has(approval.kind) ? "Allow once" : approveLabel(approval),
+                action: { kind: "allow", approval } as const,
+              },
+            ]
+          : []),
         { label: "Deny", action: { kind: "deny", requestId: approval.id } },
       ];
 
@@ -54,10 +59,12 @@ const RUNNING = new Set(["starting", "working"]);
 /**
  * `lastTurn` is the status of the session's latest Turn, when known. A Turn runs while the
  * session works or waits on an approval; Needs You with nothing pending is an interrupted Turn.
+ * `whole` is whether the Session screen showed all the approval asks: only then is it approved here.
  */
 export const menuFor = (
   entry: SessionEntry,
-  lastTurn: TurnStatus | null
+  lastTurn: TurnStatus | null,
+  whole: boolean
 ): ReadonlyArray<MenuItem> => {
   const approval = attentionRequests(entry)[0];
   const { state } = entry.session;
@@ -69,7 +76,7 @@ export const menuFor = (
     ((state === "needs-you" && !pending) || state === "limited" || lastTurn === "interrupted");
 
   const items: ReadonlyArray<MenuItem> = [
-    ...(approval === undefined ? [] : approvalItems(approval)),
+    ...(approval === undefined ? [] : approvalItems(approval, whole)),
     ...(running ? [{ label: "Interrupt", action: { kind: "interrupt" } } as const] : []),
     ...(continuable ? [{ label: "Continue", action: { kind: "continue" } } as const] : []),
     ...(running

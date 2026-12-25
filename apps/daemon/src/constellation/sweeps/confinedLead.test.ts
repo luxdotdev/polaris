@@ -21,6 +21,7 @@ import {
   SetConstellationStateAction,
   type TaskId,
   TurnId,
+  WorkerPlacement,
 } from "@polaris/protocol";
 import { Effect, Layer, Schema } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
@@ -466,6 +467,65 @@ describe("a confined session leads nothing (V-428, V-429)", () => {
     expect(outcome.resolved).toBe(TWO);
     expect(outcome.sub).not.toContain("E-SWEEP-INDEPENDENT");
     expect(outcome.prepared).toContain("Review");
+  });
+
+  test("the Lead resolves a running pair by id, and its private title like an unknown one (V-522)", async () => {
+    const secret = "SQL injection in src/secret.ts";
+
+    const outcome = await run(LEAD, () =>
+      Effect.gen(function* () {
+        const graphs = yield* Constellations;
+        const store = yield* EventStore;
+
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionRenamed.make({ sessionId: TWO, title: secret }),
+            ]),
+        });
+
+        const refused = (name: string) =>
+          Effect.map(Effect.flip(graphs.resolve(as(LEAD), CID, "session", name)), (error) =>
+            JSON.stringify(error).replaceAll(name, "<title>")
+          );
+
+        return {
+          secret: yield* refused(secret),
+          unknown: yield* refused("no such title"),
+          byId: yield* graphs.resolve(as(LEAD), CID, "session", TWO),
+          byUser: yield* graphs.resolve({ kind: "user" }, CID, "session", secret),
+        };
+      })
+    );
+
+    expect(outcome.secret).toBe(outcome.unknown);
+    expect([outcome.byId, outcome.byUser]).toEqual([TWO, TWO]);
+  });
+
+  test("the Lead can't place a pair Task on its own Subagent, before anything is prepared", async () => {
+    const outcome = await run(LEAD, (prepared) =>
+      Effect.gen(function* () {
+        const graphs = yield* Constellations;
+
+        const worker = WorkerPlacement.cases.Existing.make({ sessionId: LEAD_SUB });
+
+        const onSubagent = yield* Effect.flip(
+          graphs.command(
+            as(LEAD),
+            CommandId.make("place"),
+            C.Dispatch.make({ constellationId: CID, tasks: [{ taskId: SR1, worker }] })
+          )
+        );
+
+        return { onSubagent, prepared: [...prepared] };
+      })
+    );
+
+    expect(outcome.onSubagent.findings).toMatchObject([
+      { code: "E-SWEEP-INDEPENDENT", fix: "Dispatch the pair Task to a new session." },
+    ]);
+    expect(outcome.prepared).toEqual([]);
   });
 
   test("a sibling's Attempt carries no Claim revision or earlier head to a pair", async () => {

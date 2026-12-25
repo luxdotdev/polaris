@@ -96,7 +96,13 @@ export const prepareFakeHost = (root: string): FakeHost => {
   };
 };
 
-type Wanted = { readonly step?: string; readonly state?: string; readonly updateVersion?: string };
+type Wanted = {
+  readonly step?: string;
+  readonly state?: string;
+  readonly updateVersion?: string;
+  /** The version the connected Daemon itself reports. */
+  readonly daemonVersion?: string;
+};
 
 /** Resolves with the machine once its install step and Connection State are as wanted. */
 export const waitForMachine = (page: Page, wanted: Wanted, timeout: number) =>
@@ -108,6 +114,8 @@ export const waitForMachine = (page: Page, wanted: Wanted, timeout: number) =>
         const matches = (m: MachineView) =>
           (wanted.step === undefined || m.install?.step === wanted.step) &&
           (wanted.state === undefined || m.status?.state === wanted.state) &&
+          (wanted.daemonVersion === undefined ||
+            m.status?.host?.daemonVersion === wanted.daemonVersion) &&
           (wanted.updateVersion === undefined ||
             (m.daemon?.progress?.stage === "done" &&
               m.daemon.lastUpdate?.version === wanted.updateVersion));
@@ -256,6 +264,8 @@ const updateFlow = async ({ page, host, step }: MachineFlowInput) => {
 
   if (facts.progress?.bytes !== facts.progress?.total || (facts.progress?.total ?? 0) < 400_000)
     throw new Error("upload progress did not report the real build size");
+  // The upgraded Daemon's own hello, or the page may still show what the update alone recorded.
+  await waitForMachine(page, { state: "connected", daemonVersion: version }, 60_000);
   step(
     `fake Host Update: ${facts.lastUpdate.from} → ${facts.lastUpdate.version}, ${facts.progress?.bytes} bytes; automatic updates off`
   );

@@ -26,7 +26,7 @@ import { ApprovalPolicy } from "../../services.ts";
 
 import { ownProcessGroup } from "../../platform/processes.ts";
 import { repositoryEnv } from "../../service/childEnv.ts";
-import { redactArgv, redactText } from "../redact.ts";
+import { redactArgv, redactCommand, redactText } from "../redact.ts";
 import { programIn } from "../../terminal/shell.ts";
 import { TraceSessions } from "../sessions.ts";
 import { TraceRuntime } from "../runtime.ts";
@@ -104,6 +104,8 @@ export type ProfileRecordingMeta = Pick<
 > & {
   /** Marks a recording Daemon-side as a self-profile without changing the wire `Profile` schema. */
   readonly self?: boolean;
+  /** Where the caller has it: only an argv shows where a secret argument ends. */
+  readonly argv?: ReadonlyArray<string>;
 };
 
 /** Per-Host capture service. Only retained live subprocess handles authorize a restart. */
@@ -500,12 +502,15 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
                 ? undefined
                 : await Effect.runPromise(cwdInCheckout(ctx.checkout, meta.cwd));
 
-            const { self: isSelf, ...wireMeta } = meta;
+            const { self: isSelf, argv, ...wireMeta } = meta;
 
             const profile = Profile.make({
               ...wireMeta,
               ...(verifiedCwd === undefined ? undefined : { cwd: verifiedCwd }),
-              command: redactText(meta.command).slice(0, 4096),
+              // Stored, so what either reading hides stays hidden; an Approval shows what may run.
+              command: redactText(
+                argv === undefined ? redactCommand(meta.command) : redactArgv(argv)
+              ).slice(0, 4096),
               origin: "attach",
               id: ProfileId.make(crypto.randomUUID()),
               turn: ctx.turns.findLast((t) => t.end === null)?.turn ?? null,

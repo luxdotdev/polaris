@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Command,
@@ -371,3 +371,64 @@ test("a Harness that refuses a shell Turn in its own words leaves no live secret
   db.close();
   expect(payloads.map(({ payload }) => payload).join("\n")).not.toContain(value);
 });
+
+test("Retry of a failed shell command that held a live secret is refused, and runs nothing (ENG-1776)", async () => {
+  const value = "tskey-auth-k3y-never-logged";
+  const sessionId = SessionId.make("s-shell-retry");
+
+  const driver = makeFakeDriver("claude", {
+    shellCommand: true,
+    onTurn: (input) => [
+      HarnessEvent.TurnEnded({
+        turnId: input.turnId,
+        status: input.shellCommand == null ? "completed" : "failed",
+        error: input.shellCommand == null ? null : "overloaded",
+      }),
+    ],
+  });
+
+  await run(
+    layerFor(driver),
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* startSession("claude", sessionId);
+        const ran = join(cwd, "ran");
+        yield* registerLiveRedaction(() => sessionRedaction([value]));
+
+        const runs = (command: string, turns: number) =>
+          dispatch(Command.cases.RunShellCommand.make({ sessionId, command })).pipe(
+            Effect.andThen(
+              waitFor(
+                (m) =>
+                  m.sessions.get(sessionId)?.session.state === "failed" &&
+                  m.sessions.get(sessionId)?.turns.length === turns,
+                SHELL_RUN_MS,
+                "the failed Turn"
+              )
+            )
+          );
+
+        yield* runs(`echo ${value} >> ran`, 2);
+
+        const refused = yield* Effect.flip(dispatch(Command.cases.Retry.make({ sessionId })));
+
+        expect(Predicate.isTagged(refused, "CommandRejected") && refused.reason).toBe(
+          "that command held a secret, which Polaris doesn't record; type the command again to run it"
+        );
+        expect(readFileSync(ran, "utf8")).toBe(`${value}\n`);
+
+        // One without a secret still retries, as typed.
+        yield* runs("echo plain >> ran", 3);
+        yield* dispatch(Command.cases.Retry.make({ sessionId }));
+        yield* waitFor(
+          (m) =>
+            m.sessions.get(sessionId)?.session.state === "failed" &&
+            m.sessions.get(sessionId)?.turns.length === 4,
+          SHELL_RUN_MS,
+          "the retried Turn"
+        );
+        expect(readFileSync(ran, "utf8")).toBe(`${value}\nplain\nplain\n`);
+      })
+    )
+  );
+}, 60_000);

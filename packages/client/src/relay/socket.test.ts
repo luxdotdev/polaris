@@ -207,3 +207,32 @@ describe("a relay socket's listeners", () => {
     expect(lost).toEqual(["the relay stopped answering"]);
   });
 });
+
+test("the socket dials the canonical relay address (V-543)", async () => {
+  const identity = generateRelayIdentity();
+  const relay = fakeRelay(await relayAddress(identity.publicKey));
+  cleanups.push(relay.stop);
+  const opened: Array<string | URL> = [];
+  const NativeWebSocket = WebSocket;
+  globalThis.WebSocket = class extends NativeWebSocket {
+    constructor(url: string | URL) {
+      opened.push(url);
+      super(url);
+    }
+  };
+
+  const socket = new RelaySocket({
+    url: `${relay.url.toUpperCase()}/one/../v1`,
+    identity,
+    reconnect: false,
+  });
+
+  try {
+    socket.start();
+    await waitUntilChanged(socket, () => socket.isReady);
+    expect(opened).toEqual([`${relay.url}/v1`]);
+  } finally {
+    socket.stop();
+    globalThis.WebSocket = NativeWebSocket;
+  }
+});

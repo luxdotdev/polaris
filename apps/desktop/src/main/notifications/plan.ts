@@ -23,7 +23,7 @@ export interface NotificationContent {
   readonly title: string;
   readonly subtitle: string;
   readonly body: string;
-  /** Approve / Deny buttons: a single pending approval that isn't a question or a secret. */
+  /** Approve / Deny buttons: a single pending approval whose whole text the notification shows. */
   readonly actions: boolean;
   /** An inline reply: a single pending question. */
   readonly reply: boolean;
@@ -46,6 +46,12 @@ export const notificationKey = (hostKey: string, sessionId: string) =>
 
 /** A Secret Request shows its label alone: never its reason, and no quick action (ADR 0089). */
 const bodyOf = (request: NeedsYouRequest) =>
+  // The command alone is what was checked to be whole; the agent's own title could reword it.
+  request.kind === "command" && request.whole === true && request.detail !== null
+    ? request.detail
+    : withTitle(request);
+
+const withTitle = (request: NeedsYouRequest) =>
   request.kind === "secret" || request.detail === null || request.detail === request.title
     ? request.title
     : `${request.title}\n${request.detail}`;
@@ -67,7 +73,7 @@ const contentOf = (key: string, session: NeedsYouSession): NotificationContent |
     title: `${titleOf(session.harness, request)}${waiting}`,
     subtitle: `${session.title} · ${session.hostLabel}`,
     body: bodyOf(request),
-    actions: single && request.kind !== "question" && request.kind !== "secret",
+    actions: single && request.whole === true,
     reply: single && request.kind === "question",
   };
 };

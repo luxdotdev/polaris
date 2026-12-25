@@ -113,7 +113,7 @@ const read = (who: keyof typeof CLIENTS, after: "snapshot" | "replay") => {
             afterSequence: after === "snapshot" ? null : Sequence.make(0),
             turnLimit: null,
           },
-          (yield* EventStore).model
+          yield* EventStore
         ).pipe(
           Stream.runForEach((item) => Effect.sync(() => seen.push(item))),
           Effect.forkScoped

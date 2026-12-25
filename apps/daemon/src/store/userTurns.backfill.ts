@@ -45,7 +45,7 @@ const started = (session: SessionFold, row: TurnRow) => {
   const id = TurnId.make(row.turn_id);
   const harnessStarted = row.trigger_tag === HARNESS_TRIGGER;
   const startedAt = row.started_at ?? "";
-  session.current = userTurnAfter(session.current, { id, startedAt, harnessStarted });
+  session.current = userTurnAfter(session.current, { id, startedAt, continued: harnessStarted });
   session.turns.set(row.turn_id, { number: session.current.number, preview: null, working: true });
 };
 
@@ -106,4 +106,51 @@ export const backfillUserTurns = Effect.gen(function* () {
       '$.lastReplyPreview', ${session.lastReply})
       WHERE id = ${sessionId}`;
   }
+});
+
+/** Migration 0019 rebuilds numbering from the Turn projection, not the event log. */
+export const rebuildUserTurnNumbers = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // Freeze the continuation kinds at this migration; future kinds can migrate their own rows.
+  yield* sql`
+    WITH numbered AS (
+      SELECT id, SUM(CASE
+        WHEN turn_index > 0 AND (
+          json_extract(data, '$.trigger._tag') IN ('BackgroundTasksReported', 'SubagentsReported')
+          OR json_extract(data, '$.idleCompaction') = 1
+        ) THEN 0 ELSE 1 END) OVER (
+          PARTITION BY session_id ORDER BY turn_index ROWS UNBOUNDED PRECEDING
+        ) AS number
+      FROM turns
+    )
+    UPDATE turns SET data = json_set(data, '$.userTurnNumber', numbered.number)
+    FROM numbered
+    WHERE turns.id = numbered.id AND json_extract(data, '$.userTurnNumber') IS NOT numbered.number`;
+
+  yield* sql`CREATE INDEX IF NOT EXISTS turns_user_number ON turns
+    (session_id, json_extract(data, '$.userTurnNumber'), turn_index)`;
+
+  yield* sql`
+    WITH summary AS MATERIALIZED (
+      SELECT s.id, (
+        SELECT json_object('turnId', id, 'number', json_extract(data, '$.userTurnNumber'),
+          'startedAt', json_extract(data, '$.startedAt'))
+        FROM turns WHERE session_id = s.id AND json_extract(data, '$.userTurnNumber') = (
+          SELECT json_extract(data, '$.userTurnNumber') FROM turns WHERE session_id = s.id
+          ORDER BY turn_index DESC LIMIT 1
+        ) ORDER BY turn_index LIMIT 1
+      ) AS current, (
+        SELECT json_extract(data, '$.userTurnNumber') FROM turns WHERE session_id = s.id
+          AND turn_index = json_extract(s.data, '$.acceptedThroughIndex')
+      ) AS accepted
+      FROM sessions s
+    )
+    UPDATE sessions SET data = json_set(data, '$.currentUserTurn', json(summary.current),
+      '$.acceptedThroughUserTurn', summary.accepted)
+    FROM summary WHERE sessions.id = summary.id AND (
+      json_extract(data, '$.currentUserTurn.turnId') IS NOT json_extract(summary.current, '$.turnId')
+      OR json_extract(data, '$.currentUserTurn.number') IS NOT json_extract(summary.current, '$.number')
+      OR json_extract(data, '$.acceptedThroughUserTurn') IS NOT summary.accepted
+    )`;
 });

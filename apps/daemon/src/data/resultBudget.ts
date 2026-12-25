@@ -10,7 +10,8 @@ export function budgetProjection(
   sql: string,
   rawColumns: ReadonlyArray<Column>,
   engine: "postgres" | "mysql",
-  limit: number
+  limit: number,
+  bytes = READ_BYTES
 ) {
   const all = decodeColumns(rawColumns);
   const columns = all.slice(0, 256);
@@ -47,7 +48,7 @@ export function budgetProjection(
     SELECT ${projection.join(",")},CAST(polaris_total AS ${engine === "postgres" ? "text" : "CHAR"}) AS polaris_total
     FROM (SELECT *,SUM(${cost}) OVER (ROWS UNBOUNDED PRECEDING) AS polaris_used,
       SUM(${cost}) OVER () AS polaris_total FROM polaris_input) AS polaris_budget
-    WHERE polaris_used <= ${READ_BYTES}`;
+    WHERE polaris_used <= ${bytes}`;
 
   return { sql: bounded, columns, tooWide: all.length > columns.length };
 }
@@ -55,7 +56,8 @@ export function budgetProjection(
 export function unpackBudget(
   result: RawResult,
   columns: ReadonlyArray<Column>,
-  tooWide: boolean
+  tooWide: boolean,
+  bytes = READ_BYTES
 ): RawResult {
   const rows: RawResult = Object.assign([], {
     columns,
@@ -76,7 +78,7 @@ export function unpackBudget(
       return row[i * 3] ?? null;
     });
 
-    if (Number(Buffer.from(row[columns.length * 3] ?? []).toString()) > READ_BYTES)
+    if (Number(Buffer.from(row[columns.length * 3] ?? []).toString()) > bytes)
       rows.truncated = true;
     rows.push(cells);
   }

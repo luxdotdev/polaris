@@ -30,7 +30,7 @@ const turn = async (root: string, index: number, edit: () => void): Promise<Chec
   edit();
   const after = await captureCheckpoint({ ...options, label: "after" });
 
-  return { turnId, index, before: before!.commit, after: after!.commit };
+  return { turnIds: [turnId], number: index + 1, before: before!.commit, after: after!.commit };
 };
 
 const repo = async () => {

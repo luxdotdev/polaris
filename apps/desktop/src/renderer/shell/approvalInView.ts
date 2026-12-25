@@ -103,48 +103,140 @@ const probes = (rect: DOMRect): ReadonlyArray<readonly [number, number]> => {
   return xs.flatMap((x) => ys.map((y) => [x, y] as const));
 };
 
-/** Layers that float over the page; hit-testing misses one that takes no pointer events. */
-const LAYERS = [
-  ...["dialog", "popover", "hover-card", "tooltip", "dropdown-menu", "context-menu", "select"].map(
-    (slot) => `[data-slot="${slot}-content"]`
-  ),
-  ...["dialog", "alertdialog", "menu", "listbox", "tooltip"].map((role) => `[role="${role}"]`),
-].join(",");
+const overlapOf = (a: DOMRect, b: DOMRect) => {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  const width = Math.min(a.right, b.right) - left;
+  const height = Math.min(a.bottom, b.bottom) - top;
 
-const overlaps = (a: DOMRect, b: DOMRect) =>
-  a.width > 0 &&
-  a.height > 0 &&
-  a.left < b.right &&
-  b.left < a.right &&
-  a.top < b.bottom &&
-  b.top < a.bottom;
+  return width > 0 && height > 0 ? new DOMRect(left, top, width, height) : null;
+};
 
-/** An open layer over the part that isn't the card's own nor holds the card, by geometry. */
-const layerOver = (card: HTMLElement, rect: DOMRect) =>
-  [...document.querySelectorAll<HTMLElement>(LAYERS)].some(
-    (layer) =>
-      !card.contains(layer) &&
-      !layer.contains(card) &&
-      overlaps(layer.getBoundingClientRect(), rect)
-  );
+const REPLACED = "img,svg,canvas,video,iframe,input,textarea,select,webview";
 
-/** Nothing sits over the part: what the page would hit there is the card's own, and no layer is. */
-const uncovered = (card: HTMLElement, part: Element) => {
-  const rect = part.getBoundingClientRect();
+const CLEAR = /^(transparent|rgba\(.*,\s*0\)|.*\/\s*0%?\s*\))$/;
+
+/** Whether the element itself draws something: a transparent wrapper hides nothing. */
+const paints = (element: Element) => {
+  const style = getComputedStyle(element);
 
   return (
-    !layerOver(card, rect) &&
+    !CLEAR.test(style.backgroundColor || "transparent") ||
+    (style.backgroundImage || "none") !== "none" ||
+    (style.boxShadow || "none") !== "none" ||
+    (style.backdropFilter || "none") !== "none" ||
+    Number.parseFloat(style.borderTopWidth || "0") > 0 ||
+    element.matches(REPLACED) ||
+    [...element.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() !== ""
+    )
+  );
+};
+
+/** Every element takes hits while `read` runs, so a cover with no pointer events is found too. */
+const withEveryHit = <A>(read: () => A): A => {
+  const sheet = new CSSStyleSheet();
+
+  sheet.replaceSync("* { pointer-events: auto !important; }");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+
+  try {
+    return read();
+  } finally {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+  }
+};
+
+/**
+ * No hit test finds it, whatever `withEveryHit` says: it is inert, or an important rule keeps its
+ * pointer events off (a dialog's scrim fading out).
+ */
+const unhittable = (element: Element) =>
+  element.closest("[inert]") !== null || getComputedStyle(element).pointerEvents === "none";
+
+/**
+ * The element is painted above the card at some point of `rect`: hit before anything of the card's.
+ * One that can't be hit has no known place in the stack, so it counts as above (V-533).
+ */
+const above = (card: HTMLElement, element: Element, rect: DOMRect) => {
+  const points = [
+    [rect.left + rect.width / 2, rect.top + rect.height / 2] as const,
+    ...probes(rect),
+  ];
+
+  let found = false;
+
+  const over = points.some(([x, y]) => {
+    const stack = document.elementsFromPoint(x, y);
+    const at = stack.indexOf(element);
+
+    found ||= at !== -1;
+
+    return at !== -1 && !stack.slice(0, at).some((hit) => card.contains(hit));
+  });
+
+  return over || (!found && unhittable(element));
+};
+
+/**
+ * What is drawn over the part, however small and whatever it is: every visible element that
+ * isn't the card's own nor holds it, hit-tested where it overlaps (V-388).
+ */
+const drawnOver = (card: HTMLElement, rect: DOMRect) => {
+  const near = [...document.body.querySelectorAll("*")].flatMap((element) => {
+    if (card.contains(element) || element.contains(card)) return [];
+    const over = overlapOf(element.getBoundingClientRect(), rect);
+
+    return over === null ? [] : [{ element, over }];
+  });
+
+  const drawn = near.filter(
+    ({ element }) =>
+      element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      paints(element)
+  );
+
+  return (
+    drawn.length > 0 &&
+    withEveryHit(() => drawn.some(({ element, over }) => above(card, element, over)))
+  );
+};
+
+const px = (value: string) => Number.parseFloat(value) || 0;
+
+/** What the part shows, inside its padding, which the card's round corners and the button to the end overlap. */
+const contentRect = (part: Element) => {
+  const rect = part.getBoundingClientRect();
+  const style = getComputedStyle(part);
+  const left = px(style.borderLeftWidth) + px(style.paddingLeft);
+  const top = px(style.borderTopWidth) + px(style.paddingTop);
+  const right = px(style.borderRightWidth) + px(style.paddingRight);
+  const bottom = px(style.borderBottomWidth) + px(style.paddingBottom);
+
+  return new DOMRect(
+    rect.left + left,
+    rect.top + top,
+    rect.width - left - right,
+    rect.height - top - bottom
+  );
+};
+
+/** Nothing sits over the part: what the page hits there is the card's own, and nothing is drawn on it. */
+const uncovered = (card: HTMLElement, part: Element) => {
+  const rect = contentRect(part);
+
+  return (
     probes(rect).every(([x, y]) => {
       const hit = document.elementFromPoint(x, y);
 
       return hit !== null && card.contains(hit);
-    })
+    }) && !drawnOver(card, rect)
   );
 };
 
 /**
  * A write's card the user sees: the window shown and focused, its statement and Run row wholly in
- * the conversation's viewport, and no popover, dialog or menu over them.
+ * the conversation's viewport, and nothing drawn over them.
  */
 export const writeSeen = (card: HTMLElement) =>
   windowSeen() && writeInView(card) && partsOf(card).every((part) => uncovered(card, part));

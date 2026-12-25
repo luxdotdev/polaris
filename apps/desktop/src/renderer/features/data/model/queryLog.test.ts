@@ -263,6 +263,9 @@ describe("only a lone plain SELECT that calls no function re-runs on open (F10)"
     ["select * into invoices_copy from invoices", false],
     ["select 1; drop table invoices", false],
     ["select * from invoices for update", false],
+    // A comment to PostgreSQL and SQLite, two minus signs to MySQL (V-562).
+    ["select pg_sleep--!\n(10)", false],
+    ["select 1 from t for--!\nupdate", false],
     ["select pg_sleep(1); select 1", false],
     // Where an engine may lex differently from the mask, it isn't run on open.
     ["select '\\' as a, pg_sleep(10) as b --'", false],

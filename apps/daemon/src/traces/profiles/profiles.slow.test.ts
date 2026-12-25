@@ -20,6 +20,7 @@ import { cpuWork, withProfiles } from "./testing.ts";
 import { isRunning } from "../../platform/processes.ts";
 import { until } from "../../simulator/hub.testing.ts";
 import { profileJob } from "./workerClient.ts";
+import { joinArgv } from "../redact.ts";
 import { sampled } from "./parser.testing.ts";
 import { commit, turn } from "../authority.testing.ts";
 
@@ -218,6 +219,30 @@ test(
         (await runtime.runPromise(profiles.restart(TEST_SESSION, process.pid).pipe(Effect.flip)))
           .code
       ).toBe("E-PROFILE-PROCESS-NOT-OWNED");
+    }),
+  60_000
+);
+
+test(
+  "V-547: a recording's stored command hides a whole secret argument and a substituted one",
+  () =>
+    withProfiles(async ({ runtime }) => {
+      const profiles = await runtime.runPromise(Profiles);
+      const argv = ["node", "TOKEN=correct\nhorse staple", "-c", "x --password $(echo hunter2)"];
+
+      const recording = await runtime.runPromise(
+        Effect.scoped(
+          profiles.record(TEST_SESSION, {
+            command: joinArgv(argv),
+            argv,
+            runtime: "node",
+            pid: process.pid,
+          })
+        )
+      );
+
+      expect(recording.profile.command).not.toMatch(/correct|horse|staple|hunter2/);
+      expect(recording.profile.command).toStartWith("node 'TOKEN=[redacted]' -c ");
     }),
   60_000
 );

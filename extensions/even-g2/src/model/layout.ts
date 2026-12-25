@@ -1,6 +1,6 @@
-import { attentionRequests, sessionNeedsYou } from "@polaris/sdk";
+import { sessionNeedsYou } from "@polaris/sdk";
 /** What the glasses show for each screen. */
-import type { ApprovalRequest, HostView } from "@polaris/sdk";
+import type { HostView } from "@polaris/sdk";
 import { type AppState, type Voice, VOICE_CHOICES } from "./app.ts";
 import type { MenuItem } from "./menu.ts";
 import {
@@ -13,17 +13,16 @@ import {
   WIDTH,
 } from "./page.ts";
 import {
-  bytesOf,
   clip,
   findRow,
   rowLabel,
   type SessionKey,
   type SessionRow,
   sessionRows,
-  STATE_LABEL,
   tail,
   titleOf,
 } from "./sessions.ts";
+import { sessionScreen } from "./sessionScreen.ts";
 
 const MAX_ROWS = 20;
 
@@ -114,68 +113,6 @@ const sessionsPage = (state: AppState): Page => {
   };
 };
 
-/** CU4: an app approval asks "Use ‹app›?", headed input "Take mouse and keyboard?" with its app. */
-const approvalLine = (approval: ApprovalRequest): string => {
-  const app = approval.app?.name;
-
-  switch (approval.kind) {
-    case "app":
-      return app === undefined ? `${approval.title}?` : `Use ${app}?`;
-    case "headed-input":
-      return app === undefined ? "Take mouse and keyboard?" : `Take mouse and keyboard? · ${app}`;
-    case "question":
-      return `Question: ${approval.title}`;
-    default:
-      return `Approval: ${approval.title}`;
-  }
-};
-
-const sessionBody = (row: SessionRow) => {
-  const { session, lastTurnPreview } = row.entry;
-  const requests = attentionRequests(row.entry);
-  const approval = requests[0];
-
-  if (approval !== undefined)
-    return [
-      approvalLine(approval),
-      ...(approval.detail === null ? [] : [approval.detail]),
-      ...(requests.length > 1 ? [`and ${requests.length - 1} more`] : []),
-    ].join("\n");
-
-  if (session.state === "failed" && session.lastError !== null)
-    return `Error: ${session.lastError}`;
-
-  if (session.lastReplyPreview) return `Last reply: ${session.lastReplyPreview}`;
-
-  if (lastTurnPreview !== null) return `Last turn: ${lastTurnPreview}`;
-
-  return "No turns yet";
-};
-
-/** "Idle · Plan · Mac": a planning session says so, in the Desktop App's word. */
-const statusLine = (row: SessionRow) =>
-  [
-    STATE_LABEL[row.entry.session.state],
-    ...(row.entry.session.permissionMode === "plan" ? ["Plan"] : []),
-    row.hostName,
-  ].join(" · ");
-
-const SESSION_HINT = "Tap: actions · hold: speak · double-tap: back";
-
-const sessionPage = (state: AppState, row: SessionRow): Page => {
-  const top = [
-    clip(titleOf(row.entry), 200),
-    clip(statusLine(row), 200),
-    ...(state.notice === null ? [] : [clip(state.notice, 200)]),
-  ].join("\n");
-
-  const bottom = `\n\n${SESSION_HINT}`;
-
-  return full(
-    `${top}\n\n${clip(sessionBody(row), MAX_TEXT - bytesOf(top) - bytesOf(bottom) - 2)}${bottom}`
-  );
-};
-
 const menuPage = (row: SessionRow, items: ReadonlyArray<MenuItem>): Page =>
   items.length === 0
     ? full(`${titleOf(row.entry)}\n\nNothing to do here now.\n\nDouble-tap: back`)
@@ -238,7 +175,7 @@ export const layout = (state: AppState): Page => {
 
   switch (screen.kind) {
     case "session":
-      return sessionPage(state, row);
+      return full(sessionScreen(row, state.notice).content);
     case "menu":
       return menuPage(row, screen.items);
     case "voice":

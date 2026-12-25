@@ -111,6 +111,81 @@ and row count. This bounds returned rows, not the amount of database work needed
 to produce them. A large individual value is received from the driver before it is
 clipped. The stream sends bounded chunks after the capped database read completes.
 
+An agent's read hides the columns that may show a credential under another name
+(`readVisibility.ts`, ADR 0091, "Read redaction"); a user's own read doesn't. On its own transaction the read
+lists the tables it touched. PostgreSQL: the locks it holds (`pg_locks`), which cover views and
+functions, and each result column's origin (table OID and attribute number). MySQL and SQLite: the
+tables and views the statement names, since neither driver gives a column's original name.
+On MySQL and SQLite, a result that can reach a credential must pass two checks. `readOrigins.ts`
+proves its position, name and inputs from the catalog, following listed columns through CTEs,
+derived tables and readable views. An independent token check in `readShape.ts` doesn't bind names
+or follow scopes. In a flat SELECT, it checks each item's own tokens for a credential name, and
+checks every column expanded by `*` by name. Joins, filters, and grouping don't taint the other items.
+With a CTE, subquery or set operation, naming a credential anywhere or using an inner wildcard over
+credential columns hides the entire result with the untraced note. `count(*)` and a plain `EXISTS`
+wildcard don't read the expanded values. Both checks apply to view definitions. Unknown syntax,
+unsafe inputs and width mismatches fail closed.
+
+Agent catalog reads use positive lists in `postgresCatalogFacts.ts`, `mysqlCatalogFacts.ts` and
+`sqlite/catalogFacts.ts` (ADR 0091). Direct catalog SELECTs read a projection of approved schema
+fields, not the original relation. Filters, joins and sorting then see only those facts. An unlisted
+catalog, unsupported server version, or catalog query whose sources cannot be verified is refused
+with a note pointing to `describe`. The reviewed projections cover PostgreSQL 14–18 and MySQL
+8.0, 8.4 and 9.x. Their column defaults are projected as NULL, a harmless scalar default, or
+`[redacted]`; omitted expressions and comments are not passed to the agent. MySQL also reduces
+`EXTRA` to known flags and shows enum and set labels only for ordinary columns it can classify.
+CTEs and derived tables can read projected facts. A catalog in a predicate subquery that the parser
+cannot project is refused. After an agent's PostgreSQL statement, its transaction's locks may name only
+the catalogs it projected and the backing relations of a projected view. Any other catalog, listed or
+not, or an unreviewed extension view is refused, including through routines. Polaris's own reads before
+the statement are rolled back so they leave no locks (V-567). A statement can't mix a projected catalog
+with SQL or procedural code that could read one whole: a function call, or a view, row policy, cast,
+operator or domain that runs one. `postgresMixedRead.ts` counts only those the statement could use. The
+lock check can't see `pg_get_functiondef` and its like inside a routine (ADR 0091). When the login can't read
+`pg_locks`, an agent's read runs only over plain tables; anything that could reach a catalog is refused.
+An alias that is also a catalog's name is refused. A catalog's own name may qualify its columns, not
+another relation.
+MySQL's basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table` use the same bounded
+projection; they do not run the server's unrestricted SHOW. This does not add server EXPLAIN support.
+
+In SQLite, schema names, keys and index metadata stay visible. The child checks bounded DDL and
+applies the same harmless-default rule to `pragma_table_info` and `pragma_table_xinfo`. A flat read
+of one schema catalog can display scrubbed `sql` as a plain column; in a catalog join, predicates run
+on the scrubbed text and the origin check still applies to projected expressions. SQLite's ordinary
+query plans remain available. Catalog dependencies in a view that cannot be projected are refused.
+
+Generated columns are classified with their source columns. PostgreSQL and MySQL supply the
+expression in their column metadata; SQLite supplies it in the stored table definition. A missing
+expression is hidden, and the decision propagates through other generated columns and existing
+view origins. If tables can't be listed, MySQL and SQLite hide data columns, and PostgreSQL shows
+only a plain column of a known ordinary table (not a view or a table with generated columns) under
+its own name.
+
+A MySQL view that can't be traced to its tables is closed (`closedViews.ts`, V-521), and all its columns are
+hidden: the database user lacks SHOW VIEW on it (its definition comes back empty, in MariaDB too), or it reads a
+closed view, or a table or column the user's catalog doesn't list. Tables are told from views by `TABLE_TYPE`, so
+they are unaffected. The agent's result says which grant lets Polaris check the view. PostgreSQL and SQLite show a
+view's definition, and every column's name, to every user, so they have no closed views.
+
+A stored function of the user's own may have read anything behind it: PostgreSQL's
+locks show which tables, and MySQL's function bodies are followed, whatever they declare. A MySQL function's
+result is hidden when its body, or a function or view behind it, reads a table with a column the catalog doesn't
+list (V-527). A person wrote the body, so Polaris doesn't work out which columns it takes: naming such a table is
+enough, even to read a listed column. `information_schema.COLUMNS` leaves out a column the user has no privilege on
+without a word, so `partialTables.ts` compares it with `SHOW CREATE TABLE`, which names them all or is refused; it is
+asked once per table, only for tables a function's body reads or a view's own text leaves in doubt. A body is split
+in the SQL mode it was created in (`"vault"` is a name under ANSI_QUOTES), a CTE hides a table of its name only where
+it is in scope (`tableRefs.ts`), and a call that is neither listed nor built in (`storedCalls.ts`, MySQL 8.4's names)
+hides the result.
+
+An agent never reads a database's error as sent, since it can quote a row (V-525, ADR 0091, "Errors").
+`queryError` takes the agent's statement (`ReadInput.redact`; always set by `executeWrite`) and answers from
+`agentError.ts`: a sentence for the code (`agentErrorText.ts`), the server's text only when it is about the statement,
+and names only from PostgreSQL's constraint fields or the agent's own SQL. SQLite's child marks a statement that didn't
+compile (`beforeRows`); any other message must be one of the fixed ones in `sqlite/client.ts`. To support a new
+code, add a sentence; never pass a server's message through. `describe` reads only the catalog, which holds no rows, so
+its errors are the server's own.
+
 Remote agent reads use the Agent Session machine's Data Source Approval. The
 request records only target metadata, and `RespondToApproval` records the decision.
 `ApprovalStore` replays those durable events into `data.sqlite`, with an atomic replay
@@ -119,6 +194,21 @@ whole-server decisions include engine, host and port. Revocation overrides a bro
 server grant for the exact target. Ending a Turn withdraws pending cards through the
 existing machine lifecycle, and waiters receive a denial. A timed-out wait leaves
 the card pending.
+
+A Teammate's answer counts only for the Agent Session shared with them: it leaves no rule, and
+sessions that joined the same card are told to ask again (V-396). A revoke is a `DataAccessRevoked`
+event in the commit that withdraws the cards it covers, so a rebuilt `data.sqlite` keeps it (V-395);
+revokes made before that event existed are logged on the first start that knows it. Each approval
+keeps its event's sequence (`approvedSequence`), which Clients order against a request (V-496).
+The replay cursor and request tables keep their previous shape, so the previous Daemon can still
+initialize the cursor and project new requests. The Teammate scope marker lives separately; the
+projection removes other Agent Sessions' waiters so the previous Daemon cannot spend an already
+scoped grant for them. The previous Daemon does not understand the scope marker and cannot reproduce
+these restrictions if it projects a Teammate's answer itself.
+
+This is not an event-log downgrade: the decoder rejects unknown event types, so once
+`DataAccessRevoked` is recorded, the log requires a Daemon that understands it. The one-time
+migration does not log revokes made later by a rolled-back Daemon; a subsequent rebuild can lose them.
 
 The Query Log retains the latest 10,000 entries per checkout. Remote entries contain
 SQL and attribution, but never bound parameters or result rows. Approval outcomes
@@ -175,7 +265,11 @@ constraints, policies, rules and expression indexes cannot call user functions e
 with triggers is **not previewed**. Its card says "Not previewed: this table has triggers", shows
 SQL and scrubbed parameters, and offers "Run without preview". MySQL checks the tables reached
 through trigger chains too: every inspected table must use InnoDB and stay in the approved
-database. Routine calls and uninspectable dependencies fail closed (at most 100 tables).
+database. MySQL omits triggers from the catalog when the login cannot see them. If the Daemon can't
+prove a direct `TRIGGER` grant or can't read the grants, it skips the dry run and explains why on the
+card. An agent approval that was based on a preview cannot run without one. The user's grid edits
+still run preflight, but unverified trigger visibility alone does not block them. Visible trigger bodies
+are still checked; routine calls and invalid dependencies fail closed (at most 100 tables).
 
 A safe preview runs in a writable transaction and rolls back before opening a card through the
 Session machine. The card shows scrubbed parameters and up to 20 before/after rows in a 16,000
@@ -194,6 +288,18 @@ Explicit keys and values stay in the hash. INSERT rows are identified by a befor
 the current implementation requires the complete table snapshot to fit the identity budget.
 Identity reads are bounded at 10,000 rows and the existing server byte/column limits; any omitted
 or clipped identity fails closed. This limit applies independently of the 20-row display cap.
+
+The approved run must also change what the card showed (`writeProof.ts`, V-558). The WHERE picks and
+locks the rows; the statement then runs with those rows' own places added to its WHERE (`tableoid`
+and `ctid` on PostgreSQL, the primary key on MySQL), so it can't reach another row, and must reach
+every one of them. A digest of each row's key and written columns, before and after, goes with the
+approval as `changes`; a run whose digest differs rolls back. A write whose rows or values differ by
+statement or by run can't be shown honestly, so it is **not previewed** (`writeVarying.ts`): a
+volatile function (from `pg_proc`; a fixed list on MySQL), a MySQL `@` variable, the clock inside a
+computed value, and any statement whose dry run reaches other rows than its WHERE picked. A column
+set to just the time or a fresh id keeps its preview, and is listed in `databaseFilledColumns` as
+set by the run. So is a MySQL `ON UPDATE CURRENT_TIMESTAMP` column the UPDATE doesn't name, and a
+column computed from any of these. MySQL without a primary key previews only a WHERE over the row's own columns.
 
 An explicit requestId binds a retry to its Agent Session and durable argument hash. Without one,
 the fingerprint binds the Session, Turn, source, target, SQL, parameters and reason. Changed
@@ -243,13 +349,22 @@ Clients negotiate `data.writes`; the Desktop App owns the Remote bulk confirmati
 ### Write verification
 
 Write cards carry optional `redactedCells` (`row`, `column`, `changed` indexes into the
-capped grids), `databaseFilledColumns` (INSERT column names), and `previewFacts`
+capped grids), `databaseFilledColumns` (columns whose value the database sets when the write runs), and `previewFacts`
 (`capped`, `truncated`, `readByKey`, `sequences`). Redacted change flags compare raw
 cells before credential scrubbing; a clipped credential comparison refuses the preview.
 The grids and redaction metadata share the 16,000-byte display budget. Previewed cards
 have an empty `note`; not-previewed cards retain their reason. Sequence facts describe
 only INSERTs using an omitted serial, identity or auto-increment column. INSERT values
 in database-filled columns are provisional; Clients label them as assigned on run.
+
+The card's SQL is `statement`: the text that runs, with whole literals hidden and nothing else
+(`writeApprovalText.ts`, V-556). `hidden` gives each hidden literal's place in the text and
+`hiddenParams` the hidden parameters, so Clients mark them from the facts, not by searching the text.
+A literal is hidden when it holds a known credential, is given to a credential column or is compared
+with one. SQL that can't be shown as it runs is refused before a card opens, with what to change:
+text the engine's lexer can't read, a known secret outside a literal, credentials in a comment, a
+quoted name or a routine's body, invisible or text-direction characters, a bare carriage return, and
+anything over 32,000 characters. `sql` stays for older Clients.
 
 Credential assignments scrub their parameter bindings before `ApprovalRequested` is
 committed. INSERT SELECT and implicit column order scrub all bindings conservatively.

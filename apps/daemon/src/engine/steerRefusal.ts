@@ -12,6 +12,7 @@ import {
 import { Effect } from "effect";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import { steerItem } from "../harness/userMessage.ts";
+import { withoutLiveSecrets } from "../secrets/liveRedaction.ts";
 import type { EngineRuntime } from "./runtime.ts";
 
 export interface RefusedSteer {
@@ -62,7 +63,9 @@ export const recordRefusedSteer = (
       steer === null || error.recorded === true
         ? Effect.fail(error)
         : rt
-            .recordFor(steer.sessionId, () => steerRefusalEvents(steer, error.message))
+            .recordFor(steer.sessionId, () =>
+              steerRefusalEvents(steer, withoutLiveSecrets(error.message))
+            )
             .pipe(Effect.andThen(Effect.fail(error)))
     )
   );

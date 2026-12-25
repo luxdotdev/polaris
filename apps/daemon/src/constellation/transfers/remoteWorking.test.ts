@@ -146,12 +146,12 @@ test("a new remote Attempt starts its brief in an Existing Session with historic
                 Effect.sync(() => {
                   expect(holds).toBe(1);
                   starts++;
-                }).pipe(Effect.andThen(Deferred.succeed(started, undefined))),
+                }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.asVoid),
               resume: () =>
                 Effect.sync(() => {
                   expect(holds).toBe(0);
                   resumes++;
-                }).pipe(Effect.andThen(Deferred.succeed(resumed, undefined))),
+                }).pipe(Effect.andThen(Deferred.succeed(resumed, undefined)), Effect.asVoid),
               failed: () => Effect.die("unexpected startup failure"),
             }).pipe(Layer.provide(Layer.succeedContext(context)))
           );
@@ -693,7 +693,7 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
                 Effect.sync(() => {
                   expect(held).toBe(0);
                   resumes++;
-                }).pipe(Effect.andThen(Deferred.succeed(resumed, undefined))),
+                }).pipe(Effect.andThen(Deferred.succeed(resumed, undefined)), Effect.asVoid),
               failed: () => Effect.die("Unexpected failure"),
             }).pipe(Layer.provideMerge(base))
           ),

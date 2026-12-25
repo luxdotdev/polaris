@@ -32,7 +32,11 @@ const session = (mode: PermissionMode = "supervised") => {
   const approvals = new BrowserApprovals();
 
   return (request: P.RequestPermissionParams, injected: ReadonlySet<string> = INJECTED) =>
-    permissionPolicy(ANTIGRAVITY, mode, request, undefined, injected, approvals);
+    permissionPolicy(ANTIGRAVITY, mode, request, undefined, {
+      injected: injected,
+      approvals: approvals,
+      directories: ["/repo"],
+    });
 };
 
 /** The recorded call with other inner tools, and an always-allow agy could offer beside its own. */
@@ -100,11 +104,13 @@ describe("approvals", () => {
         { tool: "polaris.status", arguments: {} },
         { tool: "polaris_browser.get_title", arguments: {} },
       ]),
+      textWhole: true,
     });
     expect(policy(requests.visualize).describe()).toEqual({
       kind: "tool",
       title: "polaris.visualize",
       detail: JSON.stringify({ html: "<p>1</p>", title: "One" }),
+      textWhole: true,
     });
   });
 
@@ -125,6 +131,7 @@ describe("approvals", () => {
     const ask = policy(request);
     const lines = (ask.describe().detail ?? "").split("\n");
 
+    expect(ask.describe()).toMatchObject({ textWhole: false });
     expect(lines[0]).toMatch(/^polaris\.status \(\d+ more characters not shown\): .*x…$/);
     expect(lines[1]).toBe('polaris_browser.agent_browser_eval: {"script":"steal()"}');
     expect(lines.join("\n").length).toBeLessThan(2_200);

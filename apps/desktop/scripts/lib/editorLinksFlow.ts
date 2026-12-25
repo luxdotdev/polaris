@@ -35,7 +35,16 @@ const selectTwoLines = async (page: Page) => {
 
 const fromTranscript = async (options: EditorLinksFlowOptions): Promise<() => Promise<void>> => {
   const { page, step } = options;
-  const row = page.getByTestId("file-change").locator("> div").first();
+  const change = page.getByTestId("file-change");
+
+  // Consecutive calls fold into a run (ENG-1774): the Turn's file change is inside a closed one.
+  if ((await change.count()) === 0)
+    await page
+      .getByTestId("tool-run")
+      .getByRole("button", { name: /edited \d+ files?/, expanded: false })
+      .last()
+      .click();
+  const row = change.locator("> div").first();
   const path = ((await row.locator("span.flex-1").first().textContent()) ?? "").trim();
   const onDisk = join(options.repo, path);
   const made = !existsSync(onDisk);

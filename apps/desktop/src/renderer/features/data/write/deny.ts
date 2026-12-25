@@ -46,6 +46,9 @@ export const forgetDeny = (requestId: string) =>
 /** How many views of each request's card are mounted. */
 const views = new Map<string, number>();
 
+/** Whether a card of the request is mounted, so it forgets what it holds itself. */
+export const isDenyShown = (requestId: string) => views.has(requestId);
+
 /** While a card of the request shows: once none does, its field and draft go too (V-386). */
 export const useDenyLifetime = (requestId: string) =>
   useEffect(() => {

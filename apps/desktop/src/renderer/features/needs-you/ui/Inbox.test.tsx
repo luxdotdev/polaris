@@ -81,10 +81,10 @@ const mount = (request: ApprovalRequest) => {
   return within(document.body).getByTestId("needs-you-card");
 };
 
-test("a Data Source Approval offers Approve and Deny, never Always here (F4)", () => {
+test("a Data Source Approval offers Allow once and Deny, never Always here (F4, V-382)", () => {
   const card = mount(fixtureDataApproval(FIXTURE_SESSIONS.backfill.id, TurnId.make("turn-5")));
 
-  expect(within(card).getByRole("button", { name: "Approve" })).not.toBeNull();
+  expect(within(card).getByRole("button", { name: "Allow once" })).not.toBeNull();
   expect(within(card).queryByRole("button", { name: "Always here" })).toBeNull();
 });
 
@@ -104,6 +104,30 @@ test("any other approval still offers Always here", () => {
   expect(within(mount(command)).getByRole("button", { name: "Always here" })).not.toBeNull();
 });
 
+test("a command with a hidden part says so and opens its session instead of Approve (V-547)", () => {
+  const { dataSource: _target, ...rest } = fixtureDataApproval(
+    FIXTURE_SESSIONS.backfill.id,
+    TurnId.make("turn-5")
+  );
+
+  const card = mount({
+    ...rest,
+    kind: "command",
+    title: "curl -H [secret] acme.test",
+    detail: "Check the deploy",
+    commandText: "curl -H [secret] acme.test",
+    textExact: false,
+  });
+
+  const buttons = within(card)
+    .getAllByRole("button")
+    .map((button) => button.textContent);
+
+  expect(card.textContent).toContain("curl -H [secret] acme.test");
+  expect(card.textContent).toContain("Part of this command is hidden because it holds a secret.");
+  expect(buttons.slice(1)).toEqual(["Open session", "Deny"]);
+});
+
 test("inspector approval never offers Always here", () => {
   const { dataSource: _source, ...base } = fixtureDataApproval(
     FIXTURE_SESSIONS.backfill.id,
@@ -113,6 +137,7 @@ test("inspector approval never offers Always here", () => {
   const card = mount({
     ...base,
     kind: "tool",
+    textExact: true,
     title: "Profile Node process 42 for 5 s",
     detail:
       "node server.js · pid 42 · Node · profile for 5 s\nwhile attached, any local process can run code in it",

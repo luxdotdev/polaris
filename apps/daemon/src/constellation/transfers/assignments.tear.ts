@@ -166,6 +166,7 @@ interface Snap {
   /** The published working entry: its scope open and its worker fiber begun, or null. */
   readonly working: { readonly scopeOpen: boolean; readonly workerBegun: boolean } | null;
   readonly resetEligible: boolean | null;
+  readonly pausedStarts: number;
   readonly claimed: boolean;
   readonly archived: boolean;
   /** How many ends of the Attempt this Host queued for the Lead's. */
@@ -261,6 +262,7 @@ interface App {
   readonly workers: RemoteWorkerHooks;
   readonly getHolds: () => { readonly active: number; readonly peak: number };
   readonly claims: { count: number };
+  readonly pausedStarts: () => number;
   /** Set once the host scope closed; later steps only observe. */
   readonly shut: { done: boolean };
   /** Completed once the last worker's token write lands, just before its registration. */
@@ -432,6 +434,7 @@ const daemon = host<App, Act, Reply, Snap>({
     const repoPath = ctx.dataDir;
     let activeHolds = 0;
     let peakHolds = 0;
+    let pausedStarts = 0;
 
     const resources = HostResources.of({
       get: Effect.die("unused"),
@@ -463,10 +466,15 @@ const daemon = host<App, Act, Reply, Snap>({
       Layer.mock(ConstellationWorktrees)({ cleanup: () => Effect.succeed([]) })
     ).pipe(Layer.provideMerge(scheduler.layer));
 
+    const launch = (assignment: RemoteWorkerAssignment) =>
+      Effect.sync(() => {
+        if (assignment.graph.state === "paused") pausedStarts++;
+      });
+
     const workersLayer = remoteWorkingAttemptsLayer({
       prepare: () => Effect.die("unused"),
-      start: () => Effect.void,
-      resume: () => Effect.void,
+      start: launch,
+      resume: launch,
       failed: () => Effect.void,
     }).pipe(Layer.provideMerge(baseLayer));
 
@@ -492,6 +500,7 @@ const daemon = host<App, Act, Reply, Snap>({
       workers: Context.get(built, RemoteWorkers),
       getHolds: () => ({ active: activeHolds, peak: peakHolds }),
       claims: { count: 0 },
+      pausedStarts: () => pausedStarts,
       shut: { done: false },
       lastToken,
     };
@@ -527,6 +536,7 @@ const daemon = host<App, Act, Reply, Snap>({
         peakHolds: app.getHolds().peak,
         ...admission,
         resetEligible: null,
+        pausedStarts: app.pausedStarts(),
         claimed: false,
         archived: false,
         ends: 0,
@@ -549,6 +559,7 @@ const daemon = host<App, Act, Reply, Snap>({
       peakHolds: holds.peak,
       ...admission,
       resetEligible: resetAdmissionOf(app.store, WORKER_SESSION)?.eligible ?? null,
+      pausedStarts: app.pausedStarts(),
       claimed: (await app.scheduler.run(app.storage.claimedAttempts.pipe(Effect.orDie))).has(
         ATTEMPT_ID
       ),
@@ -737,6 +748,11 @@ export default test<Act, State, { daemon: typeof daemon }>({
   },
   check(w) {
     const snap = w.snapshots.daemon;
+    assert(
+      snap.pausedStarts === 0,
+      "pause-holds-worker-starts",
+      `started ${snap.pausedStarts} times under a paused mirror`
+    );
 
     if (w.state.shutdown) {
       checkShutdown(snap);

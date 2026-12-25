@@ -229,6 +229,31 @@ const startProof = () =>
     Menu.getApplicationMenu()?.getMenuItemById("dev-proof")?.click();
   });
 
+/**
+ * The proof Turn's six items, all on screen: consecutive calls fold into one run row
+ * (`groupItems`), so they read as four rows, with the other three calls inside the run.
+ */
+const checkProofItems = async (page: Page) => {
+  const kinds = await page.evaluate<ReadonlyArray<string>>(
+    `[...document.querySelectorAll('[data-testid="turn-item"]')].map((row) => row.dataset.kind)`
+  );
+
+  if (kinds.join() !== "message,reasoning,run,message")
+    throw new Error(`expected message, reasoning, run, message; saw ${kinds.join(", ")}`);
+  const run = page.getByTestId("tool-run");
+  const toggle = run.getByRole("button").first();
+  const summary = await toggle.getAttribute("aria-label");
+
+  await toggle.click();
+  const calls = await run.locator(":scope > div:nth-child(2) > *").count();
+
+  await toggle.click();
+
+  if (calls !== 3) throw new Error(`expected 3 calls in the run "${summary}", saw ${calls}`);
+
+  return `6 items in ${kinds.length} rows, 3 of them in the run "${summary}"`;
+};
+
 const setTheme = async (page: Page, theme: "dark" | "light") => {
   // What View → Appearance does (menu.ts): the setting, then data-theme on the root.
   await page.evaluate(`window.polaris.request("settings.setTheme", { theme: "${theme}" })`);
@@ -357,10 +382,12 @@ const inboxCheck = async (page: Page) => {
 
   await card.waitFor({ timeout: 5_000 });
   await shoot(page, "needs-you-inbox");
-  await card.getByRole("button", { name: /^Approve/ }).click();
+  // Read before the press: once answered, the request has left the summary.
   const answered = (await needsYouProbe())?.requests[0];
 
-  await waitForProbe((p) => !p.requests.includes(answered ?? ""), "the answer");
+  if (answered === undefined) throw new Error("the inbox shows a card for no request");
+  await card.getByRole("button", { name: /^Approve/ }).click();
+  await waitForProbe((p) => !p.requests.includes(answered), "the answer");
   step(`approved ${answered} from the inbox; the request left the menu bar summary`);
   await page.getByRole("radio", { name: /^Sessions/ }).click();
 
@@ -476,11 +503,7 @@ try {
   await shoot(page, "proof");
 
   await page.getByTestId("session-state").filter({ hasText: /^Idle/ }).waitFor({ timeout: 60_000 });
-  const items = await page.getByTestId("turn-item").count();
-
-  step(`turn finished: ${items} items`);
-
-  if (items !== 6) throw new Error(`expected 6 items, saw ${items}`);
+  step(`turn finished: ${await checkProofItems(page)}`);
 
   const repo = join(home, "smoke-repo");
 
@@ -491,7 +514,7 @@ try {
     upstream: "https://github.com/lockedorg/vault",
   });
   // #42's commits come from a local code host, so its Review Checkout fetches for real.
-  const codeHost = setupCodeHost(repo, home);
+  const codeHost = setupCodeHost(home, userHome);
 
   // GitHub reports the code host's commits, so the checkout is at #42's head.
   setFakeHead(github.fake, 42, codeHost.head, codeHost.base);
@@ -541,7 +564,6 @@ try {
     page,
     fake: github.fake,
     codeHostRoot: codeHost.root,
-    userHome,
     step,
     shoot: (name) => shoot(page, name),
   });

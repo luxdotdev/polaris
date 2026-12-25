@@ -1,4 +1,5 @@
 import { checkedProse, promoteLateEnds } from "./leadTurns.ts";
+import { mapOperatorInput, mapStateChange } from "./pauseAuthority.ts";
 import { OwedSignals } from "./signals.ts";
 import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
@@ -6,10 +7,7 @@ import type { Turn } from "../../../protocol/src/domain.ts";
 import type { DomainEvent } from "../../../protocol/src/events.ts";
 import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
-import {
-  type ExitCondition,
-  LEAD_QUESTION_ATTEMPT_ID,
-} from "../../../protocol/src/constellation/domain.ts";
+import type { ExitCondition } from "../../../protocol/src/constellation/domain.ts";
 import { SEVERITY_RANK } from "../../../protocol/src/review.ts";
 import {
   isLeadKickoffAction,
@@ -178,26 +176,6 @@ const notificationKind = (
     Match.tag("Loop", () => "loop"),
     Match.orElse(() => "message")
   );
-
-/** An answer is a message that names its question; `by` is null on logs older than the field. */
-const answered = (
-  g: ReplayGroup,
-  message: Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
-): Array<string> => {
-  if (message.questionId == null) return [];
-
-  const source = Predicate.isTagged(message.target, "Worker")
-    ? message.target.attemptId
-    : Predicate.isTagged(message.target, "Lead")
-      ? LEAD_QUESTION_ATTEMPT_ID
-      : null;
-
-  return source === null
-    ? []
-    : [
-        `QuestionAnswered({ id: ${g.questionId(source, message.questionId)}, by: ${JSON.stringify(message.by ?? "user")} })`,
-      ];
-};
 
 const watchEndState = (turn: Turn) => {
   if (turn.finalWatchInterrupted === true)
@@ -549,8 +527,7 @@ export const mapGraphEvent = (
 
         return [];
       },
-      ConstellationStateChanged: ({ state }) =>
-        record(`ConstellationStateChanged(${JSON.stringify(state)})`),
+      ConstellationStateChanged: (event) => record(mapStateChange(event)),
       LeadHandoverRequested: ({ requestId, from }) =>
         record(
           `LeadHandoverRequested({ id: ${g.handovers.id(requestId)}, from: ${g.sessions.id(from)} })`
@@ -731,7 +708,7 @@ export const mapGraphEvent = (
           answer: message.questionId !== null,
         });
 
-        return answered(g, message).map((kind) => g.event(host, kind));
+        return mapOperatorInput(g, message).map((kind) => g.event(host, kind));
       },
       OperatorMessageHeld: ({ id, hold }) =>
         record(

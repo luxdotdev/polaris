@@ -30,9 +30,13 @@ export const channelActivity = (channel: HostChannel, copy: ClientCopy): Channel
     Match.exhaustive
   );
 
-/** The local Host is the app's own dev Daemon or a given socket, which Polaris never touches. */
+/** The app's own dev Daemon, a given socket, or the system Daemon under a development build. */
 export const unmanagedLocal = (copy: ClientCopy): string =>
-  `${copy.machine}'s daemon is the app's own, not one Polaris installed`;
+  `This development build doesn't install, upgrade or restart ${copy.machine}'s daemon. Use the installed Polaris app for that.`;
+
+/** No Daemon was found or started for this Client yet, or it isn't used as a Host. */
+export const unresolvedLocal = (copy: ClientCopy): string =>
+  `Polaris hasn't connected to ${copy.machine}'s daemon yet`;
 
 /** Why there's no channel for the action, in the Settings row's words. */
 export const unsupportedMessage = (error: HostActionUnsupported, copy: ClientCopy): string =>

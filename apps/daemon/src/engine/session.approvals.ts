@@ -3,8 +3,10 @@ import {
   type Actor,
   appDecisionRefusal,
   ApprovalDecision,
-  DomainEvent,
+  ApprovalQuestion,
   type ApprovalRequest,
+  DomainEvent,
+  QuestionOption,
   type RequestId,
 } from "@polaris/protocol";
 import type { SessionInput } from "./session.inputs.ts";
@@ -12,8 +14,202 @@ import { Predicate } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { workingTurn } from "../store/model.ts";
 
+/** Turns an answer naming the recorded labels into one naming the labels the asker offered. */
+export type ExactAnswer = (decision: ApprovalDecision) => ApprovalDecision;
+
+type Answer = Extract<ApprovalDecision, { readonly _tag: "Answer" }>;
+
+type Selection = { readonly label: string; readonly rest: Selection | null };
+
+type SelectionParse = Selection | "ambiguous";
+
+const SEPARATOR = ", ";
+
+const parseAt = (
+  text: string,
+  start: number,
+  labels: Iterable<string>,
+  suffixes: ReadonlyMap<number, SelectionParse>
+): SelectionParse | undefined => {
+  let selection: Selection | undefined;
+
+  for (const label of labels) {
+    if (!text.startsWith(label, start)) continue;
+    const end = start + label.length;
+    // The whole-text match at offset zero is counted separately.
+    const rest = end === text.length && start > 0 ? null : suffixes.get(end + SEPARATOR.length);
+
+    if (rest === undefined || (rest !== null && !text.startsWith(SEPARATOR, end))) continue;
+
+    if (selection !== undefined || rest === "ambiguous") return "ambiguous";
+    selection = { label, rest };
+  }
+
+  return selection;
+};
+
+/** Check the whole label first, then look for competing parses from the last separator back. */
+const parseSelection = (
+  text: string,
+  labels: ReadonlySet<string> | ReadonlyMap<string, string>,
+  multiSelect: boolean
+): SelectionParse | undefined => {
+  const whole = labels.has(text) ? { label: text, rest: null } : undefined;
+
+  if (!multiSelect || labels.size === 0 || !text.includes(SEPARATOR)) return whole;
+  const starts = [0];
+
+  for (let comma = text.indexOf(SEPARATOR); comma !== -1;) {
+    const start = comma + SEPARATOR.length;
+    starts.push(start);
+    comma = text.indexOf(SEPARATOR, start);
+  }
+
+  const suffixes = new Map<number, SelectionParse>();
+
+  for (const start of starts.reverse()) {
+    const parsed = parseAt(text, start, labels.keys(), suffixes);
+
+    if (parsed !== undefined) suffixes.set(start, parsed);
+  }
+
+  const split = suffixes.get(0);
+
+  if (split === undefined) return whole;
+
+  return whole === undefined ? split : "ambiguous";
+};
+
+const answerLines = (text: string, count: number): ReadonlyArray<string> | null => {
+  if (count === 1) return [text];
+  const lines = text.split("\n");
+
+  return lines.length === count ? lines : null;
+};
+
+/** `labels` redacted, each still telling its option apart: two secrets don't both read `[secret]`. */
+const shownLabels = (labels: ReadonlyArray<string>, redact: (text: string) => string) => {
+  const taken = new Set(labels.filter((label) => redact(label) === label));
+
+  return labels.map((label) => {
+    const shown = redact(label);
+
+    if (shown === label) return label;
+    let unique = shown;
+
+    for (let n = 2; taken.has(unique); n++) unique = `${shown} (${n})`;
+    taken.add(unique);
+
+    return unique;
+  });
+};
+
+/**
+ * A question's texts and labels as recorded, without live secrets (ADR 0089). `exact` restores the
+ * offered labels in an answer; it is null when no label changed, and is never recorded.
+ */
+export const redactQuestions = (
+  asked: Pick<ApprovalRequest, "options" | "questions">,
+  redact: (text: string) => string
+) => {
+  const options = shownLabels(asked.options, redact);
+
+  const questions = asked.questions.map(({ header, question, options, multiSelect }) => {
+    const labels = shownLabels(
+      options.map(({ label }) => label),
+      redact
+    );
+
+    return new ApprovalQuestion({
+      header: redact(header),
+      question: redact(question),
+      options: options.map(
+        ({ description }, i) =>
+          new QuestionOption({
+            label: labels[i]!,
+            description: description === null ? null : redact(description),
+          })
+      ),
+      multiSelect,
+    });
+  });
+
+  // Per question, the offered label behind each recorded one; without questions, `options` alone.
+  const offered =
+    questions.length === 0
+      ? [new Map(options.map((label, i) => [label, asked.options[i]!]))]
+      : questions.map(
+          (question, q) =>
+            new Map(
+              question.options.map(({ label }, i) => [label, asked.questions[q]!.options[i]!.label])
+            )
+        );
+
+  const labelIn = (text: string, q: number) => offered[q]?.get(text) ?? text;
+
+  const picksIn = (text: string, q: number, chosen: ReadonlyArray<string> | undefined) => {
+    if (chosen !== undefined && chosen.length > 0) {
+      return text === chosen.join(SEPARATOR)
+        ? chosen.map((pick) => labelIn(pick, q)).join(SEPARATOR)
+        : text;
+    }
+
+    const parsed = parseSelection(text, offered[q]!, questions[q]?.multiSelect === true);
+
+    if (parsed === undefined || parsed === "ambiguous") return text;
+    const labels = [];
+
+    for (let pick: Selection | null = parsed; pick !== null; pick = pick.rest) {
+      labels.push(labelIn(pick.label, q));
+    }
+
+    return labels.join(SEPARATOR);
+  };
+
+  const textOf = ({ text, answers }: Answer) =>
+    answerLines(text, offered.length)
+      ?.map((line, q) => picksIn(line, q, answers?.[q]))
+      .join("\n") ?? text;
+
+  const exact: ExactAnswer = (decision) =>
+    ApprovalDecision.guards.Answer(decision)
+      ? ApprovalDecision.cases.Answer.make({
+          text: textOf(decision),
+          ...(decision.answers !== undefined && {
+            answers: decision.answers.map((picks, q) => picks.map((pick) => labelIn(pick, q))),
+          }),
+        })
+      : decision;
+
+  const changed = offered.some((labels) => [...labels].some(([shown, label]) => shown !== label));
+
+  return { options, questions, exact: changed ? exact : null };
+};
+
+const ambiguousAnswer = (
+  questions: ReadonlyArray<ApprovalQuestion>,
+  decision: Answer,
+  claude: boolean
+) => {
+  const lines = answerLines(decision.text, questions.length);
+  const trimsLines = claude && questions.length > 1 && lines !== null;
+
+  return questions.some((question, q) => {
+    if (!question.multiSelect || (decision.answers?.[q]?.length ?? 0) > 0) return false;
+    const labels = new Set(question.options.map(({ label }) => label));
+    const text = lines?.[q] ?? decision.text;
+
+    if (parseSelection(text, labels, true) === "ambiguous") return true;
+
+    // Claude trims text for each question when the line count matches.
+    const trimmed = trimsLines ? text.trim() : text;
+
+    return trimmed !== text && parseSelection(trimmed, labels, true) === "ambiguous";
+  });
+};
+
 /** Why a text Answer can't close `request`, or null when it can. */
-const answerRefusal = (request: ApprovalRequest | undefined) => {
+const answerRefusal = (request: ApprovalRequest | undefined, decision: Answer, claude: boolean) => {
   if (request?.grant !== undefined) return "a Grant Approval takes an allow or a deny";
 
   if (request?.profileAttach !== undefined)
@@ -23,6 +219,9 @@ const answerRefusal = (request: ApprovalRequest | undefined) => {
     return "a Data Source Approval takes an allow or a deny";
 
   if (request?.origin !== undefined) return "an Origin Approval takes an allow or a deny";
+
+  if (request?.kind === "question" && ambiguousAnswer(request.questions, decision, claude))
+    return "This answer is ambiguous. Pick the options instead.";
 
   return request?.kind === "secret" ? "a Secret Request takes a secret or a decline" : null;
 };
@@ -102,7 +301,7 @@ export const decisionRefusal = (
 
       return secret ? "a Secret Request takes a secret or a decline" : null;
     },
-    Answer: () => answerRefusal(request),
+    Answer: (answer) => answerRefusal(request, answer, record.session.harness === "claude"),
     Deny: () => null,
     Provided: () => (secret ? null : `request ${requestId} is not a Secret Request`),
   });
@@ -250,3 +449,39 @@ export const resolvedApproval = (
     decision: event.decision,
     resolvedBy: event.resolvedBy,
   });
+
+/**
+ * A Harness's request as recorded, without live secrets. `textExact` says whether that left its
+ * text as asked, and is absent for a tool or a command whose text isn't all of what was asked.
+ */
+export const redactAsked = (
+  asked: Pick<ApprovalRequest, "kind" | "title" | "detail" | "commandText" | "options"> & {
+    readonly textWhole?: boolean | undefined;
+    readonly questions?: ApprovalRequest["questions"] | undefined;
+  },
+  redact: (text: string) => string
+) => {
+  const { options, questions, exact } = redactQuestions(
+    { options: asked.options, questions: asked.questions ?? [] },
+    redact
+  );
+
+  const title = redact(asked.title);
+  const detail = asked.detail === null ? null : redact(asked.detail);
+  const commandText = asked.commandText === undefined ? undefined : redact(asked.commandText);
+
+  const unchanged =
+    title === asked.title && detail === asked.detail && commandText === asked.commandText;
+
+  const partial = (asked.kind === "tool" || asked.kind === "command") && asked.textWhole !== true;
+
+  return {
+    title,
+    detail,
+    commandText,
+    textExact: unchanged && partial ? undefined : unchanged,
+    options,
+    questions,
+    exact,
+  };
+};

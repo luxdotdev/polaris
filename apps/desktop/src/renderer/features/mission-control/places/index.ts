@@ -1,7 +1,8 @@
 /**
  * The registry of places (ADR 0141): every view, Settings section, Review tab and deep link
  * target, each with an id, a name, aliases, when it is visible and how it opens. Mission Control,
- * the sidebar's Settings list and `routes/deepLink.ts` read it.
+ * the sidebar's Settings list and `routes/deepLink.ts` read it. What Review holds now (pull
+ * requests, files, findings) is its Review kind, built by `review.ts`.
  */
 import type { ClientCapability } from "../../../../shared/api.ts";
 import type { DeepLink } from "../../../../shared/deepLink.ts";
@@ -11,8 +12,9 @@ import type { SettingsSection } from "../../../routes/selection.ts";
 import { PULL_TABS, TAB_LABELS, type TabId } from "../../review/overview/model/tabs.ts";
 import { SECTION_GROUPS, sectionInfo } from "../../settings/model/sections.ts";
 import { VIEW_COPY, viewOffered } from "../../settings/model/views.ts";
+import type { ReviewTarget } from "./review.ts";
 
-export type PlaceKind = "view" | "settings" | "review-tab" | "deep-link";
+export type PlaceKind = "view" | "settings" | "review-tab" | "review" | "deep-link";
 
 /** Stable across releases: frecency and Recent store it. */
 export type PlaceId = string;
@@ -24,6 +26,7 @@ export type PlaceTarget =
   | { readonly kind: "view"; readonly view: ViewId }
   | { readonly kind: "settings"; readonly section: SettingsSection }
   | { readonly kind: "review-tab"; readonly tab: TabId }
+  | ReviewTarget
   | { readonly kind: "deep-link"; readonly target: DeepLinkTarget };
 
 /** What decides whether a place is shown now. */

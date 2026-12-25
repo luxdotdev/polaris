@@ -110,17 +110,24 @@ export const VulnerabilityLocation = Schema.TaggedUnion({
 
 export type VulnerabilityLocation = typeof VulnerabilityLocation.Type;
 
+/**
+ * The session that added an attachment or a commit, stamped by the Daemon, never agent input; its
+ * bytes count to that session's share of the book (ADR 0146). Absent on older ones and the user's.
+ */
+const AddedBy = Schema.optionalKey(SessionId);
+
 /** One thing that shows the flaw happening. */
 export const EvidenceAttachment = Schema.TaggedUnion({
   /** A test that fails while the flaw stands; `name` null for the whole file. */
-  Test: { path: Line, name: Schema.NullOr(Line) },
+  Test: { path: Line, name: Schema.NullOr(Line), by: AddedBy },
   /** A command that reproduces it, and what it printed. */
-  Repro: { command: Line, output: Text },
+  Repro: { command: Line, output: Text, by: AddedBy },
   /** Part of an Agent Session's transcript; the ids are null when it came from elsewhere. */
   Transcript: {
     sessionId: Schema.NullOr(SessionId),
     turnId: Schema.NullOr(TurnId),
     excerpt: Text,
+    by: AddedBy,
   },
 });
 
@@ -251,12 +258,17 @@ export const dismissedBy = (dismissal: Dismissal): DismissedBy => {
 /** What a Vulnerability points at: the sessions that worked on it, commits, and Risk Findings. */
 export const VulnerabilityLink = Schema.TaggedUnion({
   Session: { sessionId: SessionId },
-  Commit: { sha: Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i)) },
+  Commit: { sha: Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/i)), by: AddedBy },
   /** A Risk Finding on a change that fixes it; that Finding takes this Severity. */
   RiskFinding: { summaryId: RiskSummaryId, findingId: RiskFindingId },
 });
 
 export type VulnerabilityLink = typeof VulnerabilityLink.Type;
+
+/** UTF-8 JSON bytes of locations and fingerprints `sessionId` added to a record. */
+export const AddedBytes = Schema.Struct({ sessionId: SessionId, bytes: Schema.Int });
+
+export type AddedBytes = typeof AddedBytes.Type;
 
 /** A Vulnerability as its Workspace's events fold it. */
 export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")({
@@ -296,6 +308,10 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   credits: Schema.Array(SweepCredit),
   /** The Sweep that first recorded it; unchanged by later credits or merges (ADR 0146). */
   firstSweep: Schema.optionalKey(SweepId),
+  /** The session that wrote `suggestedFix` after the record was made; absent for its finder's. */
+  suggestedFixBy: AddedBy,
+  /** What each session's finds and merges added; its bytes count to its share (ADR 0146). */
+  addedBytes: Schema.optionalKey(Schema.Array(AddedBytes)),
   fixes: Schema.Array(VulnerabilityFix),
   /** The Sweep that made it Fixed; null unless Fixed. */
   fixedBy: Schema.NullOr(SweepId),
@@ -380,6 +396,11 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   noLongerFound: Schema.Array(VulnerabilityId),
   /** Those of `noLongerFound` it made Fixed (`checkFix`). */
   fixed: Schema.Array(VulnerabilityId),
+  /**
+   * Those of `noLongerFound` it could not confirm because its session and a fixer's act for
+   * one another (ENG-1639); absent when there are none and on older Sweeps.
+   */
+  sameChain: Schema.optionalKey(Schema.Array(VulnerabilityId)),
   startedAt: Timestamp,
   /** Null while it runs. */
   endedAt: Schema.NullOr(Timestamp),
@@ -475,6 +496,8 @@ export const compareModels = (
  * - `not-later`: the Sweep started before a fix was recorded;
  * - `same-harness-and-model`: the Sweep ran on the Harness and Model of a fix;
  * - `unknown-model`: it ran on the Harness of a fix, and their Models can't be told apart;
+ * - `same-chain`: the Sweep's session is in a fixer's chain of Subagent parents, Forks and Starters, or
+ *   the reverse, or a chain can't be followed (`Sweep.sameChain`, decided when it finished);
  * - `verified`: it is later than every standing fix and independent of each: another
  *   Harness, or on the same one a Model known to be distinct (`compareModels`).
  */
@@ -485,6 +508,7 @@ export const FixCheck = Schema.Literals([
   "not-later",
   "same-harness-and-model",
   "unknown-model",
+  "same-chain",
 ]);
 
 export type FixCheck = typeof FixCheck.Type;
@@ -504,7 +528,9 @@ export const checkFix = (vulnerability: Vulnerability, sweep: Sweep): FixCheck =
 
   if (models.includes("same")) return "same-harness-and-model";
 
-  return models.includes("unknown") ? "unknown-model" : "verified";
+  if (models.includes("unknown")) return "unknown-model";
+
+  return sweep.sameChain?.includes(vulnerability.id) === true ? "same-chain" : "verified";
 };
 
 /**
@@ -548,6 +574,8 @@ export const vulnerabilityEventFields = {
     noLongerFound: Schema.Array(VulnerabilityId),
     /** The pair's confirmation results before publication; stored confirmations are separate events. */
     viewConfirmations: Schema.optionalKey(Schema.Array(VulnerabilityId)),
+    /** `Sweep.sameChain`; absent when there are none and on older events. */
+    sameChain: Schema.optionalKey(Schema.Array(VulnerabilityId)),
   },
   /** A new record, credited to the Sweep that found it. */
   VulnerabilityRecorded: {

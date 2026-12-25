@@ -4,6 +4,7 @@ import { PixelHandIcon } from "../../icons/pixel";
 import { cn } from "../../lib/cn";
 import type { Harness } from "../../lib/hue";
 import { Button } from "../ui/button";
+import { ApprovalNote } from "./approval-note";
 import { CodeWell } from "./code-well";
 import { Tile } from "./tile";
 
@@ -16,7 +17,11 @@ export interface NeedsYouCardProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   /** An approval: the command, and Approve / Always here / Deny. */
   readonly approval?: {
     readonly command: string;
+    /** What the command above leaves out, in words. */
+    readonly note?: string | null;
     readonly onApprove?: () => void;
+    /** "Allow once" where the request's own card can allow more. */
+    readonly approveLabel?: string;
     readonly onAlwaysAllow?: () => void;
     readonly onDeny?: () => void;
   };
@@ -64,9 +69,10 @@ export function NeedsYouCard({
           <CodeWell size="sm" className="border-transparent">
             {approval.command}
           </CodeWell>
+          {approval.note == null ? null : <ApprovalNote>{approval.note}</ApprovalNote>}
           <div className="flex gap-1.5">
             <Button variant="primary" size="xs" onClick={approval.onApprove}>
-              Approve
+              {approval.approveLabel ?? "Approve"}
             </Button>
             {approval.onAlwaysAllow === undefined ? null : (
               <Button size="xs" className="px-2" onClick={approval.onAlwaysAllow}>

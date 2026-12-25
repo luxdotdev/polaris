@@ -19,14 +19,17 @@ never offered as clipboard actions; transport and validation errors redact crede
 | Command | |
 |---|---|
 | Search Agent Sessions | Sections Needs You, Working, Idle; Archived while you search. Accessories: session state, workspace, host, last turn. A host dropdown when more than one is paired. |
-| Pending Approvals | Every approval waiting on you, oldest first, with what the agent wants to run. |
+| Pending Approvals | Every approval waiting on you, oldest first, with exactly what the agent wants to run. |
 | Search Workspaces | New Agent Session ↵, Open in Polaris ⌘O, Show in Finder (hosts on this Mac), Copy Path ⌘⇧. |
 | New Agent Session | Workspace, Harness, first turn (prefilled from the command's argument), permission mode, worktree branch. |
 | Hosts | Each pairing with its Connection State: Connected, Reconnecting, Needs attention (revoked, version mismatch) or Offline. |
 
 On an agent session: Open in Polaris ↵ (`polaris://session/<hostId>/<sessionId>`), Send Turn ⌘T,
-Approve ⌘⇧A (Answer, for a question), Deny ⌘⇧D, Interrupt ⌘., Show Details ⌘D, Pin ⌘⇧P,
+Approve ⌘⇧A (Allow once, for a data source or an origin; Answer, for a question), Deny ⌘⇧D, Interrupt ⌘., Show Details ⌘D, Pin ⌘⇧P,
 Copy Session ID ⌘⇧C. Pins stay in Raycast.
+
+Approve needs the whole request on screen: while the details are closed, ⌘⇧A shows the request
+first. One that hides something, or is too long, says so and is approved in Polaris; Deny stays.
 
 When no paired host can be reached, or its Polaris speaks another protocol version, a
 command shows why instead of its list. A refusal names the Grant the pairing lacks

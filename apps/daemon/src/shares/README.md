@@ -8,7 +8,8 @@ The contract with the Account Server is `apps/accounts/README.md`; the wire cont
 
 | File | What |
 |---|---|
-| `store.ts` | `shares.sqlite`: each Share, its Invite, the share log, the devices admitted. |
+| `store.ts` | `shares.sqlite`: each Share, its Invite, the share log, the devices admitted and refused. |
+| `deviceName.ts` | A Teammate's device name as the share log may show it. |
 | `statement.ts` | Verifies a statement (an EdDSA JWT) against the pinned issuer's JWKS. |
 | `issuer.ts` | The devices long-poll and the capability's revocation. |
 | `body.ts` | An issuer's answer, read up to a byte limit and only from its own origin. |
@@ -33,6 +34,10 @@ and `notificationsLive.ts`, and creates the store. A start that finds the store 
 once, so polls and expiries resume without a request. `rpc.ts`, what a Teammate's feed and history
 leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the same way.
 
+Device refusals are kept beside the legacy share log so a previous Daemon can still read its
+history after a rollback. The current Daemon reads both tables in append order, even for entries
+with equal timestamps.
+
 ## Lifecycle
 
 1. The owner's Client (the Desktop App or a Linked Device) makes an Invite on the Account Server
@@ -49,7 +54,12 @@ leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the sam
    The first one fills in the person's login, name, avatar and commit email, logged `Accepted`.
 3. The devices it kept are the Relay route's guests: listed as relay `peers`, and a Noise
    handshake is answered only for a kept key from the address the issuer listed it at. Any
-   other handshake gets no reply. The first session of a device is logged `DeviceAdded`.
+   other handshake gets no reply. The first session of a device is logged `DeviceAdded`,
+   and its first accepted `hello` gives that entry the name the device calls itself. The name is
+   text from another person's machine: `deviceName.ts` cleans it to one short line, the first
+   one stands, and nothing but the key identifies the device. A device the issuer lists that is
+   not kept is logged `DeviceRefused` with why, once per device and reason and at most
+   `MAX_REFUSALS` a Share; not when the Host couldn't reach the issuer's keys to check it.
    One device may be signed in to several Accounts, so a key may be kept for several persons:
    the handshake's init payload (`TeammateInit`, encrypted to the Host) names the issuer and
    person it connects as, and is answered only if a live Share lists that key for that person.
@@ -66,6 +76,12 @@ leave out (`feeds.ts`) and the co-author trailers (`../coAuthors/`) load the sam
 6. A device acts only through the live Shares that list it, not every Share of its person.
    When one of several stops listing it, its connection ends, so every request and feed it had
    open through that Share closes; it may connect again through the Shares that still list it.
+
+7. `shares.setRole` changes a live Share's role and Grant in place, the owner's alone, logged
+   `Granted`. The person's connections through it end before it answers, so no feed or request
+   keeps the old role; their Client connects again and reads the new one from `hello`. A Turn
+   they queued is checked again as it would start, and a command already past the gate as it
+   commits (`../engine/queueAccess.ts`). The same role changes and logs nothing.
 
 The Relay route must be on for a Teammate to connect; a Share does not turn it on.
 
@@ -93,7 +109,10 @@ reads and writes, every Host-wide call.
   ([ADR 0153](../../../../docs/adr/0153-a-turns-changes-are-its-own-sessions-in-a-shared-checkout.md)).
   Under `RequestShare` a `git.diff` is always attributed, whatever its spec says, and refused when it
   can't be. A file another session also changed is left out and only counted (`otherChanges.more`):
-  no path, title, line or tree of theirs. `feeds.ts` drops the files a shell command saw change from
+  no path, title, line or tree of theirs. So is a file another may have written with no record of it (a
+  shell command of a Harness other than Claude Code, a tool of unknown effect, a Turn still running),
+  unless this session's own records account for every line of its diff. A session that started in
+  another folder counts too, once an item of its names a path in this checkout. `feeds.ts` drops the files a shell command saw change from
   the session feed and `session.turns` when another session's Turn overlapped the command's. Lines
   that were in the tree before the Turn still show as context.
 - A request that passes also carries the Share's role, which decides who may resolve a Comment.

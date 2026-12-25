@@ -13,6 +13,7 @@ import {
   type BrowserIdentity,
   BrowserApprovals,
 } from "../../cli/mcpGateway/browserIdentity.ts";
+import { sessionDirectories } from "../commandNotes.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { steerItem } from "../userMessage.ts";
 import { OpenCodeContext } from "./context.ts";
@@ -177,6 +178,7 @@ export const translatorFor = (
   const reasoningStarted = new Map<string, number>();
   const streams = new ContentStreams();
   const pending = new Map<RequestId, OpenRequest>();
+  const directories = sessionDirectories(cwd);
   const byOpenId = new Map<string, RequestId>();
   const context = new OpenCodeContext();
   const subagents = new OpenCodeSubagents();
@@ -501,6 +503,8 @@ export const translatorFor = (
         kind: prompt.kind,
         title: prompt.title,
         detail: prompt.detail,
+        commandText: "commandText" in prompt ? prompt.commandText : undefined,
+        textWhole: "textWhole" in prompt ? prompt.textWhole : undefined,
         options: "options" in prompt ? prompt.options : [],
         questions: "questions" in prompt ? prompt.questions : [],
         ...asking(scope),
@@ -543,11 +547,12 @@ export const translatorFor = (
               "The tool or its input is missing. This call will be rejected. The agent must try again.",
           }
         : target === undefined
-          ? permissionPrompt(request)
+          ? permissionPrompt(request, { input: input ?? null, directories })
           : {
               kind: "tool",
               title: target.name,
               detail: JSON.stringify(target.input),
+              textWhole: true,
             }
     );
 

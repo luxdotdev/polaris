@@ -55,6 +55,7 @@ export const SETTING_TITLES: Titles = {
     "Workers start on",
     "Inspector",
     "Start constellations with a navigator",
+    "A navigator's lead starts on",
     "Workers at once",
     "Permissions",
   ],

@@ -129,7 +129,7 @@ describe("the composer's notice strip", () => {
 });
 
 describe("an approval in the strip", () => {
-  const asking = (kind: ApprovalRequest["kind"], detail: string | null) =>
+  const asking = (kind: ApprovalRequest["kind"], detail: string | null, commandText?: string) =>
     new ApprovalRequest({
       id: request.id,
       sessionId: request.sessionId,
@@ -137,6 +137,7 @@ describe("an approval in the strip", () => {
       kind,
       title: "A request",
       detail,
+      commandText,
       options: [],
       openedAt: request.openedAt,
     });
@@ -156,5 +157,12 @@ describe("an approval in the strip", () => {
     );
     expect(approvalNotice(asking("command", null)).shown).toBeNull();
     expect(approvalNotice(asking("file-change", "src/a.ts")).shown).toBeNull();
+  });
+
+  test("shows the command, not the notes above it (V-561)", () => {
+    const note = "Runs with the sandbox off.";
+
+    expect(approvalNotice(asking("command", `${note}\n\nmake deploy`)).shown).toBe("make deploy");
+    expect(approvalNotice(asking("command", note, "make deploy")).shown).toBe("make deploy");
   });
 });

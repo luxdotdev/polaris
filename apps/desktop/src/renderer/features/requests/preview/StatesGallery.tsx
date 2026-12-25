@@ -21,6 +21,7 @@ export const StatesGallery = ({ at }: { readonly at: RequestsSessionKey }) => {
         who="Fix overdue totals"
         turn={12}
         hostLabel="Vega Studio"
+        theirs={false}
       />
       <EmptyCheckout
         at={at}

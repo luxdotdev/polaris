@@ -2,7 +2,7 @@
  * The composer's notice strip (DESIGN.md, Chrome redesign: The composer): what there is to
  * know now, by priority. The strip shows the first and keeps the rest behind "+n".
  */
-import type { ApprovalRequest, HarnessKind } from "@polaris/protocol";
+import { commandDetail, type ApprovalRequest, type HarnessKind } from "@polaris/protocol";
 import { CONTEXT_NEARLY_FULL } from "./meta.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { ScheduledTurn } from "./scheduledTurns.ts";
@@ -156,6 +156,6 @@ export const approvalNotice = (request: ApprovalRequest) => {
       (request.grant?.kind === "schedule"
         ? "wants to make or change a schedule"
         : WANTS[request.kind]),
-    shown: request.kind === "command" ? request.detail : null,
+    shown: request.kind === "command" ? (request.commandText ?? commandDetail(request).rest) : null,
   };
 };

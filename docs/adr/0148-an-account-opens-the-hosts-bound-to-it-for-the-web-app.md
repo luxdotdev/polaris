@@ -45,6 +45,11 @@ the Desktop App. Neither allows a seamless browser sign-in.
 - While Web App access is on, the Host long-polls the Account Server for its person's browser
   relay addresses and lists them with the relay; it never polls while the route is off. This is
   the control path only; frames never pass through the Account Server.
+- A Host that gets no valid answer from the Account Server keeps admitting the browsers it knows for
+  15 minutes after the last one, the longest life of a statement. Then it lists none with the relay,
+  ends their sessions, and refuses new statements and renewals until the Account Server answers
+  again. It can't learn of a revocation while it is cut off, and a browser that still reaches the
+  Account Server could otherwise renew without end (ENG-1643, V-474).
 - The Account Server grows into an OIDC provider with a hosted portal (passkeys, devices, bound
   Hosts, sign-ins); the Web App and Desktop App are its OIDC clients; the Gateway stays a
   resource server of it. It stays off the data path.

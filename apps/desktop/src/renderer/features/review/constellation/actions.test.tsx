@@ -39,6 +39,7 @@ const done = {
   constellation: null,
   projections: [],
   proposals: [],
+  leaderless: false,
 };
 
 let bridge: FakeBridge;

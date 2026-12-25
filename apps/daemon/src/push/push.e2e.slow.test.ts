@@ -386,14 +386,14 @@ test("a Needs You reaches an offline linked device sealed, and its answer comes 
           requestId: "r1",
           category: "approval",
           title: "Claude Code needs you",
-          body: "Run bun test\nbun test apps/daemon",
+          body: "bun test apps/daemon",
         });
 
         yield* Effect.promise(() => relay.waitForLog('"outcome":"sent"'));
 
         // Neither the relay's log nor the push service's holds the content or the token.
         for (const log of [relay.log(), pushService.log()]) {
-          expect(log).not.toContain("Run bun test");
+          expect(log).not.toContain("bun test apps/daemon");
           expect(log).not.toContain(TOKEN);
           expect(log).not.toContain(phone.address);
         }

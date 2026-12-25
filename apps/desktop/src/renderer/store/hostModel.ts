@@ -7,7 +7,7 @@ import {
   type ConstellationListings,
   constellationListings,
   foldConstellationListings,
-  harnessTriggered,
+  continuesUserTurn,
   isAttachedNavigator,
   navigatedLeads,
   orderWorkspaces,
@@ -30,6 +30,7 @@ import type {
   ReviewCheckout,
   SessionNotification,
   Turn,
+  TurnId,
   Workspace,
   Worktree,
 } from "@polaris/protocol";
@@ -83,8 +84,8 @@ export interface SessionEntry {
   /** The latest resolutions this Client saw live, newest last; not in snapshots. */
   readonly resolved?: ReadonlyArray<ResolvedApproval>;
   readonly lastTurnPreview: string | null;
-  /** The latest Turn's id, seen live; snapshots don't carry it. */
-  readonly lastTurnId?: string | null;
+  /** The latest Turn's id; null until one is seen live on an older Daemon, whose snapshots lack it. */
+  readonly lastTurnId?: TurnId | null;
   /** The latest Turn the Harness didn't start itself, seen live; snapshots don't carry it. */
   readonly userTurn?: UserTurn | undefined;
   /** The latest Turn, seen live, is a Navigator's Watch Turn (ADR 0124); snapshots don't carry it. */
@@ -145,12 +146,13 @@ const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
   return next;
 };
 
-const entryOf = (summary: SessionEntry): SessionEntry => ({
+const entryOf = (summary: SessionEntry & { readonly latestTurnId?: TurnId }): SessionEntry => ({
   session: summary.session,
   pendingApprovals: summary.pendingApprovals,
   quietLead: summary.quietLead ?? false,
   lastTurnPreview: summary.lastTurnPreview,
   subagents: summary.subagents,
+  lastTurnId: summary.latestTurnId ?? null,
   unseenSince: summary.unseenSince ?? null,
 });
 
@@ -202,10 +204,12 @@ const onSession =
 type TurnFacts = Pick<Turn, "id" | "sessionId" | "index" | "prompt" | "startedAt"> &
   Partial<Pick<Turn, "trigger" | "userTurnNumber" | "replyPreview" | "idleCompaction" | "status">>;
 
-/** The Daemon's user Turn (`session.user-turns`): a Turn with a higher number opens the next one. */
+/** A numbered opener moves the user Turn forward; a continuation keeps its opener. */
 const currentUserTurn = (session: SessionData, turn: TurnFacts): CurrentUserTurn | null => {
   const number = turn.userTurnNumber ?? null;
   const current = session.currentUserTurn ?? null;
+
+  if (current !== null && continuesUserTurn(turn)) return current;
 
   return number !== null && number > (current?.number ?? 0)
     ? { turnId: turn.id, number, startedAt: turn.startedAt }
@@ -243,13 +247,14 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean, quietNavigator: bo
     quietTurnEnd:
       ended &&
       (quietNavigator || !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger))),
-    userTurn: !harnessTriggered(turn.trigger)
-      ? {
-          id: turn.id,
-          startedAt: turn.startedAt,
-          prompt: promptPreview(turn, entry.userTurn?.prompt ?? ""),
-        }
-      : entry.userTurn,
+    userTurn:
+      turn.index === 0 || !continuesUserTurn(turn)
+        ? {
+            id: turn.id,
+            startedAt: turn.startedAt,
+            prompt: promptPreview(turn, entry.userTurn?.prompt ?? ""),
+          }
+        : entry.userTurn,
     session: {
       ...entry.session,
       turnCount: Math.max(entry.session.turnCount, turn.index + 1),
@@ -556,6 +561,8 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
       VulnerabilityReopened: () => unchanged,
       VulnerabilityFixed: () => unchanged,
       VulnerabilitiesMerged: () => unchanged,
+      // A Daemon keeps this one to itself.
+      DataAccessRevoked: () => unchanged,
       ScheduleCreated: onSchedules,
       ScheduleChanged: onSchedules,
       SchedulePaused: onSchedules,

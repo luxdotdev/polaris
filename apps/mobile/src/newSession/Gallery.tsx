@@ -1,7 +1,7 @@
 /**
  * A development screen of a new session's states from fixtures, for screenshots: launch a
  * development build with `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (and `-polarisDevTheme`,
- * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` for Muse setup).
+ * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` / `muse-unsupported` for Muse setup).
  */
 import {
   HarnessAvailability,
@@ -181,7 +181,7 @@ const WORST: ReadonlyArray<SheetHost> = [
 const DEV_DATA = __DEV__
   ? launchArgument(
       "polarisDevData",
-      Schema.is(Schema.Literals(["worst", "muse-install", "muse-update"]))
+      Schema.is(Schema.Literals(["worst", "muse-install", "muse-update", "muse-unsupported"]))
     )
   : null;
 
@@ -193,7 +193,25 @@ const MUSE_HOST: SheetHost = {
   sessions: [],
 };
 
+const UNSUPPORTED = HostHarnesses.make({
+  harnesses: [
+    HarnessAvailability.make({
+      harness: "muse",
+      status: "unsupported",
+      version: null,
+      minVersion: "1.4.28",
+      olderThanTested: null,
+      signInKind: null,
+      detail: "Muse Code isn't supported on Windows hosts.",
+      signInArgv: null,
+    }),
+  ],
+  checkedAt: "2026-10-29T09:00:00Z",
+});
+
 const museSetup = (state: GalleryState): HostHarnesses | null => {
+  if (state === "ar" && DEV_DATA === "muse-unsupported") return UNSUPPORTED;
+
   if (state !== "ar" || (DEV_DATA !== "muse-install" && DEV_DATA !== "muse-update")) return null;
 
   const outdated = DEV_DATA === "muse-update";

@@ -104,13 +104,13 @@ export const runSessionTurns = async (page: Page, repo: string): Promise<string>
   return sessionId;
 };
 
-/** Opens the session in Review with ⌘↵ from the jump menu (works signed out of GitHub too). */
+/** Opens the session in Review with ⌘↵ from Mission Control (works signed out of GitHub too). */
 export const checkSessionReview = async (page: Page, step: (message: string) => void) => {
   await page.getByRole("radio", { name: /^Orchestrate/ }).click();
-  await page.getByRole("button", { name: /^Jump to/ }).click();
+  await page.getByRole("button", { name: /^Go anywhere/ }).click();
   await page.keyboard.type("One file across");
   await page
-    .getByTestId("jump-item")
+    .getByTestId("mission-control-row")
     .filter({ hasText: "One file across three turns" })
     .first()
     .waitFor();

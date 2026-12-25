@@ -6,6 +6,7 @@ import {
   Constellation,
   ConstellationId,
   ConstellationSettings,
+  DataSourceApproval,
   DomainEvent,
   type HostStreamItem,
   HostId,
@@ -14,8 +15,9 @@ import {
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
-import type { PushMessage } from "@polaris/protocol/relay";
+import { liveRequest, type PushMessage, showsRequest } from "@polaris/protocol/relay";
 import { hold, settleItem } from "./hold.ts";
+import { fitPush } from "./seal.ts";
 import {
   emptyPlan,
   FAILED_NO_REPLY,
@@ -294,7 +296,7 @@ describe("push plan", () => {
       category: "approval",
       title: "Claude Code needs you",
       subtitle: "studio · Fix the flaky test",
-      body: "Run bun test\nbun test apps/daemon",
+      body: "bun test apps/daemon",
       sentAt: 10,
     });
   });
@@ -454,10 +456,193 @@ describe("push plan", () => {
 
 test("P9-10: attach push uses a category without Always here", () => {
   const request = Schema.decodeUnknownSync(ApprovalRequest)({
-    ...Schema.encodeSync(ApprovalRequest)(approval("attach")),
+    ...Schema.encodeSync(ApprovalRequest)(approval("attach", "tool")),
     profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
   });
 
   const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
   expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
+});
+
+test("a push for a Grant asked each time has no Always here (ENG-1793)", () => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("cancel")),
+    kind: "grant",
+    grant: {
+      kind: "schedule",
+      action: "schedules.cancel",
+      targetSessionId: null,
+      rememberable: false,
+    },
+  });
+
+  const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
+  expect(run([...start, [10, item]], 10000)[0]?.category).toBe("approval-once");
+});
+
+/** The body a phone shows for `fields`' request, planned and fitted to a wake as the notifier does. */
+const shownFor = (fields: Partial<ApprovalRequest>) => {
+  const request = Schema.decodeUnknownSync(ApprovalRequest)({
+    ...Schema.encodeSync(ApprovalRequest)(approval("shown")),
+    ...fields,
+  });
+
+  const item = event(DomainEvent.cases.ApprovalRequested.make({ request }));
+  const [message] = run([...start, [10, item]], 10_000);
+
+  if (message === undefined) throw new Error("a request pushes");
+
+  return { request, ...fitPush(message) };
+};
+
+const LONG = "x".repeat(700);
+
+test.each<[string, Partial<ApprovalRequest>]>([
+  ...(["tool", "grant", "app", "headed-input"] as const).map(
+    (kind): [string, Partial<ApprovalRequest>] => [
+      `a ${kind}`,
+      { kind, title: "Asks this", detail: "With this and that" },
+    ]
+  ),
+  ["a request with no detail", { kind: "tool", title: "Read a.ts", detail: null }],
+  ["a command", { title: "Push it", detail: "git push", commandText: "git push" }],
+  ["a command of several lines", { title: "Write it", commandText: "cat <<X\na\nX" }],
+  [
+    "an attach, naming its process",
+    {
+      kind: "tool",
+      title: "Profile Node process 42 for 5 s",
+      detail: "node app\npid 42 · Node · profile for 5 s",
+      profileAttach: { pid: 42, command: "node app", runtime: "node", seconds: 5 },
+    },
+  ],
+])("the phone finds the request a push shows: %s (V-531)", (_, fields) => {
+  const { request, body } = shownFor(fields);
+
+  expect(showsRequest(body, request)).toBe(true);
+});
+
+test.each<[string, Partial<ApprovalRequest>]>([
+  ["a long command", { kind: "command", title: "Run it", detail: LONG }],
+  ["a long title without detail", { title: LONG, detail: null }],
+  [
+    "a whole command that can't fit the wake",
+    { kind: "command", title: "执行", detail: "\u0000".repeat(600) },
+  ],
+])("a push cut by either limit has no approval buttons: %s (V-542, V-531)", (_, fields) => {
+  const { request, body, category } = shownFor(fields);
+
+  expect(body).toEndWith("…");
+  expect([null, "question"]).toContain(category);
+  expect(showsRequest(body, request)).toBe(false);
+});
+
+test("a command push shows the command, not a long description (V-542)", () => {
+  const { request, body, category } = shownFor({
+    kind: "command",
+    title: LONG,
+    detail: "bun test",
+    commandText: "bun test",
+  });
+
+  expect(body).toBe("bun test");
+  expect(category).toBe("approval");
+  expect(showsRequest(body, request)).toBe(true);
+});
+
+test.each([
+  ["300 characters", "x".repeat(300), true],
+  ["301 characters", "x".repeat(301), false],
+  ["6 lines", "echo ok\n".repeat(5) + "echo done", true],
+  ["7 lines", "echo ok\n".repeat(6) + "echo done", false],
+  ["a control character", "echo\tok", false],
+  ["a format character", "echo \u202Eok", false],
+  ["a character that was replaced", "echo \uFFFDok", false],
+] as const)("a command push leaves %s without changing the body (V-542)", (_, command, allowed) => {
+  const { request, body, category } = shownFor({ title: "Run a command", commandText: command });
+
+  expect(body).toBe(command);
+  expect(category).toBe(allowed ? "approval" : "question");
+  expect(showsRequest(body, request)).toBe(allowed);
+});
+
+const WRITE: NonNullable<ApprovalRequest["dataWrite"]> = {
+  target: new DataSourceApproval({
+    sourceId: "db",
+    sourceName: "db",
+    engine: "postgres",
+    host: "localhost",
+    port: 5432,
+    database: "app",
+    user: "u",
+  }),
+  fingerprint: "one",
+  queryId: "q",
+  sql: "DELETE FROM items",
+  reason: "Clean up",
+  affected: 1,
+  columns: [],
+  before: [],
+  after: [],
+  note: "",
+};
+
+test.each<[string, Partial<ApprovalRequest>]>([
+  ["a command its Harness didn't give (V-542)", { title: "Run a command", detail: "curl.dev" }],
+  ["a command with part of it hidden (V-547)", { commandText: "echo [secret]", textExact: false }],
+  ["a command from an older Daemon", { commandText: "git push", textExact: undefined }],
+  ["a tool with part of its input hidden", { kind: "tool", title: "Use x", textExact: false }],
+  ["a tool from an older Daemon", { kind: "tool", title: "Use x", textExact: undefined }],
+  ["a grant that leaves out some of what it allows", { kind: "grant", textExact: undefined }],
+  ["a file change, without its content (V-554)", { kind: "file-change", title: "Edit a.ts" }],
+  ["a data write", { kind: "tool", title: "Run 1-row write", dataWrite: WRITE }],
+  [
+    "a tool with its end below blank lines",
+    { kind: "tool", title: "Read a", detail: "\n\n\n\n\nrm b" },
+  ],
+  ["a grant longer than a notification shows", { kind: "grant", title: "x".repeat(301) }],
+  ["a tool with a text-direction mark (V-554)", { kind: "tool", title: "Read \u202Egnp.a" }],
+  ["a grant with a control character (V-554)", { kind: "grant", title: "Allow\u0007?" }],
+  ["a question", { kind: "question", title: "Which branch?" }],
+  ["a secret", { kind: "secret", title: "Key", detail: "db-1" }],
+])("a push for %s opens the app and offers no Approve", (_, fields) => {
+  const { request, body, category } = shownFor(fields);
+
+  expect(category).toBe("question");
+  expect(showsRequest(body, request)).toBe(false);
+  expect(liveRequest(request, []).whole).toBe(false);
+});
+
+test("a cut that hides what the real push shows is no match (V-531)", () => {
+  const { request, body } = shownFor({
+    kind: "tool",
+    title: "Run the tests",
+    detail: "npm publish",
+  });
+
+  expect(body).toBe("Run the tests\nnpm publish");
+
+  for (const forged of ["Run the tests", "Run the tests…", "Run the tests\n…"])
+    expect(showsRequest(forged, request)).toBe(false);
+});
+
+test("fitting a Needs You push removes its buttons if the body changes (V-531)", () => {
+  const message: PushMessage = {
+    v: 1,
+    kind: "needs-you",
+    hostId: "0".repeat(36),
+    hostName: "字".repeat(63),
+    sessionId: "0".repeat(36),
+    requestId: "0".repeat(36),
+    category: "approval-once",
+    title: "字".repeat(120),
+    subtitle: "字".repeat(160),
+    body: "字".repeat(600),
+    at: new Date(0).toISOString(),
+  };
+
+  const { body, category } = fitPush(message);
+
+  expect(body.endsWith("…")).toBe(true);
+  expect(category).toBeNull();
 });

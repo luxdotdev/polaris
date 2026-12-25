@@ -227,7 +227,8 @@ export const Command = Schema.TaggedUnion({
 
   /**
    * Send a Review's feedback batch as one Turn (capability `session.feedback`):
-   * accepted where `SendTurn` is, with `feedbackPrompt(feedback)` as its prompt.
+   * accepted where `SendTurn` is, with `feedbackPrompt(feedback)` as its prompt. With a Turn
+   * in flight it waits in the session's queue (`queuedTurns.ts`), whether or not it is shared.
    */
   SendFeedback: {
     sessionId: SessionId,
@@ -235,7 +236,7 @@ export const Command = Schema.TaggedUnion({
     attachments: Schema.Array(AttachmentId),
     /**
      * Comments of this session to send with the Turn (capability `session.comments`), after
-     * the batch's own, in this order. Refused when one is unknown or was already sent; the
+     * the batch's own, in this order. Refused when one is unknown, queued or already sent; the
      * Turn records them (`Turn.commentIds`) and each keeps its author.
      */
     commentIds: Schema.optionalKey(Schema.Array(CommentId)),

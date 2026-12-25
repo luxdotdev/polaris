@@ -24,6 +24,17 @@ test("headed input is never offered Always allow; an app and a command are", () 
   expect(offersAlwaysAllow(of("command"), false)).toBe(true);
 });
 
+test("a Grant asked each time is never offered Always allow (ENG-1793)", () => {
+  const grant = {
+    kind: "schedule",
+    action: "schedules.cancel",
+    targetSessionId: null,
+    rememberable: false,
+  } as const;
+
+  expect(offersAlwaysAllow(of("grant", { grant }), false)).toBe(false);
+});
+
 // The Host refuses a Teammate's remembered Allow, so no card offers one on a shared Host.
 test("a Teammate is offered Approve and Deny only, on a session shared with them", () => {
   expect(

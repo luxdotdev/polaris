@@ -178,10 +178,14 @@ describe("tool calls", () => {
 
 describe("approvals", () => {
   test("how permission requests are shown", () => {
-    expect(permissionPrompt(request("shell", ["git push"]))).toEqual({
+    const call = { input: { command: "git push" }, directories: ["/repo"] };
+
+    expect(permissionPrompt(request("shell", ["git push"]), call)).toEqual({
       kind: "command",
       title: "git push",
       detail: null,
+      commandText: "git push",
+      textWhole: true,
     });
     expect(
       permissionPrompt(
@@ -203,6 +207,13 @@ describe("approvals", () => {
       kind: "tool",
       title: "polaris_browser_1f0c_agent_browser_open",
     });
+  });
+
+  test("several shell resources do not specify one exact command", () => {
+    const prompt = permissionPrompt(request("shell", ["echo a", "echo b"]));
+
+    expect(prompt).toMatchObject({ kind: "command", title: "echo a, echo b" });
+    expect(prompt.commandText).toBeUndefined();
   });
 
   test("permission replies", () => {

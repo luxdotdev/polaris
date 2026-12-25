@@ -69,6 +69,8 @@ export class Scenario {
   readonly history: Array<{ event: VulnerabilityEvent; occurredAt: string }> = [];
   /** The Constellations the decider reads the caller's pairing from; none by default. */
   graphs: ConstellationRecords = new Map();
+  /** Which sessions act for one another; by default only a session for itself. */
+  sameChain = (fixer: SessionId, sweeper: SessionId): boolean => fixer === sweeper;
   private tick = 0;
 
   /** Decide and fold; a refusal leaves the book as it was and answers its code. */
@@ -96,6 +98,7 @@ export class Scenario {
             at,
             paired,
             projection,
+            sameChain: this.sameChain,
           },
           command
         )

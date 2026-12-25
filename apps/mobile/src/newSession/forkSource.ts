@@ -4,11 +4,10 @@
  */
 import {
   type HarnessKind,
-  harnessTriggered,
+  continuesUserTurn,
   type SessionId,
   type Turn,
   type TurnId,
-  TurnTrigger,
 } from "@polaris/protocol";
 import { Data } from "effect";
 import type { Loaded } from "../review/followSession.ts";
@@ -46,12 +45,6 @@ export const forkableIn = (
 export const sessionTitle = ({ title }: Pick<ForkableSession, "title">): string =>
   title === "" ? "Untitled session" : title;
 
-/** Not the user's own Turn: it folds into the one before it (the Desktop App's `harnessStarted`). */
-const folds = ({ trigger, idleCompaction }: Turn): boolean =>
-  harnessTriggered(trigger) ||
-  (trigger != null && TurnTrigger.guards.SubagentsReported(trigger)) ||
-  idleCompaction === true;
-
 /** The Turns a fork can start from, latest first, numbered as the thread numbers them. */
 export const forkTurnsOf = (turns: ReadonlyArray<Turn>): ReadonlyArray<ForkTurn> => {
   const groups: Array<Array<Turn>> = [];
@@ -59,7 +52,7 @@ export const forkTurnsOf = (turns: ReadonlyArray<Turn>): ReadonlyArray<ForkTurn>
   for (const turn of turns) {
     const open = groups.at(-1);
 
-    if (open !== undefined && folds(turn)) open.push(turn);
+    if (open !== undefined && continuesUserTurn(turn)) open.push(turn);
     else groups.push([turn]);
   }
 

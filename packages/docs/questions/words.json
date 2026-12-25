@@ -30,14 +30,15 @@
     ]
   },
   "limited-vs-failed": {
-    "hash": "331888eea876253a",
+    "hash": "73e5790bb5d47d2b",
     "questions": [
-      "out of credits vs error",
-      "session rate limited what to do",
-      "agent crashed how to retry",
-      "continue after the limit resets",
-      "is my session broken or just throttled",
-      "difference between stopped by quota and failed"
+      "did my agent crash or did I just run out of quota",
+      "is being rate limited the same as an error",
+      "should I retry or wait",
+      "chat stopped, says limited, is something broken",
+      "can it pick up again by itself once my quota is back",
+      "difference between the two statuses when a chat stops early",
+      "agent errored out, what do I do next"
     ]
   },
   "approve-vs-accept-on-a-claim": {

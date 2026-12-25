@@ -32,6 +32,7 @@ import {
 } from "../engine/constellation.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { Constellations } from "./service.ts";
+import { signal } from "./delivery/testing.ts";
 import { ConstellationOwner, ConstellationRuntime } from "./runtime.ts";
 import { ConstellationSettings } from "@polaris/protocol";
 import { ConstellationDefaultsPath, setDefaults } from "./defaults.ts";
@@ -154,6 +155,56 @@ describe("Constellation store and service", () => {
       removeTempDir(dir);
     }
   });
+  test("status flags a leaderless Constellation until its Lead is unarchived (ENG-1262)", async () => {
+    const dir = newTempDir("c1-leaderless-");
+
+    try {
+      await run(
+        join(dir, "state.sqlite"),
+        Effect.gen(function* () {
+          yield* seed;
+          const graphs = yield* Constellations;
+          yield* graphs.command(user, commandId("leaderless-plan"), start);
+          yield* graphs.command(
+            user,
+            commandId("leaderless-dispatch"),
+            C.Dispatch.make({ constellationId: CID })
+          );
+
+          const read = Effect.gen(function* () {
+            const worker = { kind: "session" as const, sessionId: workerId };
+            const full = yield* graphs.status(user, CID, true);
+
+            return {
+              flags: [
+                full,
+                yield* graphs.status(user, CID, true, { task: A }),
+                yield* graphs.status(user, CID, false, { since: 0 }),
+                yield* graphs.status(worker, CID, true),
+              ].map((r) => [r.leaderless, r.summary.includes("leaderless")]),
+              next: full.next,
+              attempts: full.constellation?.attempts.map((a) => a.state),
+            };
+          });
+
+          const led = yield* read;
+          expect(led.flags).toEqual(Array.from({ length: 4 }, () => [false, false]));
+
+          yield* signal(LEAD, { type: "session.archive", at: AT });
+          expect(yield* read).toEqual({
+            flags: Array.from({ length: 4 }, () => [true, true]),
+            next: `Unarchive the Lead's session, ${LEAD}.`,
+            attempts: ["working"],
+          });
+
+          yield* signal(LEAD, { type: "session.unarchive", permissionCeiling: null });
+          expect(yield* read).toEqual(led);
+        })
+      );
+    } finally {
+      removeTempDir(dir);
+    }
+  });
   test("status names an unknown Task framed, so its id can't start a row (ENG-1293)", async () => {
     const dir = newTempDir("c1-unknown-task-");
 
@@ -206,7 +257,7 @@ describe("Constellation store and service", () => {
               constellationId: CID,
               attemptId,
               question: new ConstellationQuestion({
-                id: "q",
+                id: "q1",
                 to: "user",
                 text: "Which base?",
                 blocking: true,

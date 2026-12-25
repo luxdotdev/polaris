@@ -15,6 +15,8 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
+import { userTurnsOf } from "../accept/userTurns.ts";
+import { readUserTranscript } from "../mcp/sessions/read.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "./EventStore.ts";
 import { foldSession, patchTurn, type SessionRecord } from "./model.ts";
@@ -107,6 +109,105 @@ const fold = (events: ReadonlyArray<DomainEvent>): SessionRecord =>
   )!;
 
 const numbers = (record: SessionRecord) => record.turns.map((t) => t.userTurnNumber);
+
+const checkBuild = turn("check-build", 0);
+
+const report = patchTurn(
+  polarisStarted(
+    "build-report",
+    1,
+    TurnTrigger.cases.SubagentsReported.make({
+      reports: [
+        { sessionId: SessionId.make("builder"), turnId: TurnId.make("build"), name: "Builder" },
+      ],
+    })
+  ),
+  { prompt: "Builder finished", checkpointBefore: "report-before" }
+);
+
+const nextPrompt = turn("next-prompt", 2);
+
+const verifyReportGrouping = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  const turns = yield* store.readTurns({ sessionId, beforeIndex: null, limit: null });
+  const accept = userTurnsOf(turns, turns);
+  const latest = yield* readUserTranscript(store, sessionId, { since: null, turns: 1 });
+  const first = yield* readUserTranscript(store, sessionId, { since: 1, turns: 1 });
+
+  expect(accept.map((group) => group.turns.map(({ id }) => id))).toEqual([
+    [checkBuild.id, report.id],
+  ]);
+  expect(first?.text).toBe(latest?.text ?? "No latest transcript");
+  expect(latest?.text).toContain(`Prompt: ${checkBuild.prompt}`);
+  expect(latest?.text).toContain("## Turn 1 (continued)");
+  expect(latest?.text).toContain("Prompt: Builder finished");
+  const [remaining] = userTurnsOf(turns.slice(1), turns);
+  expect(remaining?.prompt).toBe(checkBuild.prompt);
+  expect(remaining?.before).toBe("report-before");
+});
+
+const recordBuild = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.SessionCreated.make({ session }),
+        ...run(checkBuild),
+        ...run(report),
+        DomainEvent.cases.TurnsAccepted.make({
+          sessionId,
+          throughTurnId: report.id,
+          throughIndex: 1,
+          throughUserTurn: null,
+          revertLaterTurns: false,
+          acceptedBy: "test",
+        }),
+      ]),
+  });
+});
+
+const storeAt = <A, E>(file: string, program: Effect.Effect<A, E, EventStore>) =>
+  Effect.runPromise(program.pipe(Effect.provide(EventStore.layerSqlite(file))));
+
+test("Accept and the transcript group a Subagent report with its opening Turn", () =>
+  storeAt(":memory:", recordBuild().pipe(Effect.andThen(verifyReportGrouping()))));
+
+test("an older Subagent report's projected number is corrected, including the next Turn", async () => {
+  const file = join(tempDir("polaris-report-turns-"), "state.sqlite");
+  await storeAt(file, recordBuild());
+
+  using db = new Database(file);
+  db.run("DROP INDEX IF EXISTS turns_user_number");
+  db.run("DELETE FROM effect_sql_migrations WHERE migration_id > 18");
+  db.run("UPDATE turns SET data = json_set(data, '$.userTurnNumber', 2) WHERE id = ?", [report.id]);
+  db.run(
+    `UPDATE sessions SET data = json_set(data, '$.currentUserTurn', json(?), '$.acceptedThroughUserTurn', 2)`,
+    [JSON.stringify({ turnId: report.id, number: 2, startedAt: report.startedAt })]
+  );
+
+  await storeAt(
+    file,
+    Effect.gen(function* () {
+      yield* verifyReportGrouping();
+      const store = yield* EventStore;
+      const current = (yield* store.model).sessions.get(sessionId)?.session;
+
+      expect(current?.acceptedThroughUserTurn).toBe(1);
+      expect(current?.currentUserTurn).toEqual({
+        turnId: checkBuild.id,
+        number: 1,
+        startedAt: checkBuild.startedAt,
+      });
+      yield* store.commit({ commandId: null, decide: () => Effect.succeed(run(nextPrompt)) });
+
+      const page = yield* readUserTranscript(store, sessionId, { since: 2, turns: 1 });
+      expect(page?.text).toContain(`Prompt: ${nextPrompt.prompt}`);
+      expect(page?.text).not.toContain("Builder finished");
+    })
+  );
+});
 
 describe("user-Turn numbers", () => {
   test("a Turn the Harness started keeps the number of the user Turn before it", () => {

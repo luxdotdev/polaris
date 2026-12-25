@@ -92,6 +92,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     SessionGrantRemembered: bySessionId,
     SessionStartLimitChanged: bySessionId,
     HostSessionStartLimitChanged: hostEvent,
+    DataAccessRevoked: hostEvent,
     SessionStateChanged: bySessionId,
     SessionRenamed: bySessionId,
     SessionPinned: bySessionId,
@@ -239,12 +240,16 @@ export const constellationOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
   "LoopHandedUp",
 ];
 
-/** Everything the Host stream leaves out; `vulnerabilities.watch` serves the Vulnerability events. */
+/**
+ * Everything the Host stream leaves out: `vulnerabilities.watch` serves the Vulnerability events,
+ * and `data.sources.watch` what a `DataAccessRevoked` changed.
+ */
 export const hostOmittedEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
   ...sessionOnlyEventTypes,
   ...reviewOnlyEventTypes,
   ...constellationOnlyEventTypes,
   ...VULNERABILITY_EVENT_TAGS,
+  "DataAccessRevoked",
 ];
 
 export const isHostStreamEvent = (event: DomainEvent): boolean =>

@@ -487,6 +487,7 @@ const DataApproval = ({
   ctx: RowContext;
 }) => {
   const { hostKey, sessionId } = ctx.diff;
+  const theirs = useOnSharedHost(hostKey);
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
   const title = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.title ?? "");
   const { view } = useDataSourcesView({ hostKey, sessionId });
@@ -500,6 +501,7 @@ const DataApproval = ({
       target={target}
       who={approvalAsker(request) ?? askedBy(title)}
       hostLabel={hostLabel}
+      theirs={theirs}
       sources={view}
       revokeWins={revokeWins}
     />
@@ -517,6 +519,7 @@ const OriginApproval = ({
   ctx: RowContext;
 }) => {
   const { hostKey, sessionId } = ctx.diff;
+  const theirs = useOnSharedHost(hostKey);
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
   const title = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.title ?? "");
 
@@ -528,6 +531,7 @@ const OriginApproval = ({
       who={approvalAsker(request) ?? askedBy(title)}
       turn={null}
       hostLabel={hostLabel}
+      theirs={theirs}
     />
   );
 };

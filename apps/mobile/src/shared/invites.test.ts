@@ -131,6 +131,19 @@ describe("the owner's relay", () => {
       POLARIS_CLOUD_RELAY_URL
     );
   });
+
+  test("refuses ambiguous invite relay URLs and returns a canonical URL to dial (V-543)", () => {
+    for (const relayUrl of [
+      "wss://user@relay.team.dev/v1",
+      "ws://localhost/v1\\",
+      "wss://relay.team.dev/ path",
+    ])
+      expect(relayUrlOf({ ...host, relayUrl })).toBe(POLARIS_CLOUD_RELAY_URL);
+
+    expect(relayUrlOf({ ...host, relayUrl: "WSS://RELAY.TEAM.DEV:443/v1" })).toBe(
+      "wss://relay.team.dev/v1"
+    );
+  });
 });
 
 describe("the store", () => {

@@ -95,7 +95,7 @@ OpenCode's `subagent` tool starts a child session and returns at once: the child
 
 | OpenCode | ApprovalKind | `respond` sends |
 |---|---|---|
-| `permission.asked`, `shell` | `command` (title: the command) | Allow → `once` (`always` if `remember`); Deny → `reject` (with the reason as `message`); Answer → `reject` with the text as `message`, which OpenCode hands the model as guidance |
+| `permission.asked`, `shell` | `command` (the command from the call's input; the detail notes the background, another `workdir` and any unknown field) | Allow → `once` (`always` if `remember`); Deny → `reject` (with the reason as `message`); Answer → `reject` with the text as `message`, which OpenCode hands the model as guidance |
 | `permission.asked`, `edit` | `file-change` (detail: the patches in `metadata.files`) | same |
 | `permission.asked`, anything else (`external_directory`, `webfetch`, an MCP tool as `<server>_<tool>`, …) | `tool` | same |
 | `form.created` (the `question` tool) | `question`: one question per field, a `multiselect` field multi-select; the first field in the title, later ones in the detail | Answer → each field's own answer (option labels become their values; a multiselect's answer is a list), else the text; Allow → each field's first option; Deny → cancel |

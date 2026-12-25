@@ -5,14 +5,12 @@
  */
 import { markDelivery, markReportedStart, recordSend } from "./scheduleDelivery.ts";
 import {
-  ApprovalQuestion,
   ApprovalRequest,
   type Attachment,
   BackgroundTask,
   Compaction,
   DomainEvent,
   NotFound,
-  QuestionOption,
   type SessionId,
   Subagent,
   type TurnId,
@@ -20,6 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
+import { redactAsked } from "./session.approvals.ts";
 import { checkDelivery, turnForDelivery } from "./session.model.ts";
 import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { AcpOpenOptions } from "../harness/acp/AcpDriver.ts";
@@ -74,7 +73,7 @@ import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
 import { attachmentLost } from "./supervisor.exit.ts";
-import { worktreeCreated } from "./supervisor.worktrees.ts";
+import { withRealCwd, worktreeCreated } from "./supervisor.worktrees.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
@@ -125,17 +124,28 @@ const make = (
   const onExited = (sessionId: SessionId, entry: EventSource, error: string | null, at: string) =>
     attachmentLost(rt, sessionId, entry, redactNullable(error), at, () => deltas.end([sessionId]));
 
-  // Option labels stay as given: an answer names the label the Harness offered.
-  const redactQuestion = (question: ApprovalQuestion) =>
-    new ApprovalQuestion({
-      header: redactText(question.header),
-      question: redactText(question.question),
-      options: question.options.map(
-        ({ label, description }) =>
-          new QuestionOption({ label, description: redactNullable(description) })
-      ),
-      multiSelect: question.multiSelect,
+  const recordApproval = (
+    sessionId: SessionId,
+    e: HarnessEventOf<"ApprovalRequested">,
+    openedAt: string
+  ) => {
+    const { exact, ...shown } = redactAsked(e, redactText);
+
+    if (exact !== null) live.get(sessionId)?.exactAnswers.set(e.requestId, exact);
+
+    return rt.signal(sessionId, {
+      type: "harness.approvalRequested",
+      request: new ApprovalRequest({
+        id: e.requestId,
+        sessionId,
+        turnId: e.turnId,
+        kind: e.kind,
+        subagentId: e.subagentId ?? null,
+        ...shown,
+        openedAt,
+      }),
     });
+  };
 
   /** True when the policy answered the request itself, on the session's live Harness. */
   const answeredByPolicy = (
@@ -249,6 +259,7 @@ const make = (
         session,
         scope,
         consumer: null,
+        exactAnswers: new Map(),
         stopping: false,
         ...(record.session.subagent !== undefined && { subagentMode: options.permissionMode }),
       };
@@ -384,28 +395,16 @@ const make = (
       ItemCompleted: (e) => onItemCompleted(sessionId, e),
       ApprovalRequested: (e) =>
         answeredByPolicy(sessionId, entry, e).pipe(
-          Effect.flatMap((answered) =>
-            answered
-              ? Effect.void
-              : rt.signal(sessionId, {
-                  type: "harness.approvalRequested",
-                  request: new ApprovalRequest({
-                    id: e.requestId,
-                    sessionId,
-                    turnId: e.turnId,
-                    kind: e.kind,
-                    subagentId: e.subagentId ?? null,
-                    title: redactText(e.title),
-                    detail: redactNullable(e.detail),
-                    options: [...e.options],
-                    questions: (e.questions ?? []).map(redactQuestion),
-                    openedAt: at,
-                  }),
-                })
-          )
+          Effect.flatMap((answered) => (answered ? Effect.void : recordApproval(sessionId, e, at)))
         ),
-      ApprovalWithdrawn: (e) =>
-        rt.signal(sessionId, { type: "harness.approvalWithdrawn", requestId: e.requestId }),
+      ApprovalWithdrawn: (e) => {
+        live.get(sessionId)?.exactAnswers.delete(e.requestId);
+
+        return rt.signal(sessionId, {
+          type: "harness.approvalWithdrawn",
+          requestId: e.requestId,
+        });
+      },
       TurnEnded: (e) => onTurnEnded(sessionId, e, at),
       BackgroundTasksChanged: (e) =>
         rt.signal(sessionId, {
@@ -502,7 +501,8 @@ const make = (
       TurnItem.guards.AssistantMessage(event.item) &&
       (yield* isWatchOutput(store, model, sessionId, event.turnId));
 
-    const item = heldOutput(foldNavigatorReply(redact(event.item), model, sessionId, fromWatch));
+    const located = yield* withRealCwd(event.item, items.get(event.item.id)?.item);
+    const item = heldOutput(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
 
@@ -515,6 +515,11 @@ const make = (
     sessionId: SessionId,
     event: HarnessEventOf<"ItemCompleted">
   ) {
+    const located = yield* withRealCwd(
+      event.item,
+      progress.get(sessionId)?.get(event.item.id)?.item
+    );
+
     progress.get(sessionId)?.delete(event.item.id);
     // Its held delta tail is dropped: the completed item carries the full, redacted text.
     deltas.end([sessionId, event.turnId, event.item.id]);
@@ -528,7 +533,7 @@ const make = (
         sessionId,
         turnId: event.turnId,
         item: foldNavigatorReply(
-          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, event.item)),
+          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, located)),
           model,
           sessionId,
           fromWatch
@@ -604,32 +609,36 @@ const make = (
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
       const limit = yield* limitOf(sessionId, event, at);
-      const barred = yield* queueAccess(store, shares, pairings, sessionId);
+      const access = yield* queueAccess(store, shares, pairings, sessionId);
 
       const errorRecorded =
         event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
 
-      const ended = yield* rt.signalWith(sessionId, (record, model) => {
-        const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
+      const ended = yield* rt.signalWith(
+        sessionId,
+        (record, model, _assigned, barred) => {
+          const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
 
-        return {
-          type: "harness.turnEnded",
-          turnId: event.turnId,
-          status: event.status,
-          error: redactNullable(event.error),
-          checkpoint: after,
-          limit:
-            limit === null || turn === undefined
-              ? null
-              : {
-                  ...limit,
-                  resetSeat: resetSeatAtLimit(model, turn),
-                },
-          barred,
-          errorRecorded,
-          at,
-        };
-      });
+          return {
+            type: "harness.turnEnded",
+            turnId: event.turnId,
+            status: event.status,
+            error: redactNullable(event.error),
+            checkpoint: after,
+            limit:
+              limit === null || turn === undefined
+                ? null
+                : {
+                    ...limit,
+                    resetSeat: resetSeatAtLimit(model, turn),
+                  },
+            barred,
+            errorRecorded,
+            at,
+          };
+        },
+        { barred: access }
+      );
 
       yield* runQueued(sessionId, ended);
     });

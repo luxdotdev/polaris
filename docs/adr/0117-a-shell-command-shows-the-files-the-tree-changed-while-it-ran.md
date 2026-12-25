@@ -48,7 +48,9 @@ either: it outlives its call, and its row is done before it writes.
 for a `PreToolUse` hook, so the first tree is taken before the command starts. The changes
 and the command's result reach the Daemon in either order: when the changes are first, the
 item completes once, with them; when the result is first, the item completes at once and
-completes again when the changes are read. A Turn's patch budget (2 MiB, ENG-979) counts a
+completes again when the changes are read. A command seen to change nothing completes with an empty
+list when its changes are first; one whose result was first isn't completed again for that, and
+reads as unwatched (ADR 0153 tells the two apart). A Turn's patch budget (2 MiB, ENG-979) counts a
 command's patches, once per item.
 
 **A Turn that ends first.** The hook after a command holds the model's next call for at most

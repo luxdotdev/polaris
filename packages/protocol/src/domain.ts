@@ -2,8 +2,8 @@
  * Domain model shared by the Daemon and every Client. Names follow CONTEXT.md.
  */
 import { Effect, Schema } from "effect";
-import { ScrubbedDataValue, ScrubbedText } from "./dataValues.ts";
-import { DataWritePreviewFacts } from "./data.ts";
+import { ScrubbedText } from "./dataValues.ts";
+import { DataWriteFields } from "./data.ts";
 import { HttpMethod } from "./requests.ts";
 import { CelestialBody } from "./celestial.ts";
 import {
@@ -21,6 +21,7 @@ import {
   CommentId,
   HostId,
   RequestId,
+  Sequence,
   SessionId,
   SubagentId,
   Timestamp,
@@ -352,7 +353,7 @@ export class Turn extends Schema.Class<Turn>("Turn")({
   trigger: optionalNullable(TurnTrigger),
   /**
    * One-based number of the user Turn it belongs to (capability `session.user-turns`): a Turn
-   * with a `trigger` keeps the number of the Turn before it, and a session's first Turn is 1.
+   * that `continuesUserTurn` keeps the number before it, and a session's first Turn is 1.
    */
   userTurnNumber: optionalNullable(Schema.Int),
   /**
@@ -525,6 +526,8 @@ export const TurnItem = Schema.TaggedUnion({
     /** The command as the Harness's Model sent it, when the Harness reports it shortened. */
     sentCommand: Schema.optionalKey(Schema.String),
     cwd: Schema.String,
+    /** `cwd` resolved by the Daemon when it first saw the command; null if it couldn't (V-87). */
+    realCwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
     status: Schema.Literals(["running", "completed", "failed", "declined"]),
@@ -696,6 +699,11 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   ),
   grant: Schema.optionalKey(GrantApproval),
   dataSource: Schema.optionalKey(DataSourceApproval),
+  /**
+   * For a `dataSource`: the Host's last event before this request. Only an approval recorded after
+   * it (`DataSource.approvedSequence`) can answer it for the user. Absent from older Daemons.
+   */
+  afterSequence: Schema.optionalKey(Sequence),
   origin: Schema.optionalKey(OriginApproval),
   /** For `app` and `headed-input`: the app the session asks to use; always set for them. */
   app: Schema.optionalKey(DesktopApp),
@@ -704,29 +712,20 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
   dataWrite: Schema.optionalKey(
     Schema.Struct({
       target: DataSourceApproval,
-      fingerprint: Schema.String,
-      requestHash: Schema.optionalKey(Schema.String),
-      params: Schema.optionalKey(Schema.Array(ScrubbedDataValue)),
-      previewed: Schema.optionalKey(Schema.Boolean),
-      ...DataWritePreviewFacts,
-      identity: Schema.optionalKey(Schema.String),
-      queryId: Schema.String,
-      sql: ScrubbedText,
-      reason: ScrubbedText,
-      affected: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      columns: Schema.Array(Schema.String).check(Schema.isMaxLength(256)),
-      before: Schema.Array(Schema.Array(ScrubbedDataValue).check(Schema.isMaxLength(256))).check(
-        Schema.isMaxLength(20)
-      ),
-      after: Schema.Array(Schema.Array(ScrubbedDataValue).check(Schema.isMaxLength(256))).check(
-        Schema.isMaxLength(20)
-      ),
-      note: Schema.String,
+      ...DataWriteFields,
     })
   ),
   /** One-line summary for hover cards and notifications. */
   title: Schema.String,
   detail: Schema.NullOr(Schema.String),
+  /** The Harness’s exact command, after redaction. Absent if unknown or from an older Daemon. */
+  commandText: Schema.optional(Schema.String),
+  /**
+   * True: the title, detail and command are all that was asked, as asked. False: redaction changed
+   * them. Absent: they leave something out, the command alone does (`commandDetail` reads what from
+   * the detail), or the Daemon doesn't say.
+   */
+  textExact: Schema.optional(Schema.Boolean),
   /** For questions: the first question's choices, if any. */
   options: Schema.Array(Schema.String),
   /** For questions: every question asked, in order; empty from Daemons before ENG-450. */
@@ -753,7 +752,7 @@ export const ApprovalDecision = Schema.TaggedUnion({
     remember: Schema.Boolean,
     grantScope: Schema.optionalKey(GrantScope),
     dataScope: Schema.optionalKey(Schema.Literals(["target", "server"])),
-    /** For an Origin Approval: absent means `reads`. */
+    /** For an Origin Approval: absent, an older Daemon reads `reads`; `allowOnce` names it. */
     originScope: Schema.optionalKey(OriginScope),
   },
   Deny: { reason: Schema.NullOr(Schema.String) },

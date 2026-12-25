@@ -15,6 +15,7 @@ const TerminalRecord = Schema.Struct({
 const HandedTerminal = Schema.Struct({
   ...TerminalRecord.fields,
   shellIntegrationNonce: Schema.optionalKey(ShellIntegrationNonce),
+  /** Any shell's nonce file; an earlier Daemon, where only fish had one, wrote this key. */
   fishNonceFile: Schema.optionalKey(Schema.String),
   environment: Schema.optionalKey(Schema.Literals(["user", "repository"])),
   cols: Schema.Int,

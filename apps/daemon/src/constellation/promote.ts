@@ -5,6 +5,8 @@ import { accepted } from "./projections.ts";
 
 /** Promote every Gate whose dependencies are all accepted and that was not promoted before. */
 export const promote = (d: GraphDecision) => {
+  if (d.record.graph.state === "paused") return;
+
   for (const task of d.record.graph.tasks) {
     if (
       task.kind === "gate" &&

@@ -236,6 +236,29 @@ test("bounds listing and FTS, and shares one preview with complete lessons under
     );
   }));
 
+test("V-56: newer agent lessons never push the user's own out of the brief", () =>
+  fixture(async (root) => {
+    await run(
+      root,
+      Effect.gen(function* () {
+        const store = trusted(yield* SharedMemory);
+        const mine = applied(yield* store.create(billing, lesson));
+        yield* TestClock.adjust("1 millis");
+        yield* store.revise(user, { ...ref(mine), title, body: "The owner's correction." });
+
+        // More than the brief reads, each long enough that two fill it.
+        for (let i = 0; i < 21; i += 1) {
+          yield* TestClock.adjust("1 millis");
+          yield* store.create(billing, { title: `Agent note ${i}`, body: `${i} `.repeat(600) });
+        }
+
+        const { markdown } = yield* store.brief(billing);
+        expect(markdown).toStartWith(`# MEMORY.md\n\n## ${title}\n\nThe owner's correction.`);
+        expect(markdown).toInclude("## Agent note 20");
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+  }));
+
 test("two store handles cannot apply competing mutations to the same reviewed revision", () =>
   fixture(async (root) => {
     const first = await run(

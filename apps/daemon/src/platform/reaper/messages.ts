@@ -4,6 +4,9 @@ export const STOP_PROCESS = "polaris-process-stop";
 
 export const PROCESS_STARTED = "polaris-process-started\n";
 
+/** Names the invocation in the command's environment, so its orphans can be found on Linux. */
+export const OWNER_VARIABLE = "POLARIS_PROCESS_OWNER";
+
 export const INVALID_GENERATOR_CWD = "Invalid generator cwd";
 
 const ProcessStart = Schema.Struct({

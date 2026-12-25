@@ -2,7 +2,10 @@
 import { Database } from "bun:sqlite";
 import { realpathSync } from "node:fs";
 import { Predicate } from "effect";
-import { guardSqliteRead } from "./guard.ts";
+import { guardSqliteRead, sqliteSchemaName, sqliteSourceNames, sqliteTokens } from "./guard.ts";
+import { catalogReadRefused } from "../catalogRead.ts";
+import { SCHEMA_COLUMNS, sqliteCatalogName } from "./catalogFacts.ts";
+import { generatedSqlite, schemaRead, sqliteCatalogReadSql } from "./schemaDisplay.ts";
 
 export type SqliteValue = string | number | bigint | boolean | Uint8Array | null;
 
@@ -16,6 +19,23 @@ export interface ReadJob {
   readonly params: ReadonlyArray<SqliteValue>;
   /** Rows to return; one more is read to establish truncation. */
   readonly limit: number;
+  /** List the tables and views the statement names, for redaction. */
+  readonly relations?: boolean;
+}
+
+/** One table or view a read names, with a view's own SQL. */
+export interface NamedRelation {
+  readonly name: string;
+  readonly schema?: string;
+  readonly columns: ReadonlyArray<{
+    readonly name: string;
+    readonly explicitOnly?: boolean;
+    readonly generated?: string | null;
+  }>;
+  readonly definition?: string;
+  readonly rowid?: boolean;
+  readonly rowidKey?: string;
+  readonly rowidLabel?: string;
 }
 
 export interface CatalogJob {
@@ -32,9 +52,14 @@ export type SqliteJob = ReadJob | CatalogJob;
 export interface ReadOutput {
   readonly columns: ReadonlyArray<{ name: string; type: string }>;
   readonly rows: ReadonlyArray<ReadonlyArray<SqliteValue>>;
+  readonly width?: number;
+  readonly queryPlan?: boolean;
+  readonly schemaDisplay?: ReadonlyArray<boolean>;
   /** Original sizes of clipped cells, keyed `row:column`. */
   readonly clipped: ReadonlyArray<readonly [string, number]>;
   readonly truncated: boolean;
+  /** Null when relation visibility could not be determined; absent when not requested. */
+  readonly relations?: ReadonlyArray<NamedRelation> | null;
 }
 
 export interface CatalogRelation {
@@ -81,9 +106,32 @@ export function openReadOnly(file: string) {
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+/** Compiles a statement; an error here is about its text, never about a row (V-525). */
+function compile<A>(prepare: () => A): A {
+  try {
+    return prepare();
+  } catch (error) {
+    throw error instanceof Error ? Object.assign(error, { beforeRows: true }) : error;
+  }
+}
+
+function projectedRead(db: Database, checked: ReturnType<typeof guardSqliteRead>, agent: boolean) {
+  if (!agent) return { schema: undefined, plan: false, sql: checked.sql };
+  const tokens = checked.keyword === "EXPLAIN" ? sqliteTokens(checked.sql) : [];
+  const plan = tokens[1]?.word === "QUERY" && tokens[2]?.word === "PLAN";
+  const select = plan ? checked.sql.slice(tokens[3]?.start) : checked.sql;
+  const schema = schemaRead(db, select);
+  const projected = schema?.sql ?? sqliteCatalogReadSql(db, select);
+
+  return { schema, plan, sql: plan ? `EXPLAIN QUERY PLAN ${projected}` : projected };
+}
+
 export function runRead(db: Database, job: ReadJob): ReadOutput {
   const checked = guardSqliteRead(job.sql);
-  const statement = db.prepare(checked.sql);
+  const relations = job.relations === true ? readRelations(db, job.sql) : undefined;
+  const projected = projectedRead(db, checked, job.relations === true);
+  const source = checked.keyword === "EXPLAIN" ? projected.sql : checked.sql;
+  const statement = compile(() => db.prepare(source));
 
   // sqlite3_stmt_readonly; older bun-types lack the property Bun 1.4.4 has.
   if ("readonly" in statement && statement.readonly === false)
@@ -97,14 +145,139 @@ export function runRead(db: Database, job: ReadJob): ReadOutput {
 
   if (checked.keyword === "EXPLAIN") {
     const rows = statement.values(...params).slice(0, job.limit + 1);
+    const output = finish(names, declared, rows, [], job.limit, statement.columnNames.length);
 
-    return finish(names, declared, rows, [], job.limit, statement.columnNames.length);
+    if (job.relations === true && projected.plan) return { ...output, queryPlan: true };
+
+    return relations === undefined ? output : { ...output, relations };
   }
 
-  const { rows, clipped, over } = budgetedRows(db, checked.sql, params, job.limit);
-  const output = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
+  const { rows, clipped, over } = budgetedRows(db, projected.sql, params, job.limit);
+  const result = finish(names, declared, rows, clipped, job.limit, statement.columnNames.length);
+  const output = relations === undefined ? result : { ...result, relations };
+  const display = projected.schema?.columns.length === output.width ? projected.schema : undefined;
 
-  return over ? { ...output, truncated: true } : output;
+  const bounded = over ? { ...output, truncated: true } : output;
+
+  return display === undefined ? bounded : { ...bounded, schemaDisplay: display.columns };
+}
+
+function listedRelations(db: Database, sql: string) {
+  try {
+    return namedRelations(db, sql);
+  } catch {
+    return null;
+  }
+}
+
+function readRelations(db: Database, sql: string) {
+  const relations = listedRelations(db, sql);
+
+  if (
+    relations?.some(
+      ({ definition }) =>
+        definition !== undefined && sqliteSourceNames(definition).some(sqliteCatalogName)
+    )
+  )
+    throw catalogReadRefused();
+
+  return relations;
+}
+
+function schemaRelation(candidate: string): NamedRelation | undefined {
+  if (!sqliteSchemaName(candidate)) return undefined;
+  const name = candidate.toLowerCase();
+
+  return {
+    name,
+    schema: name.startsWith("sqlite_temp_") ? "temp" : "main",
+    columns: SCHEMA_COLUMNS.map((name) => ({ name })),
+  };
+}
+
+/** Possible source tables and views, including those the view definitions read. */
+function namedRelations(db: Database, sql: string): ReadonlyArray<NamedRelation> | null {
+  const find = db.query(
+    `SELECT name, sql, type, EXISTS(SELECT 1 FROM pragma_table_list() t
+      WHERE t.schema='main' AND t.name=sqlite_schema.name AND t.type='table' AND t.wr=0) AS has_rowid
+    FROM sqlite_schema WHERE type IN ('table','view') AND name=? COLLATE NOCASE`
+  );
+
+  const found = new Map<string, NamedRelation>();
+  const candidates = [...sqliteSourceNames(sql)];
+
+  for (const candidate of candidates) {
+    const schema = schemaRelation(candidate);
+
+    if (schema !== undefined) {
+      found.set(schema.name, schema);
+      continue;
+    }
+
+    const [row] = find.values(candidate);
+    const name = text(row?.[0]);
+
+    if (name === null || found.has(name)) continue;
+    const ddl = text(row?.[1]);
+    const view = row?.[2] === "view";
+    const relation = namedRelation(db, name, ddl, view, Boolean(row?.[3]));
+
+    if (relation === null) return null;
+    found.set(name, relation);
+
+    if (view && ddl !== null)
+      for (const dependency of sqliteSourceNames(ddl)) candidates.push(dependency);
+  }
+
+  return [...found.values()];
+}
+
+function namedRelation(
+  db: Database,
+  name: string,
+  ddl: string | null,
+  view: boolean,
+  rowid: boolean
+): NamedRelation | null {
+  const listed = db
+    .query("SELECT name, hidden, type, pk FROM pragma_table_xinfo(?) ORDER BY cid")
+    .values(name);
+
+  const expressions = listed.some(([, hidden]) => Number(hidden) >= 2)
+    ? generatedSqlite(ddl)
+    : undefined;
+
+  const columns = listed.map(([column, hidden]) => ({
+    name: String(column),
+    explicitOnly: Number(hidden) === 1,
+    ...(Number(hidden) >= 2
+      ? { generated: expressions?.get(String(column).toLowerCase()) ?? null }
+      : undefined),
+  }));
+
+  if (columns.length === 0) return null;
+
+  const integerKey = listed.find(
+    ([, , type, pk]) => String(type).toLowerCase() === "integer" && Number(pk) === 1
+  );
+
+  const indexed =
+    rowid && integerKey !== undefined
+      ? db.query("SELECT 1 FROM pragma_index_list(?) WHERE origin='pk'").get(name)
+      : null;
+
+  const rowidKey = text(integerKey?.[0]);
+
+  const relation: NamedRelation = {
+    name,
+    columns,
+    rowid,
+    ...(view && ddl !== null ? { definition: ddl } : undefined),
+  };
+
+  return rowidKey === null
+    ? relation
+    : { ...relation, rowidKey, rowidLabel: indexed === null ? rowidKey : "rowid" };
 }
 
 /** Bytes of cells one read returns at most, as the server engines' `READ_BYTES`. */
@@ -171,6 +344,7 @@ function finish(
     columns: names.map((name, i) => ({ name, type: (declared[i] ?? "").toLowerCase() })),
     rows: rows.slice(0, limit).map((row) => row.slice(0, 256)),
     clipped,
+    width,
     truncated: rows.length > limit || width > 256,
   };
 }

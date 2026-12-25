@@ -11,6 +11,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
+import { isPolarisWorkspace } from "../developerMode/service.ts";
 import { polarisHome } from "../paths.ts";
 import { connectionUrl, type Candidate } from "./connection.ts";
 
@@ -84,10 +85,6 @@ const candidate = (file: string): Candidate => {
 export const daemonSourcesShown = (mode: DeveloperMode, workspaceId: WorkspaceId | undefined) =>
   mode.effective && (mode.polarisWorkspaceId === null || mode.polarisWorkspaceId === workspaceId);
 
-/** Agents may read them only in a checkout of the Polaris Workspace itself. */
-export const daemonSourcesForAgents = (mode: DeveloperMode, workspaceId: WorkspaceId | undefined) =>
-  mode.effective && mode.polarisWorkspaceId !== null && mode.polarisWorkspaceId === workspaceId;
-
 export interface DaemonSourceOptions {
   readonly mode: Effect.Effect<DeveloperMode>;
   readonly changes: Stream.Stream<DeveloperMode>;
@@ -104,7 +101,7 @@ export const daemonSources = (options: DaemonSourceOptions) => ({
       const home = (options.home ?? polarisHome)();
       const items = (yield* Effect.promise(() => daemonFiles(home))).map(candidate);
 
-      return { items, agents: daemonSourcesForAgents(mode, workspaceId) };
+      return { items, agents: isPolarisWorkspace(mode, workspaceId) };
     }),
   /** Emits once at once (DeveloperModeState's changes start with the current mode), then per change. */
   changes: options.changes.pipe(

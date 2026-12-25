@@ -4,7 +4,6 @@
  * Promise API (`promise.ts`) wraps this one.
  */
 import {
-  ApprovalDecision,
   Command,
   CommandId,
   type CommandRejected,
@@ -15,12 +14,13 @@ import {
   type HostInfo,
   type PermissionMode,
   permissionModeFor,
-  RequestId,
   SessionId,
   SessionPlacement,
+  TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Duration, Effect, Match, Predicate, type Scope, Stream } from "effect";
+import { Duration, Effect, Predicate, type Scope, Stream } from "effect";
+import { approvalCommand, type ApprovalRef, type ApprovalResponse } from "./approvals.ts";
 import type { ConnectError, OpenTransport } from "./connection.ts";
 import { UnknownHost } from "./errors.ts";
 import { applyHostItem, emptyHostState, hostView, type HostView } from "./hostView.ts";
@@ -54,12 +54,6 @@ export interface PolarisOptions {
   readonly computerUse?: boolean;
 }
 
-/** How to answer an approval. */
-export type ApprovalResponse =
-  | { readonly kind: "allow"; readonly remember?: boolean }
-  | { readonly kind: "deny"; readonly reason?: string }
-  | { readonly kind: "answer"; readonly text: string };
-
 export interface StartSessionInput {
   readonly workspaceId: string;
   readonly harness: HarnessKind;
@@ -86,6 +80,11 @@ export interface SendTurnOptions {
    * once, so the Turn isn't sent twice. Omitted, each call gets a fresh one.
    */
   readonly commandId?: string;
+}
+
+export interface InterruptOptions {
+  /** The Turn your view shows: refused (`CommandRejected`) when another is in flight by then. */
+  readonly turnId?: string;
 }
 
 /** Errors any call on a Host can fail with, besides the RPC's own. */
@@ -119,13 +118,22 @@ export interface Polaris {
     prompt: string,
     options?: SendTurnOptions
   ) => Effect.Effect<void, DispatchError>;
+  /**
+   * Pass the approval itself, as a feed gave it, not only its id: a Daemon from before 2026-12
+   * denies an approved write to an origin unless the answer names what the request asked.
+   */
   readonly respondToApproval: (
     hostId: string,
     sessionId: string,
-    requestId: string,
+    approval: ApprovalRef,
     response: ApprovalResponse
   ) => Effect.Effect<void, DispatchError>;
-  readonly interrupt: (hostId: string, sessionId: string) => Effect.Effect<void, DispatchError>;
+  /** Stops the Turn in flight; with `turnId`, only if that is the one. */
+  readonly interrupt: (
+    hostId: string,
+    sessionId: string,
+    options?: InterruptOptions
+  ) => Effect.Effect<void, DispatchError>;
   /** Continues a Turn the Daemon interrupted when it restarted. */
   readonly continue: (hostId: string, sessionId: string) => Effect.Effect<void, DispatchError>;
   /** Starts an Agent Session; resolves with its id once the Daemon recorded it. */
@@ -166,15 +174,6 @@ export const mergeHosts = (pairings: ReadonlyArray<ParsedPairing>): ReadonlyArra
 
   return [...byHost.values()];
 };
-
-const decisionOf = (response: ApprovalResponse): ApprovalDecision =>
-  Match.value(response).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      allow: ({ remember }) => ApprovalDecision.cases.Allow.make({ remember: remember ?? false }),
-      deny: ({ reason }) => ApprovalDecision.cases.Deny.make({ reason: reason ?? null }),
-      answer: ({ text }) => ApprovalDecision.cases.Answer.make({ text }),
-    })
-  );
 
 const disconnected = (entry: HostEntry, error: Error): HostView => ({
   hostId: entry.hostId,
@@ -337,16 +336,16 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
         (id) => Command.cases.SendTurn.make({ sessionId: id, prompt, attachments: [] }),
         options?.commandId
       ),
-    respondToApproval: (hostId, sessionId, requestId, response) =>
+    respondToApproval: (hostId, sessionId, approval, response) =>
+      onSession(hostId, sessionId, (id) => approvalCommand(id, approval, response)),
+    interrupt: (hostId, sessionId, options) =>
       onSession(hostId, sessionId, (id) =>
-        Command.cases.RespondToApproval.make({
-          sessionId: id,
-          requestId: RequestId.make(requestId),
-          decision: decisionOf(response),
-        })
+        Command.cases.Interrupt.make(
+          options?.turnId === undefined
+            ? { sessionId: id }
+            : { sessionId: id, turnId: TurnId.make(options.turnId) }
+        )
       ),
-    interrupt: (hostId, sessionId) =>
-      onSession(hostId, sessionId, (id) => Command.cases.Interrupt.make({ sessionId: id })),
     continue: (hostId, sessionId) =>
       onSession(hostId, sessionId, (id) => Command.cases.Continue.make({ sessionId: id })),
     startSession: (hostId, input) => {

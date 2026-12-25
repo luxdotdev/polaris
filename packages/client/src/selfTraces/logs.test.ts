@@ -197,6 +197,15 @@ describe("log capture", () => {
     expect(logMessage([logged])).toBe(rendered.replaceAll('"[redacted]"', "[redacted]"));
   });
 
+  test("bytes are logged as their length, never as numbers that spell a secret", () => {
+    const secret = Buffer.from("password=hunter2");
+    const { buffer } = Uint8Array.from(secret);
+
+    expect(logMessage(["sent", secret, { body: new Uint8Array(secret), buffer }])).toBe(
+      'sent [16 bytes] {"body":[16 bytes],"buffer":[16 bytes]}'
+    );
+  });
+
   test("an argument that fits is scrubbed whole, quoted values with spaces included", () => {
     const t = setup();
 

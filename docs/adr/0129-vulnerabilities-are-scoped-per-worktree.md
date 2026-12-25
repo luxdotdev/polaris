@@ -25,12 +25,23 @@ The Workspace book is available to Agent Sessions working in its directory. Revi
 unidentified checkouts are refused with `E-CHECKOUT-UNSUPPORTED`; neither falls back to that book.
 
 The public Worktree id still names its path. A Sweep also records the checkout generation and the
-identity of the linked Worktree's `.git` file. The generation is zero until the first recorded
+identity of the linked Worktree: the name of git's administrative directory for it, which
+`git worktree add` makes once, and that directory's inode, with its creation time on Linux. Linux
+file systems reuse a removed directory's inode at once but never let a write move a creation time;
+on macOS a `touch` to an earlier time moves the creation time, and APFS and NTFS don't reuse inodes. A
+file system without creation times (ext4 with 128-byte inodes) adds the modification time of the
+directory's `commondir` file instead, so there a `touch` still changes the identity. Restoring a
+repository from a backup makes new directories, so it starts new books and lists the old ones as
+replaced. (Until ENG-1764 the identity was the `.git` file's device, inode and creation time, which
+copying that file over itself or remounting its volume changed; V-107. Until ENG-1643 it was the
+name and `commondir`'s modification time, which any `touch` changed; V-549.) The generation is zero until the first recorded
 removal, then the sequence of the last `WorktreeRemoved` event. A manual removal and recreation
-changes the Git marker's identity even when the path, branch and HEAD stay the same. Changing
+changes that identity even when the path, branch and HEAD stay the same. Changing
 branch or HEAD in place does not reset the book. A watch resets to a new snapshot on the next
-relevant journal event. An older Sweep with a recorded generation but no identity can stay in the
-book when the current Git marker's creation time predates its start. If it cannot establish this
+relevant journal event. An older Sweep with a recorded generation but no identity, or one of an
+earlier kind, stays in the book when the current Worktree's creation time (on Windows, when git wrote
+`commondir`) predates its start, or when it carries the identity the current Worktree had under the
+ENG-1764 rule. If it cannot establish this
 continuity, it keeps only its numbered place in the Workspace's log and any independently
 authorized published paired review history.
 
@@ -137,7 +148,10 @@ status tools keep the independent-review rules of ADR 0123.
 
 A count Loop reads its own workers' records and the Lead's checkout history (not other paired
 reviews). An unpaired Sweep stamps its Constellation, Loop and Round while the journal decides the
-start or import. It can stamp the original Worktree after the Attempt ends. The Count uses this
+start or import. It can stamp the original Worktree after the Attempt ends, and
+after the Worktree was removed: the stamp follows the Attempt, not the checkout generation (V-106). A Loop worker outside its
+Attempt's checkout, whose Sweep could carry no stamp, is refused `E-CHECKOUT-UNSUPPORTED` instead of
+being recorded uncounted; the Lead carrying a Gate from its own checkout is not. The Count uses this
 stamp even after the Worktree is cleaned up, without publishing the Sweep to sibling pairs. Older
 Sweeps use the checkout generation at the Attempt's dispatch, not its current generation. The
 Loop counts Open Vulnerabilities

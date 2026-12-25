@@ -22,7 +22,7 @@ import type {
 import { constellationTransition } from "../../engine/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
 import type { ConstellationPreparation, ConstellationRuntimeService } from "../runtime.ts";
-import { unevidenced } from "./decide.ts";
+import { continuingSendBack, unevidenced } from "./decide.ts";
 
 export type VerdictPreparation = ConstellationPreparation & {
   readonly inspectorMerge?: { readonly refusal: string | null };
@@ -74,7 +74,7 @@ export const prepareVerdict = Effect.fnUntraced(function* (
     constellationTransition(graph.state, { type: "Mutate" }) === null ||
     inspection == null ||
     claim == null ||
-    !inspecting(attempt) ||
+    (!inspecting(attempt) && !continuingSendBack(attempt, input)) ||
     inspection.id !== input.inspectionId ||
     binding.kind !== "session" ||
     binding.sessionId !== inspection.sessionId
@@ -95,7 +95,7 @@ export const prepareVerdict = Effect.fnUntraced(function* (
     );
 
   if (input.verdict === "send_back")
-    return input.reason.trim() === ""
+    return graph.state === "paused" || input.reason.trim() === ""
       ? nothing
       : yield* review(
           ReviewAction.cases.SendBack.make({

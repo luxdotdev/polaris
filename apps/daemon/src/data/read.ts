@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { sameFile } from "../files/sameFile.ts";
 
 /** The default cap on a file read from checkout content. */
 export const READ_LIMIT = 64 * 1024;
@@ -20,7 +21,7 @@ export const read = async (checkout: string, file: string, limit = READ_LIMIT): 
   try {
     const root = await realpath(checkout);
     const path = join(root, file);
-    const before = await lstat(path);
+    const before = await lstat(path, { bigint: true });
 
     if (!before.isFile() || before.size > limit) return "";
     const canonical = await realpath(path);
@@ -33,15 +34,9 @@ export const read = async (checkout: string, file: string, limit = READ_LIMIT): 
     );
 
     try {
-      const opened = await handle.stat();
+      const opened = await handle.stat({ bigint: true });
 
-      if (
-        !opened.isFile() ||
-        opened.size > limit ||
-        opened.ino !== before.ino ||
-        opened.dev !== before.dev
-      )
-        return "";
+      if (!opened.isFile() || opened.size > limit || !sameFile(opened, before)) return "";
 
       if (!inside(root, await realpath(path))) return "";
       const buffer = Buffer.alloc(limit + 1);

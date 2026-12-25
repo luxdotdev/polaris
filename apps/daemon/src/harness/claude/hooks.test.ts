@@ -123,6 +123,7 @@ describe("HookTranslator", () => {
         kind: "command",
         title: "Claude needs your permission to use Bash",
         detail: "bun test",
+        textWhole: true,
         options: [],
       }),
       HarnessEvent.ApprovalWithdrawn({ requestId: r2 }),

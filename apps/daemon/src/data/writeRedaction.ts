@@ -1,10 +1,12 @@
 /** Credential bindings are scrubbed before the approval is persisted, using the server's lexical mode. */
 import { DataValueTags, scrubCredentials, scrubDataValue, type DataValue } from "@polaris/protocol";
-import { Match, Predicate, type Redacted } from "effect";
+import { Match, Option, Predicate, Schema, type Redacted } from "effect";
 import { credentialName, credentialStoreName } from "../secrets/credentialNames.ts";
 import { liveRedaction } from "../secrets/liveRedaction.ts";
+import { scrubCellText } from "./cellText.ts";
 import type { LexicalMode } from "./guard.ts";
 import { maskJsonCredentials } from "./jsonCredentials.ts";
+import { readTokens, type ReadMode } from "./readTokens.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
 
 const credentialWord =
@@ -65,19 +67,55 @@ const liveDataValue = (value: DataValue): DataValue => {
   );
 };
 
-/**
- * A value scrubbed of known credentials and live Secret Request values, and a Json value of
- * everything under credential keys.
- */
-export const scrubWriteValue = (value: DataValue, known: Known): DataValue => {
-  const scrubbed = liveDataValue(scrubDataValue(value, known));
+const JSON_STRING = /"(?:\\.|[^"\\])*"/gs;
 
-  return Predicate.isTagged(scrubbed, "Json")
-    ? DataValueTags.cases.Json.make({ text: maskJsonCredentials(scrubbed.text, credentialColumn) })
-    : scrubbed;
+const jsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+const anyJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+/** Each string of a JSON text scrubbed on its own, so numbers and the document's shape stay. */
+const scrubJsonStrings = (text: string, known: Known) => {
+  if (Option.isNone(anyJson(text))) return scrubCellText(text, known);
+
+  return text.replace(JSON_STRING, (quoted) =>
+    Option.match(jsonString(quoted), {
+      onNone: () => scrubCellText(quoted, known),
+      onSome: (value) => {
+        const safe = scrubCellText(value, known);
+
+        return safe === value ? quoted : JSON.stringify(safe);
+      },
+    })
+  );
 };
 
-type Tokens = ReturnType<typeof sqlTokens>;
+/** `value` with the credential shapes Data output hides in a cell's text hidden too (V-299). */
+const scrubCredentialText = (value: DataValue, known: Known): DataValue => {
+  if (Predicate.isString(value)) return scrubCellText(value, known);
+
+  if (value === null || !Predicate.isObject(value)) return value;
+
+  return Match.value(value).pipe(
+    Match.tag("Json", (v) =>
+      DataValueTags.cases.Json.make({
+        text: scrubJsonStrings(maskJsonCredentials(v.text, credentialColumn), known),
+      })
+    ),
+    Match.tag("Truncated", (v) =>
+      DataValueTags.cases.Truncated.make({ ...v, preview: scrubCellText(v.preview, known) })
+    ),
+    Match.orElse((v) => v)
+  );
+};
+
+/**
+ * A value scrubbed of known credentials, live Secret Request values and the shapes Data output
+ * hides, and a Json value of everything under credential keys.
+ */
+export const scrubWriteValue = (value: DataValue, known: Known): DataValue =>
+  scrubCredentialText(liveDataValue(scrubDataValue(value, known)), known);
+
+export type Tokens = ReturnType<typeof sqlTokens>;
 
 type Range = { start: number; end: number };
 
@@ -86,7 +124,7 @@ const opens = (token: Tokens[number]) => token.word === "(" || token.word === "[
 const closes = (token: Tokens[number]) => token.word === ")" || token.word === "]";
 
 /** Index of the bracket closing the one at `open`, or -1 when it never closes. */
-function closing(tokens: Tokens, open: number) {
+export function closing(tokens: Tokens, open: number) {
   let depth = 0;
 
   for (let i = open; i < tokens.length; i++) {
@@ -98,7 +136,7 @@ function closing(tokens: Tokens, open: number) {
 }
 
 /** Splits at commas outside any parentheses or brackets. */
-function commaList(tokens: Tokens) {
+export function commaList(tokens: Tokens) {
   const items: Array<Tokens> = [[]];
   let depth = 0;
 
@@ -248,15 +286,29 @@ function parameterIndexes(tokens: Tokens, engine: LexicalMode["engine"]) {
   });
 }
 
-function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
-  const tokens = sqlTokens(plan.sql.slice(plan.targetEnd), mode);
+/** Which columns of an INSERT's list name a credential; the table's own columns without a list. */
+function insertColumns(tokens: Tokens, table: ReadonlyArray<string> | undefined) {
+  if (tokens[0]?.word === "VALUES" && table !== undefined)
+    return { credentials: table.map(credentialColumn), values: 1 };
   const end = tokens[0]?.word === "(" ? closing(tokens, 0) : -1;
 
   if (end < 0 || tokens[end + 1]?.word !== "VALUES") return undefined;
-  const columns = commaList(tokens.slice(1, end));
+
+  return { credentials: commaList(tokens.slice(1, end)).map(namesCredential), values: end + 2 };
+}
+
+function insertRanges(
+  plan: ReturnType<typeof writePlan>,
+  mode: LexicalMode,
+  table: ReadonlyArray<string> | undefined
+) {
+  const tokens = sqlTokens(plan.sql.slice(plan.targetEnd), mode);
+  const columns = insertColumns(tokens, table);
+
+  if (columns === undefined) return undefined;
   const ranges: Array<Range> = [];
 
-  for (let i = end + 2; i < tokens.length; i++) {
+  for (let i = columns.values; i < tokens.length; i++) {
     const word = tokens[i]!.word;
 
     if (word === "," || word === "ROW") continue;
@@ -265,10 +317,10 @@ function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
     const close = closing(tokens, i);
     const values = commaList(tokens.slice(i + 1, close));
 
-    if (close < 0 || values.length !== columns.length) return undefined;
+    if (close < 0 || values.length !== columns.credentials.length) return undefined;
 
     for (const [column, value] of values.entries())
-      if (value.length && (namesCredential(columns[column]!) || namesCredential(value))) {
+      if (value.length && (columns.credentials[column] === true || namesCredential(value))) {
         const range = span(value);
         ranges.push({ start: range.start + plan.targetEnd, end: range.end + plan.targetEnd });
       }
@@ -279,31 +331,76 @@ function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
   return ranges;
 }
 
+interface WrittenTable {
+  readonly schema?: string;
+  readonly table: string;
+  /** Its columns in order, once read from the catalog. */
+  readonly columns?: ReadonlyArray<string>;
+}
+
+type Plan = ReturnType<typeof writePlan>;
+
+/** Where a value stands for a credential; undefined when any value may. */
+function credentialRanges(plan: Plan, mode: LexicalMode, resolved?: WrittenTable) {
+  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
+  if ([plan.target, resolved].some((target) => target !== undefined && credentialTable(target)))
+    return undefined;
+
+  return Match.value(plan.keyword).pipe(
+    Match.when("UPDATE", () => assignmentRanges(plan, mode)),
+    Match.when("INSERT", () => insertRanges(plan, mode, resolved?.columns)),
+    Match.when("DELETE", () => deleteRanges(plan, mode)),
+    Match.orElse(() => (namesCredential(sqlTokens(plan.sql, mode)) ? undefined : []))
+  );
+}
+
+/** Whether a DDL statement defines a routine, whose body is a literal but also code. */
+export const definesRoutine = (plan: Plan, mode: LexicalMode) =>
+  plan.ddl &&
+  sqlTokens(plan.sql, mode)
+    .slice(0, 5)
+    .some(({ word }) => word === "FUNCTION" || word === "PROCEDURE");
+
+/** A DDL statement's strings next to a credential's name: a column's default, a role's password. */
+function ddlLiteralRanges(plan: Plan, mode: LexicalMode): Array<Range> {
+  if (plan.keyword === "COMMENT" || definesRoutine(plan, mode)) return [];
+  const items: Array<Tokens> = [[]];
+
+  for (const token of sqlTokens(plan.sql, mode))
+    if (token.word === ",") items.push([]);
+    else items.at(-1)!.push(token);
+
+  return items
+    .filter(namesCredential)
+    .flatMap((item) => item.filter((token) => token.word === "literal" && !/^["`]/.test(token.raw)))
+    .map(({ start, end }) => ({ start, end }));
+}
+
+/** Where a literal in the statement stands for a credential; undefined when any literal may. */
+export function literalRanges(plan: Plan, mode: LexicalMode, resolved?: WrittenTable) {
+  if (plan.ddl) return ddlLiteralRanges(plan, mode);
+  const ranges = credentialRanges(plan, mode, resolved);
+
+  if (ranges !== undefined || [plan.target, resolved].some((t) => t && credentialTable(t)))
+    return ranges;
+
+  // Its columns can't be paired with its values, as in INSERT … SELECT.
+  return namesCredential(sqlTokens(plan.sql, mode)) || resolved?.columns?.some(credentialColumn)
+    ? undefined
+    : [];
+}
+
 export function writeParams(
-  plan: ReturnType<typeof writePlan>,
+  plan: Plan,
   mode: LexicalMode,
   params: ReadonlyArray<DataValue>,
   known: ReadonlyArray<Redacted.Redacted<string>>,
-  resolved?: { readonly schema?: string; readonly table: string }
+  resolved?: WrittenTable
 ) {
-  const tokens = sqlTokens(plan.sql, mode);
+  const ranges = credentialRanges(plan, mode, resolved);
   const sensitive = new Set<number>();
 
-  // A table that names a credential (`api_tokens`, `secrets`), as written or resolved, hides all.
-  const hidden = [plan.target, resolved].some(
-    (target) => target !== undefined && credentialTable(target)
-  );
-
-  const ranges = hidden
-    ? undefined
-    : Match.value(plan.keyword).pipe(
-        Match.when("UPDATE", () => assignmentRanges(plan, mode)),
-        Match.when("INSERT", () => insertRanges(plan, mode)),
-        Match.when("DELETE", () => deleteRanges(plan, mode)),
-        Match.orElse(() => (namesCredential(tokens) ? undefined : []))
-      );
-
-  for (const token of parameterIndexes(tokens, mode.engine))
+  for (const token of parameterIndexes(sqlTokens(plan.sql, mode), mode.engine))
     if (
       ranges === undefined ||
       ranges.some((range) => token.start >= range.start && token.start < range.end)
@@ -315,13 +412,34 @@ export function writeParams(
   );
 }
 
-/** A read's params for the Query Log: all hidden when any word of the SQL names a credential. */
+const READ_MODES: ReadonlyArray<ReadMode> = [
+  { engine: "postgres" },
+  { engine: "mysql", sqlMode: "" },
+  { engine: "sqlite" },
+];
+
+/** A credential's name anywhere in the SQL: a word, `api-key`, or a quoted `"recovery code"`. */
+const sqlNamesCredential = (sql: string) => {
+  if (sql.split(/[^\p{L}\p{N}_-]+/u).some((part) => part !== "" && credentialColumn(part)))
+    return true;
+
+  const readings = READ_MODES.flatMap((mode) => readTokens(sql, mode) ?? []);
+
+  // No engine can split it, as with `U&"\0070assword"`: its names are unknown.
+  return (
+    (readings.length === 0 && sql.trim() !== "") ||
+    /\bu&\s*"/iu.test(sql) ||
+    readings.some((token) => token.kind === "name" && credentialColumn(token.lower))
+  );
+};
+
+/** A read's params for the Query Log: all hidden when the SQL names a credential. */
 export function readParams(
   sql: string,
   params: ReadonlyArray<DataValue>,
   known: ReadonlyArray<Redacted.Redacted<string>>
 ) {
-  const named = sql.split(/[^\p{L}\p{N}_]+/u).some((word) => word !== "" && credentialColumn(word));
+  const named = sqlNamesCredential(sql);
 
   return params.map((value) => (named ? "[redacted]" : scrubWriteValue(value, known)));
 }

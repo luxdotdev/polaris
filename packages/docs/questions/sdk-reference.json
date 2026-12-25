@@ -33,15 +33,16 @@
     ]
   },
   "the-client": {
-    "hash": "c157274f2ad1a100",
+    "hash": "01c0fcead1303579",
     "questions": [
-      "send a prompt to an agent from my extension",
+      "list of all sdk methods and what they return",
+      "which permission does my extension need to send a message",
       "stop a running agent from code",
-      "list hosts my extension is paired with",
-      "resume a turn after the daemon restarted",
-      "do i need to call connect before subscribing",
-      "what happens if a command's connection drops",
-      "which methods does the client have"
+      "do i have to call connect before anything else",
+      "what happens if the connection drops while sending, will it run twice",
+      "get live updates from all my machines at once",
+      "start a new chat with an agent through the api",
+      "turn speech into text with the sdk"
     ]
   },
   "feeds": {
@@ -97,14 +98,15 @@
     ]
   },
   "respondtoapproval": {
-    "hash": "15027719c05da0ba",
+    "hash": "3c0c06b2c200f139",
     "questions": [
-      "approve a command from my extension",
-      "deny a request and tell the agent why",
-      "answer the agent's question programmatically",
-      "always allow this kind of action from sdk",
-      "remember true rejected why",
-      "approval response format"
+      "typescript type for allow, deny or answer replies",
+      "approve a permission request with only its id",
+      "allowed the request but the agent's write still got denied",
+      "make the agent stop asking for the same action every time",
+      "why is always allow not available for some requests",
+      "does saying yes once let the agent do anything else",
+      "send a reason when refusing an agent's action"
     ]
   },
   "startsession": {
@@ -175,14 +177,14 @@
     ]
   },
   "other-exports": {
-    "hash": "ca1fa33987d839ce",
+    "hash": "925eba992976ccc7",
     "questions": [
-      "check if always allow is allowed for a request",
-      "list supported coding agents in sdk",
-      "what sample rate does voice need",
-      "get the sdk version constant",
-      "which protocol versions does the sdk support",
-      "helper for plan mode fallback"
+      "list of supported harnesses and their names from the sdk",
+      "which protocol versions does the sdk work with",
+      "what sample rate should my audio be for transcribe",
+      "how do i get the sdk version number",
+      "check if i can show an always allow button",
+      "plan mode becomes supervised on older daemon"
     ]
   },
   "types": {

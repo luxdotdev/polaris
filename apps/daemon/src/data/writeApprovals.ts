@@ -14,6 +14,28 @@ import { decideSession } from "../engine/session.ts";
 import { storageError } from "./database.ts";
 import type { WriteApprovalStore } from "./writeApprovalStore.ts";
 
+type DataWrite = NonNullable<ApprovalRequest["dataWrite"]>;
+
+/** The values bound to the statement, for a Client that shows only the request's text. */
+const boundValues = ({ params = [], statement }: DataWrite): ReadonlyArray<string> => {
+  if (params.length === 0) return [];
+  const hidden = new Set(statement?.hiddenParams);
+
+  const values = params.map(
+    (value, i) => `$${i + 1} = ${hidden.has(i) ? "hidden" : JSON.stringify(value)}`
+  );
+
+  return [`Values: ${values.join(", ")}`];
+};
+
+const detailOf = (write: DataWrite) =>
+  [
+    write.previewed === false ? write.note : `Dry run · rolled back · ${write.affected} rows`,
+    write.statement?.text ?? write.sql,
+    ...boundValues(write),
+    write.reason,
+  ].join("\n");
+
 export const writeApprovalMethods = (
   events: EventStore["Service"],
   repository: WriteApprovalStore,
@@ -27,11 +49,7 @@ export const writeApprovalMethods = (
 
   return {
     lookup,
-    open: Effect.fnUntraced(function* (
-      sessionId: SessionId,
-      turnId: TurnId,
-      dataWrite: NonNullable<ApprovalRequest["dataWrite"]>
-    ) {
+    open: Effect.fnUntraced(function* (sessionId: SessionId, turnId: TurnId, dataWrite: DataWrite) {
       const existing = yield* lookup(dataWrite.fingerprint);
 
       if (existing) return existing.request.id;
@@ -64,7 +82,7 @@ export const writeApprovalMethods = (
                 dataWrite.previewed === false
                   ? "Run without preview"
                   : `Run ${dataWrite.affected}-row write`,
-              detail: `${dataWrite.previewed === false ? dataWrite.note : `Dry run · rolled back · ${dataWrite.affected} rows`}\n${dataWrite.sql}\n${dataWrite.reason}`,
+              detail: detailOf(dataWrite),
               options: [],
               questions: [],
               openedAt: new Date().toISOString(),

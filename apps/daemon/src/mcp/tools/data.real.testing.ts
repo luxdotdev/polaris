@@ -194,16 +194,16 @@ try {
             }
 
             if (engine === "mysql") {
-              const refused = await client.callTool({
+              const tables = await client.callTool({
                 name: "query",
                 arguments: { source: "app", sql: "SHOW TABLES" },
               });
 
-              assert.equal(payload(refused.structuredContent).code, "E-DATA-SQL");
+              assert.notEqual(tables.isError, true);
               assert(
-                Schema.decodeUnknownSync(Schema.Struct({ fix: Schema.String }))(
-                  refused.structuredContent
-                ).fix.includes("describe")
+                Schema.decodeUnknownSync(
+                  Schema.Struct({ rows: Schema.Array(Schema.Array(Schema.String)) })
+                )(tables.structuredContent).rows.some(([name]) => name === `${prefix}_invoices`)
               );
             }
           } finally {

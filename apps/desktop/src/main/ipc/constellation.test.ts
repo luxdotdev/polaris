@@ -79,6 +79,7 @@ test("a changed default reaches the Daemon as that one Host Setting (ENG-1724)",
       change({ hostKey: "studio", change: { key: "ui", value } }),
       change({ hostKey: "studio", change: { key: "defaults", value: null } }),
       change({ hostKey: "studio", change: { key: "navigator", value: false } }),
+      change({ hostKey: "studio", change: { key: "navigatorLead", value } }),
     ]).pipe(Effect.provide(directory))
   );
 
@@ -90,5 +91,10 @@ test("a changed default reaches the Daemon as that one Host Setting (ENG-1724)",
     },
     { key: "constellation.defaults", scope: "host", value: null },
     { key: "constellation.navigator", scope: "host", value: false },
+    {
+      key: "constellation.navigatorLead",
+      scope: "host",
+      value: { harness: "fx", serviceTier: "priority" },
+    },
   ]);
 });

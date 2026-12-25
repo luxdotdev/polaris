@@ -3,9 +3,25 @@
  * the session's permission mode, how a request reads as an approval, and which
  * of the agent's options a decision picks.
  */
-import { ApprovalDecision, type ApprovalKind, type PermissionMode } from "@polaris/protocol";
-import type { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
+import { isDeepStrictEqual } from "node:util";
+import {
+  ApprovalDecision,
+  type ApprovalKind,
+  CommandNote,
+  type PermissionMode,
+} from "@polaris/protocol";
+import { BrowserApprovals } from "../../cli/mcpGateway/browserIdentity.ts";
 import { GATEWAY_NAME } from "../../cli/mcpGateway/file.ts";
+import {
+  type CommandFields,
+  commandNotes,
+  directory,
+  flag,
+  harmless,
+  notedDetail,
+  only,
+  sessionDirectories,
+} from "../commandNotes.ts";
 import {
   type AgyGatewayCall,
   agyGatewayCalls,
@@ -54,6 +70,9 @@ const MAX_DETAIL = 2_000;
 export interface ApprovalText {
   readonly title: string;
   readonly detail: string | null;
+  readonly commandText?: string;
+  /** The detail is the tool's whole input: not only its paths, and not cut. */
+  readonly textWhole?: boolean;
 }
 
 /** The least each batched call shows, however many there are. */
@@ -61,8 +80,14 @@ const MIN_CALL_DETAIL = 200;
 
 const cut = (raw: string, limit: number) => (raw.length > limit ? `${raw.slice(0, limit)}…` : raw);
 
-const inputDetail = (input: P.ToolCallFields["rawInput"]) =>
-  input === undefined || input === null ? null : cut(JSON.stringify(input) ?? "", MAX_DETAIL);
+const inputDetail = (
+  input: P.ToolCallFields["rawInput"]
+): Pick<ApprovalText, "detail" | "textWhole"> => {
+  if (input === undefined || input === null) return { detail: null, textWhole: false };
+  const whole = JSON.stringify(input) ?? "";
+
+  return { detail: cut(whole, MAX_DETAIL), textWhole: whole.length <= MAX_DETAIL };
+};
 
 /** The longest cut that fits every input in `total`: what the short ones leave goes to the rest. */
 const fairShare = (lengths: ReadonlyArray<number>, total: number) => {
@@ -119,7 +144,90 @@ export const describe = (toolCall: P.ToolCallFields): ApprovalText => {
   if (paths.length > 0 || locations.length > 0)
     return { title, detail: [...new Set([...paths, ...locations])].join("\n") };
 
-  return { title, detail: inputDetail(toolCall.rawInput) };
+  return { title, ...inputDetail(toolCall.rawInput) };
+};
+
+/**
+ * The fields shell tools use across ACP agents: fx's (`action`, `profile`, `runner`…), agy 1.6.3's
+ * (`CommandLine`, `Cwd`…) and the common spellings. Cursor sends only `command`.
+ */
+const commandFields = (directories: ReadonlyArray<string>): CommandFields =>
+  new Map([
+    ...["dangerouslyDisableSandbox", "BypassSandbox"].map(
+      (key) => [key, flag(CommandNote.sandboxOff)] as const
+    ),
+    ...["run_in_background", "is_background", "background"].map(
+      (key) => [key, flag(CommandNote.background)] as const
+    ),
+    ...["cwd", "Cwd", "workdir"].map((key) => [key, directory(directories)] as const),
+    ["action", only("run")],
+    ["profile", only("user")],
+    ["runner", only("local")],
+    ...[
+      "command",
+      "CommandLine",
+      "description",
+      "toolSummary",
+      "timeout",
+      "timeout_ms",
+      "yield_time_ms",
+      "WaitMsBeforeAsync",
+    ].map((key) => [key, harmless] as const),
+  ]);
+
+/** A preview whose detail says when it isn't the whole input. */
+const noted = ({ title, detail, textWhole }: ApprovalText): ApprovalText => ({
+  title,
+  ...notedDetail(textWhole === true ? [] : [CommandNote.notShown], detail),
+});
+
+/** What the request or the call's announcement asks for, and whether they name two commands. */
+const askedNotes = (
+  asked: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  directories: ReadonlyArray<string>
+) => {
+  const calls = [asked, ...(announced === undefined ? [] : [announced])];
+  const fields = commandFields(directories);
+
+  const notes = calls.flatMap(({ rawInput }) =>
+    rawInput === undefined || rawInput === null ? [] : commandNotes(rawInput, fields)
+  );
+
+  const commands = calls.flatMap((call) => P.shellCommand(call) ?? []);
+
+  return [...new Set([...notes, ...(new Set(commands).size > 1 ? [CommandNote.notShown] : [])])];
+};
+
+/** A command's preview, noting what its text leaves out of the request and its announcement. */
+const describeCommand = (
+  toolCall: P.ToolCallFields,
+  announced: P.ToolCallFields | undefined,
+  directories: ReadonlyArray<string>
+): ApprovalText => {
+  const input = toolCall.rawInput ?? announced?.rawInput ?? null;
+  const preview = describe(toolCall);
+
+  if (input === null) return noted({ ...preview, textWhole: true });
+  const notes = askedNotes(toolCall, announced, directories);
+  const { title, detail } = preview;
+
+  // With no `command`, the detail is the input itself, unless it was cut or names only paths, or
+  // the announcement held something else.
+  if (P.shellCommand({ ...toolCall, rawInput: input }) === null) {
+    const access = notes.filter((note) => note !== CommandNote.notShown);
+    const same = isDeepStrictEqual(announced?.rawInput ?? input, input);
+    const whole = same && preview.textWhole === true;
+    const left = whole ? access : [...access, CommandNote.notShown];
+
+    return { title, ...notedDetail(left, detail) };
+  }
+
+  const commandText = P.shellCommand(toolCall, true);
+
+  const text = { title, ...notedDetail(notes, detail) };
+
+  return commandText === null ? text : { ...text, commandText };
 };
 
 const selected = (option: P.PermissionOption | undefined): P.PermissionResponse =>
@@ -218,10 +326,15 @@ const agyGatewayRequest = (
   const tools = calls.filter((call) => !agyPreApprovedTarget(call.target));
 
   if (calls.length === 1)
-    return { gateway: true, tools, shown: { title, detail: inputDetail(calls[0].input) } };
+    return { gateway: true, tools, shown: { title, ...inputDetail(calls[0].input) } };
   const { detail, cutTools } = batchDetail(calls);
 
-  return { gateway: true, tools, cutTools, shown: { title, detail } };
+  return {
+    gateway: true,
+    tools,
+    cutTools,
+    shown: { title, detail, textWhole: cutTools.size === 0 },
+  };
 };
 
 const gatewayRequest = (
@@ -236,9 +349,23 @@ const gatewayRequest = (
   return {
     gateway,
     tools: identity === null ? null : [identity],
-    shown: identity === null ? null : { title: identity.name, detail: inputDetail(identity.input) },
+    shown: identity === null ? null : { title: identity.name, ...inputDetail(identity.input) },
   };
 };
+
+export interface AskingSession {
+  /** The MCP servers Polaris handed the session. */
+  readonly injected: ReadonlySet<string>;
+  readonly approvals: BrowserApprovals;
+  /** Its own directory, in each spelling the agent may report. */
+  readonly directories: ReadonlyArray<string>;
+}
+
+/** What a session in `cwd` starts with: nothing remembered. */
+export const approvalsIn = (cwd: string): Omit<AskingSession, "injected"> => ({
+  approvals: new BrowserApprovals(),
+  directories: sessionDirectories(cwd),
+});
 
 /** Resolve once, from the original request and the same call's announcement, before asking. */
 export const permissionPolicy = (
@@ -246,8 +373,7 @@ export const permissionPolicy = (
   mode: PermissionMode,
   params: P.RequestPermissionParams,
   announced: P.ToolCallFields | undefined,
-  injected: ReadonlySet<string>,
-  approvals: BrowserApprovals
+  { injected, approvals, directories }: AskingSession
 ) => {
   const { toolCall, options } = params;
   const request = gatewayRequest(harness, toolCall, announced, injected);
@@ -280,11 +406,19 @@ export const permissionPolicy = (
 
   return {
     once: automatic ? allowOnce(options) : null,
-    describe: () => ({
-      kind: approvalKind(kind),
-      // An inner tool's whole input: a `command` in it isn't the shell command `describe` shows.
-      ...(shown ?? describe(toolCall)),
-    }),
+    describe: (): ApprovalText & { readonly kind: ApprovalKind } => {
+      const asked = approvalKind(kind);
+
+      if (asked !== "command") return { kind: asked, ...(shown ?? describe(toolCall)) };
+
+      // An inner tool's input can also have a `command`; the gateway is not a shell call.
+      return {
+        kind: asked,
+        ...(gateway
+          ? noted(shown ?? describe(toolCall))
+          : describeCommand(toolCall, announced, directories)),
+      };
+    },
     resolve: (decision: ApprovalDecision) =>
       permissionResponse(options, gateway ? once(decision) : decision, gateway),
   };

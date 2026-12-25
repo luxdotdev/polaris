@@ -480,7 +480,7 @@ describe("V-368 S-250 reproduction: pairingVisibility and hostRecordsHeld", () =
 });
 
 describe("Surface family 1: history and sessions", () => {
-  test("confined Subagents and unfollowable chains cannot list, search, or read sibling or Lead history; Lead and Lead Subagent still can", async () => {
+  test("confined Subagents and unfollowable chains cannot list, search, or read sibling or Lead history; Lead and Lead Subagent list the pair and read only the Lead", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* EventStore;
@@ -536,19 +536,33 @@ describe("Surface family 1: history and sessions", () => {
 
           expect(listed.isError).not.toBe(true);
 
-          for (const [target, secret] of probes) {
-            expect(replyText(listed)).toContain(`- ${target} `);
+          // The running pair's session is listed with its state, its Turns held (V-403).
+          expect(replyText(listed)).toContain(`- ${TWO} · "Paired Sweep for SR" · claude · idle`);
+          expect(replyText(listed)).toContain(`- ${LEAD} `);
 
-            const searched = yield* call("search_history", { scope: "workspace", query: secret });
+          const held = yield* call("search_history", {
+            scope: "workspace",
+            query: SIBLING_TURN_SECRET,
+          });
 
-            expect(searched.isError).not.toBe(true);
-            expect(replyText(searched)).toContain(`- ${target} `);
+          expect(replyText(held)).toStartWith(`No matches for "${SIBLING_TURN_SECRET}"`);
+          expect(replyText(held)).toContain("their Turns open when SR settles");
 
-            const read = yield* call("read_history", { session: target });
+          const sibling = yield* call("read_history", { session: TWO });
 
-            expect(read.isError).not.toBe(true);
-            expect(replyText(read)).toContain(secret);
-          }
+          expect(sibling.isError).toBe(true);
+          expect(replyText(sibling)).toStartWith("E-SWEEP-INDEPENDENT");
+          expect(replyText(sibling)).not.toContain(SIBLING_TURN_SECRET);
+
+          const searched = yield* call("search_history", {
+            scope: "workspace",
+            query: LEAD_TURN_SECRET,
+          });
+
+          expect(replyText(searched)).toContain(`- ${LEAD} `);
+          expect(replyText(yield* call("read_history", { session: LEAD }))).toContain(
+            LEAD_TURN_SECRET
+          );
         }
       }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
     );
@@ -556,7 +570,7 @@ describe("Surface family 1: history and sessions", () => {
 });
 
 describe("Surface family 2: data query and describe on Daemon Sources", () => {
-  test("confined Subagents and unfollowable chains are refused Daemon Source query and describe; Lead and Lead Subagent still read", async () => {
+  test("confined Subagents and unfollowable chains and the Lead and its Subagent are refused Daemon Source query and describe while SR runs", async () => {
     const root = newTempDir("v368-data-", { short: true });
     const home = join(root, "home");
     const checkout = join(root, "checkout");
@@ -622,7 +636,7 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
 
               const data = sessionDataTools(store, sources, queries);
 
-              for (const [, caller] of CONFINED_CALLERS) {
+              for (const [, caller] of [...CONFINED_CALLERS, ...OPEN_CALLERS]) {
                 yield* send(caller, "Inspect daemon state");
                 const tools = dataTools(caller, { ...unavailableSessions, data });
 
@@ -647,27 +661,6 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
                   expect(replyText(result)).not.toContain(SIBLING_DB_SECRET);
                 }
               }
-
-              for (const [, caller] of OPEN_CALLERS) {
-                yield* send(caller, "Inspect daemon state");
-                const tools = dataTools(caller, { ...unavailableSessions, data });
-
-                const queried = yield* Effect.promise(() =>
-                  callTool(tools, "query", {
-                    source: "Daemon · state",
-                    sql: "SELECT body FROM findings",
-                  })
-                );
-
-                const described = yield* Effect.promise(() =>
-                  callTool(tools, "describe", { source: "Daemon · state", table: "findings" })
-                );
-
-                expect(queried.isError).not.toBe(true);
-                expect(replyText(queried)).toContain(SIBLING_DB_SECRET);
-                expect(described.isError).not.toBe(true);
-                expect(replyText(described)).toContain("body");
-              }
             }).pipe(Effect.provide(services));
           }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
         )
@@ -679,7 +672,7 @@ describe("Surface family 2: data query and describe on Daemon Sources", () => {
 });
 
 describe("Surface family 3: Self-Traces and daemon_logs / desktop_view", () => {
-  test("confined Subagents and unfollowable chains are refused Self-Traces, daemon_logs, and desktop_view; Lead and Lead Subagent still read", async () => {
+  test("confined Subagents and unfollowable chains are refused Self-Traces, daemon_logs, and desktop_view; Lead and Lead Subagent still read the first two", async () => {
     const layer = TraceSessions.layer.pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
     const traceStore = traceStoreWithSelfSpan(SIBLING_SPAN_NAME);
 
@@ -770,8 +763,10 @@ describe("Surface family 3: Self-Traces and daemon_logs / desktop_view", () => {
 
           const desktop = yield* Effect.promise(() => callTool(iTools, "desktop_view", {}));
 
-          expect(desktop.isError).not.toBe(true);
-          expect(replyText(desktop)).toContain(DESKTOP_MARKER);
+          // It can show a pair's Turns, so no agent reads it while SR runs (V-403).
+          expect(desktop.isError).toBe(true);
+          expect(replyText(desktop)).toContain("SR's paired Sweeps are running");
+          expect(replyText(desktop)).not.toContain(DESKTOP_MARKER);
           expect(traces.isError).not.toBe(true);
           expect(replyText(traces)).toContain(SIBLING_SPAN_NAME);
           expect(logs.isError).not.toBe(true);

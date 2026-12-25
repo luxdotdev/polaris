@@ -286,7 +286,7 @@ const askStep = (ref: Reference, taskId: TaskId, index: number): Step => {
       constellationId: CID,
       attemptId: AttemptId.make(attempt?.id ?? "missing"),
       question: new ConstellationQuestion({
-        id: `q-${index}`,
+        id: `q${index}`,
         to: index % 2 === 0 ? "user" : "lead",
         text: "Which base?",
         blocking: false,
@@ -404,6 +404,26 @@ const closeStep = (ref: Reference, op: number): Step => {
   };
 };
 
+/** Actions 6 and 7 exercise both owner and Lead authority over the same pause. */
+const pauseStep = (ref: Reference, op: number, change: "Pause" | "Resume"): Step => {
+  const asLead = op % 3 === 1;
+
+  return {
+    command: C.SetState.make({
+      constellationId: CID,
+      action: SetConstellationStateAction.cases[change].make({}),
+    }),
+    context: asLead
+      ? ctx({ binding: { kind: "session", sessionId: SessionId.make(ref.lead) } })
+      : ctx(),
+    allowed:
+      change === "Pause"
+        ? ref.state === "running" || (ref.state === "paused" && !asLead)
+        : ref.state === "planning" ||
+          (ref.state === "paused" && (!asLead || ref.pausedBy === "lead")),
+  };
+};
+
 const step = (ref: Reference, op: number, index: number): Step => {
   const taskId = choices[op % 3]!;
   const attempt = latest(ref, taskId);
@@ -443,15 +463,7 @@ const step = (ref: Reference, op: number, index: number): Step => {
 
   if (action === 5) return pastRevisionStep(ref, attempt, index, mutable);
 
-  if (action === 6)
-    return {
-      command: C.SetState.make({
-        constellationId: CID,
-        action: SetConstellationStateAction.cases.Pause.make({}),
-      }),
-      context: ctx(),
-      allowed: ref.state === "running",
-    };
+  if (action === 6) return pauseStep(ref, op, "Pause");
 
   if (action === 10) return parentEditStep(ref, index, mutable);
 
@@ -461,14 +473,7 @@ const step = (ref: Reference, op: number, index: number): Step => {
 
   if (action >= 8) return action === 11 ? blockStep(ref, op) : metadataStep(ref, op);
 
-  return {
-    command: C.SetState.make({
-      constellationId: CID,
-      action: SetConstellationStateAction.cases.Resume.make({}),
-    }),
-    context: ctx(),
-    allowed: ref.state === "planning" || ref.state === "paused",
-  };
+  return pauseStep(ref, op, "Resume");
 };
 
 let traceIndex = 0;
@@ -833,7 +838,7 @@ describe("the Navigator reference (ADR 0124) that D1, D3 and D4 fold their event
           item: NotificationItem.cases.Question.make({
             attemptId: AttemptId.make("a"),
             question: new ConstellationQuestion({
-              id: "q",
+              id: "q1",
               to: "user",
               text: "?",
               blocking: false,

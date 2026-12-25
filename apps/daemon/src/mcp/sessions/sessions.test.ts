@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { BackgroundTask, CommandId, DomainEvent, SessionId, TurnItem } from "@polaris/protocol";
+import {
+  BackgroundTask,
+  CommandId,
+  DomainEvent,
+  SessionId,
+  TurnId,
+  TurnItem,
+  TurnTrigger,
+} from "@polaris/protocol";
 import { Clock, Deferred, Effect, Fiber, Predicate, Queue } from "effect";
 import { TestClock } from "effect/testing";
 import { finish, send, session, signal, WORKER } from "../../constellation/delivery/testing.ts";
@@ -122,6 +130,130 @@ test("since pages back; turns bounds the count; an unknown session is null", asy
   expect(latest).toContain("Prompt: three");
   expect(latest).not.toContain("Prompt: two");
   expect(missing).toBeNull();
+});
+
+/** A Turn the Harness starts by itself after a background task reports. */
+const continued = Effect.fnUntraced(function* (id: string) {
+  yield* signal(WORKER, {
+    type: "harness.turnStarted",
+    turnId: TurnId.make(id),
+    prompt: "",
+    trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
+    at: "2026-01-01T00:00:00.000Z",
+  });
+});
+
+const headings = (text: string | null) =>
+  (text ?? "").split("\n").flatMap((line) => /^## Turn \d+( \(continued\))?/.exec(line)?.[0] ?? []);
+
+test("a transcript counts user Turns; the Turns the Harness started come with theirs", async () => {
+  const [latest, paged] = await run(
+    Effect.gen(function* () {
+      const store = yield* created;
+
+      for (const prompt of ["one", "two", "three"]) {
+        yield* send(WORKER, prompt);
+        yield* finish(WORKER);
+
+        if (prompt === "three") continue;
+
+        yield* continued(`${prompt}-a`);
+        yield* finish(WORKER);
+        yield* continued(`${prompt}-b`);
+        yield* finish(WORKER);
+      }
+
+      const tools = sessionTools(store);
+
+      return [
+        textOrNull(yield* tools.transcript(WORKER, WORKER, { turns: 2, since: null })),
+        textOrNull(yield* tools.transcript(WORKER, WORKER, { turns: 1, since: 1 })),
+      ] as const;
+    })
+  );
+
+  expect(headings(latest)).toEqual([
+    "## Turn 2",
+    "## Turn 2 (continued)",
+    "## Turn 2 (continued)",
+    "## Turn 3",
+  ]);
+  expect(latest).toContain("Prompt: two");
+  expect(headings(paged)).toEqual(["## Turn 1", "## Turn 1 (continued)", "## Turn 1 (continued)"]);
+});
+
+const countTranscriptRows = (store: EventStore["Service"], loaded: Array<number>) =>
+  sessionTools({
+    ...store,
+    readTurns: (options) =>
+      store
+        .readTurns(options)
+        .pipe(Effect.tap((rows) => Effect.sync(() => loaded.push(rows.length)))),
+  });
+
+test("latest and numbered one-Turn pages read only the requested rows of a 150-Turn history", async () => {
+  await run(
+    Effect.gen(function* () {
+      const store = yield* created;
+
+      for (let n = 1; n <= 150; n++) {
+        yield* send(WORKER, `prompt ${n}`);
+        yield* finish(WORKER);
+      }
+
+      const loaded: Array<number> = [];
+      const tools = countTranscriptRows(store, loaded);
+
+      for (const [since, number] of [
+        [null, 150],
+        [50, 50],
+      ] as const) {
+        const text = textOrNull(yield* tools.transcript(WORKER, WORKER, { turns: 1, since }));
+
+        expect(headings(text)).toEqual([`## Turn ${number}`]);
+        expect(text).toContain(`Prompt: prompt ${number}`);
+      }
+
+      expect(loaded).toEqual([1, 1]);
+    })
+  );
+});
+
+test("a user Turn with many continuations loads 41 rows and names the first one left out", async () => {
+  const loaded: Array<number> = [];
+
+  const text = await run(
+    Effect.gen(function* () {
+      const store = yield* created;
+      yield* send(WORKER, "one");
+      yield* finish(WORKER);
+
+      for (const n of Array.from({ length: 45 }, (_, i) => i)) {
+        yield* continued(`auto-${n}`);
+        yield* item(
+          WORKER,
+          TurnItem.cases.AssistantMessage.make({
+            id: `a-${n}`,
+            text: `report ${n}.`,
+            startedAt: null,
+          })
+        );
+        yield* finish(WORKER);
+      }
+
+      return textOrNull(
+        yield* countTranscriptRows(store, loaded).transcript(WORKER, WORKER, { turns: 1, since: 1 })
+      );
+    })
+  );
+
+  expect(loaded).toEqual([41]);
+  expect(text).toContain("Assistant: report 44.");
+  expect(text).toContain("Assistant: report 5.");
+  expect(text).not.toContain("Assistant: report 4.");
+  expect(text).toContain(
+    "## Turn 1 (continued) and earlier: left out (too long). Use read_history with turn auto-4."
+  );
 });
 
 test("a long transcript stays within its budget, newest Turn first to keep", async () => {

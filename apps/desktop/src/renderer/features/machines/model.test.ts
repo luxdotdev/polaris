@@ -13,6 +13,7 @@ import {
   outcomeNote,
 } from "./model.ts";
 import { setClientPlatform } from "../../../shared/platform.ts";
+import { daemon } from "./preview/fixtures.ts";
 
 const status = (patch: Partial<ConnectionStatusView> = {}): ConnectionStatusView => ({
   state: "connected",
@@ -139,6 +140,27 @@ describe("attention cards", () => {
       folded: false,
       fix: { action: "start-daemon" },
     });
+  });
+
+  test("a development build offers no Start or Upgrade for this Mac's daemon, only Retry (ENG-1077)", () => {
+    const local = {
+      kind: "local" as const,
+      key: "local",
+      alias: null,
+      label: "This Mac",
+      daemon: daemon({ managed: false }),
+    };
+
+    for (const status of [
+      attention("daemon-not-running", "log"),
+      attention("protocol-mismatch", "v", "daemon"),
+    ]) {
+      const model = attentionCard({ ...status, ...local });
+
+      expect(model).toMatchObject({ detail: status.status?.failure?.detail, secondary: null });
+      expect(model?.fix?.action).toBe("retry");
+      expect(model?.body).toContain("installed Polaris app");
+    }
   });
 
   test("a remote Host's stopped daemon reads in words; the bridge's raw line waits behind Details (ENG-1159)", () => {

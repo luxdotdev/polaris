@@ -20,6 +20,7 @@ import type { SessionRecord } from "../store/model.ts";
 import { type CheckpointedTurn, CommitRefused, committedTurnIds, rehearse } from "./commit.ts";
 import { splitPaths } from "./revert.ts";
 import { sharedReason } from "./shared.ts";
+import { type UserTurn, userTurnsOf } from "./userTurns.ts";
 
 type Store = EventStore["Service"];
 
@@ -30,6 +31,8 @@ export interface AcceptContext {
   readonly through: Turn;
   /** Not yet committed, through `through`, oldest first. */
   readonly range: ReadonlyArray<Turn>;
+  /** `range` by user Turn: what the plan lists and "one commit per turn" commits. */
+  readonly userTurns: ReadonlyArray<UserTurn>;
   readonly later: ReadonlyArray<Turn>;
 }
 
@@ -99,34 +102,50 @@ export const loadAccept = Effect.fn("accept.load")(function* (
     ...turns.filter((t) => committed.has(t.id)).map((t) => t.index)
   );
 
+  const range = turns.filter((t) => t.index > lastCommitted && t.index <= through.index);
+
   return {
     record,
     root,
     turns,
     through,
-    range: turns.filter((t) => t.index > lastCommitted && t.index <= through.index),
+    range,
+    userTurns: userTurnsOf(range, turns),
     later: turns.filter((t) => t.index > through.index),
   } satisfies AcceptContext;
 });
 
-/** Each Turn's checkpoint commits; refused when one has none (a Turn in flight, or no git then). */
-export const checkpointed = (root: string, turns: ReadonlyArray<Turn>) =>
+/** Each user Turn's checkpoint commits; refused when one has none (one in flight, or no git then). */
+export const checkpointed = (root: string, turns: ReadonlyArray<UserTurn>) =>
   readGit(root, async () => {
     const out: Array<CheckpointedTurn> = [];
 
     for (const turn of turns) {
-      const before = turn.checkpointBefore && (await resolveCommit(root, turn.checkpointBefore));
-      const after = turn.checkpointAfter && (await resolveCommit(root, turn.checkpointAfter));
+      const before = turn.before && (await resolveCommit(root, turn.before));
+      const after = turn.after && (await resolveCommit(root, turn.after));
 
       if (!before || !after) {
-        throw new CommitRefused(`Turn ${turn.index + 1} has no checkpoint to commit from`);
+        throw new CommitRefused(`Turn ${turn.number} has no checkpoint to commit from`);
       }
 
-      out.push({ turnId: turn.id, index: turn.index, before, after });
+      out.push({
+        turnIds: turn.turns.map(({ id }) => id),
+        number: turn.number,
+        before,
+        since: turn.since,
+        after,
+      });
     }
 
     return out;
   });
+
+/** The first and last Turn of a run of user Turns, and when its change starts. */
+const endsOf = (turns: ReadonlyArray<CheckpointedTurn>) => {
+  const ids = turns.flatMap(({ turnIds }) => turnIds);
+
+  return { firstTurnId: ids[0]!, lastTurnId: ids.at(-1)!, since: turns[0]?.since ?? null };
+};
 
 /** A run of Turns as one change: the session's own part when others worked in the checkout. */
 export const wholeChange = Effect.fn("accept.wholeChange")(function* (
@@ -140,7 +159,7 @@ export const wholeChange = Effect.fn("accept.wholeChange")(function* (
 
   const own = yield* attributeTurns(
     store,
-    { sessionId: record.session.id, firstTurnId: first.turnId, lastTurnId: last.turnId },
+    { sessionId: record.session.id, ...endsOf([first, last]) },
     Effect.succeed({ root, before: first.before, after: last.after })
   ).pipe(Effect.mapError(acceptFailure(root)));
 
@@ -157,11 +176,11 @@ export const ownTurns = Effect.fn("accept.ownTurns")(function* (store: Store, ct
   const sessionId = ctx.record.session.id;
   const shared = new Map<string, ReadonlyArray<ChangedBy>>();
 
-  const turns = yield* Effect.forEach(yield* checkpointed(root, ctx.range), (turn) =>
+  const turns = yield* Effect.forEach(yield* checkpointed(root, ctx.userTurns), (turn) =>
     Effect.gen(function* () {
       const own = yield* attributeTurns(
         store,
-        { sessionId, firstTurnId: turn.turnId, lastTurnId: turn.turnId },
+        { sessionId, ...endsOf([turn]) },
         Effect.succeed({ root, before: turn.before, after: turn.after })
       ).pipe(Effect.mapError(acceptFailure(root)));
 

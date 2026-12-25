@@ -216,3 +216,74 @@ test.skipIf(!databaseUrl("postgres"))(
   },
   60_000
 );
+
+test.skipIf(!databaseUrl("mysql"))(
+  "mysql: a write can't copy a view's columns under other names, however it reads the view (V-521)",
+  async () => {
+    const { admin, name: t, write, close } = writeFixture("mysql");
+
+    try {
+      await admin.unsafe(`CREATE TABLE ${t}(id int PRIMARY KEY, v int) ENGINE=InnoDB`);
+      await admin.unsafe(`CREATE TABLE ${t}_from(id int PRIMARY KEY, v int) ENGINE=InnoDB`);
+      await admin.unsafe(`INSERT INTO ${t}_from VALUES (1, 2)`);
+      await admin.unsafe(`CREATE VIEW ${t}_view AS SELECT id, v FROM ${t}_from`);
+
+      for (const read of [
+        `SELECT * FROM ${t}_view`,
+        `TABLE ${t}_view`,
+        `(TABLE ${t}_view)`,
+        `SELECT 1, (TABLE ${t}_view)`,
+        `SELECT * FROM (${t}_view)`,
+        `SELECT * FROM ((${t}_view))`,
+        `SELECT * FROM (SELECT * FROM (${t}_view)) x`,
+      ])
+        await Promise.resolve(
+          expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toMatchObject({
+            message: "Every table touched by a write or its triggers must use InnoDB.",
+          })
+        );
+
+      for (const read of [
+        `SELECT v.* FROM ${t}_from f STRAIGHT_JOIN ${t}_view v`,
+        `SELECT * FROM {oj ${t}_view}`,
+        `SELECT v.* FROM (${t}_from f, ${t}_view v)`,
+        `SELECT v.* FROM ((${t}_from f, ${t}_view v))`,
+        `SELECT v.* FROM ((SELECT 1) x, ${t}_view v)`,
+        `SELECT v.* FROM ((${t}_from f), ${t}_view v)`,
+        `SELECT v.* FROM ${t}_from f USE INDEX FOR GROUP BY (PRIMARY), ${t}_view v`,
+      ])
+        await Promise.resolve(
+          expect(write(`INSERT INTO ${t} ${read}`), read).rejects.toThrow("cannot be")
+        );
+
+      expect(
+        await write(`INSERT INTO ${t} SELECT * FROM (SELECT * FROM (${t}_from)) x`)
+      ).toMatchObject({
+        affected: 1,
+      });
+      expect(await write(`INSERT INTO ${t} TABLE ${t}_from`)).toMatchObject({ affected: 1 });
+
+      for (const [body, refused] of [
+        [`UPDATE ${t}_from f, ${t}_view v SET f.v = v.v`, true],
+        [`UPDATE (${t}_from f, ${t}_view v) SET f.v = v.v`, true],
+        [`DELETE FROM ${t}_from USING ${t}_view AS ${t}_from`, true],
+        [`UPDATE ${t}_from SET id = 1, v = 3`, false],
+        [`DELETE f FROM ${t}_from f JOIN ${t}_from g USING (id)`, false],
+      ] as const) {
+        await admin.unsafe(`CREATE TRIGGER ${t}_trg AFTER INSERT ON ${t} FOR EACH ROW ${body}`);
+        const result = expect(write(`INSERT INTO ${t} VALUES (1, 1)`), body);
+
+        await Promise.resolve(
+          refused
+            ? result.rejects.toThrow("cannot be previewed")
+            : result.resolves.toMatchObject({ note: "Not previewed: this table has triggers" })
+        );
+        await admin.unsafe(`DROP TRIGGER ${t}_trg`);
+      }
+    } finally {
+      await admin.unsafe(`DROP VIEW IF EXISTS ${t}_view`);
+      await admin.unsafe(`DROP TABLE IF EXISTS ${t}, ${t}_from`);
+      await close();
+    }
+  }
+);

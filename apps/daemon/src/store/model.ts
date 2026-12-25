@@ -21,7 +21,7 @@ import {
   type QueuedTurn,
   DomainEvent,
   type EventEnvelope,
-  harnessTriggered,
+  continuesUserTurn,
   type RequestId,
   type ReviewCheckout,
   type ReviewCheckoutId,
@@ -312,7 +312,7 @@ const recordTurn =
           ? userTurnAfter(r.session.currentUserTurn, {
               id: turn.id,
               startedAt: turn.startedAt,
-              harnessStarted: harnessTriggered(turn.trigger) || turn.idleCompaction === true,
+              continued: continuesUserTurn(turn),
             })
           : null;
 
@@ -584,6 +584,8 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   },
   SessionStartLimitChanged: (event) => (fold) =>
     updateSession(fold, event.sessionId, () => ({ session: { startLimit: event.limit } })),
+  // Data Source access is projected into data.sqlite (`data/approvalStore.ts`).
+  DataAccessRevoked: () => (fold) => fold.model,
   HostSessionStartLimitChanged:
     (event) =>
     ({ model }) => ({ ...model, sessionStartLimit: event.limit }),

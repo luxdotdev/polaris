@@ -20,14 +20,16 @@
     ]
   },
   "share-an-agent-session": {
-    "hash": "675877a765507579",
+    "hash": "5383aca188ede005",
     "questions": [
-      "invite someone to my session",
-      "share by github username",
-      "how long does a share last",
-      "revoke a teammate's access",
-      "renew sharing",
-      "share expires"
+      "let a coworker into my chat with the agent",
+      "invite someone by github username",
+      "can i give someone access that only lets them comment",
+      "how do i kick someone out of my session",
+      "my teammate can't get in anymore, did their access expire",
+      "make a collaborator read and comment only instead of sending prompts",
+      "how long can another person stay in my conversation",
+      "why didn't my coworker's queued message run after i changed their permissions"
     ]
   },
   "roles-contributor-and-commenter": {
@@ -62,12 +64,14 @@
     ]
   },
   "read-the-share-log": {
-    "hash": "57e1604913099f94",
+    "hash": "8144680a0ae55c66",
     "questions": [
-      "who joined my shared session",
-      "audit who accessed my share",
-      "history of invites and revocations",
-      "new device joined share"
+      "see who joined my session and when",
+      "why was my teammate's laptop blocked from joining",
+      "history of who had access to my conversation",
+      "who changed this person's permissions",
+      "can i check if someone connected from a new computer",
+      "find out who removed a collaborator"
     ]
   },
   "shared-sessions-on-the-mobile-app": {

@@ -109,14 +109,21 @@ const awaitTarget = (targets: TargetRegistry, child: Pick<Bun.Subprocess, "pid" 
     (target) => target !== null
   ).then((target) => target!);
 
-const launchTarget = async (root: string, targets: TargetRegistry, flags: string[] = []) => {
+const launchTarget = async (
+  root: string,
+  targets: TargetRegistry,
+  flags: string[] = [],
+  args: string[] = []
+) => {
   const state = join(root, "state.json");
   const script = join(root, "target.cjs");
   const preload = join(root, "worker-observer.cjs");
   await Promise.all([writeFile(script, program), writeFile(preload, workerObserver)]);
   const env = { ...process.env, ...(await targets.environment(TEST_SESSION)) };
 
-  const child = Bun.spawn([Bun.which("node")!, "--require", preload, ...flags, script, state], {
+  const argv = [Bun.which("node")!, "--require", preload, ...flags, script, state, ...args];
+
+  const child = Bun.spawn(argv, {
     env,
     stdout: "ignore",
     stderr: "ignore",
@@ -208,7 +215,7 @@ native(
   () =>
     withProfiles(async ({ root, runtime, targets }) => {
       await runtime.runPromise(commit([DomainEvent.cases.TurnStarted.make({ turn: turn(0) })]));
-      const node = await launchTarget(root, targets);
+      const node = await launchTarget(root, targets, [], ["TOKEN=correct\nhorse staple"]);
       const abort = new AbortController();
       const open = spyOn(targets, "open");
 
@@ -231,6 +238,7 @@ native(
           const request = await pendingAttach(runtime, node.child.pid, abort.signal);
           expect(request.detail).toContain("without opening a network port");
           expect(request.profileAttach).toMatchObject({ pid: node.child.pid, seconds: 1 });
+          expect(request.textExact).toBe(false);
           expect(before.url).toBeNull();
           expect(open).not.toHaveBeenCalled();
           await respondToAttach(
@@ -248,6 +256,7 @@ native(
             status: "completed",
             pid: node.child.pid,
           });
+          expect(profile.command).toEndWith(" 'TOKEN=[redacted]'");
 
           const detail = await runtime.runPromise(
             Effect.flatMap(Profiles, (p) => p.get(TEST_SESSION, profile.id))

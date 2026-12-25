@@ -133,8 +133,8 @@ export const subscribeDirectoryChanges = (directory: string, changed: (path: str
 
 /** Identity and change times; never throws, so a failed stat compares as its error code. */
 const statKey = (path: string): Promise<string> =>
-  stat(path).then(
-    (s) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`,
+  stat(path, { bigint: true }).then(
+    (s) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`,
     (cause: unknown) => `error:${toFsFailure(path, cause).code}`
   );
 

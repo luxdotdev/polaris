@@ -20,7 +20,13 @@ import {
 } from "./drill.ts";
 import { type DrillView, useDrill, useTaskOpener } from "./hooks.ts";
 import { drillTargetOf, type PromptAction, type PromptKey, promptKey } from "./keys.ts";
-import { canGoBack, drillGone, type PromptEvent, type PromptState } from "./state.ts";
+import {
+  canGoBack,
+  type DrillKind,
+  drillGone,
+  type PromptEvent,
+  type PromptState,
+} from "./state.ts";
 
 export interface ControlContext {
   readonly prompt: PromptState;
@@ -31,6 +37,8 @@ export interface ControlContext {
   readonly dispatchFocus: Dispatch<FocusEvent>;
   readonly open: (row: Row, review: boolean) => void;
   readonly close: () => void;
+  /** Whether the session or Workspace drilled into is still in the store. */
+  readonly insideFound: boolean;
   /** ⌘↵ for the preview's primary action (Answer, Approve); true when it took the key. */
   readonly primary?: () => boolean;
 }
@@ -44,8 +52,8 @@ export interface FocusedTask {
 
 export interface Control {
   readonly drill: DrillView | null;
-  /** The drilled-into Constellation left: the list says so and no row takes ↵. */
-  readonly gone: boolean;
+  /** What was drilled into left: the list says so and no row takes ↵. */
+  readonly gone: DrillKind | null;
   /** The focus ids in key order: the drill-in's rows, or the list's. */
   readonly focusIds: ReadonlyArray<string>;
   readonly onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -115,10 +123,11 @@ const usePendingFocus = (ids: ReadonlyArray<string>, dispatchFocus: Dispatch<Foc
 export const useControl = (context: ControlContext): Control => {
   const { prompt, dispatchPrompt, rows, focusedId, dispatchFocus, open, close } = context;
   const drill = useDrill(prompt);
-  const gone = drillGone(prompt, drill !== null);
-  const opener = useTaskOpener(prompt.drill, close);
-  const focusIds = gone ? [] : (drill?.focusIds ?? rows.map((row) => row.id));
-  const stale = gone && prompt.drill !== null;
+  const lead = prompt.drill?.kind === "lead" ? prompt.drill : null;
+  const gone = drillGone(prompt, lead === null ? context.insideFound : drill !== null);
+  const opener = useTaskOpener(lead, close);
+  const focusIds = gone !== null ? [] : (drill?.focusIds ?? rows.map((row) => row.id));
+  const stale = gone !== null && prompt.drill !== null;
 
   useEffect(() => {
     if (stale) dispatchPrompt({ type: "gone" });
@@ -191,7 +200,7 @@ export const useControl = (context: ControlContext): Control => {
   const enter = (mod: boolean) => {
     if (mod && context.primary?.() === true) return;
 
-    if (gone) return;
+    if (gone !== null) return;
 
     if (drill === null) {
       if (focusedRow !== null) open(focusedRow, mod);
@@ -252,11 +261,11 @@ export const useControl = (context: ControlContext): Control => {
   };
 
   const focusedTask =
-    prompt.drill === null || focusedDrill?.kind !== "task"
+    lead === null || focusedDrill?.kind !== "task"
       ? null
       : {
-          hostKey: prompt.drill.hostKey,
-          constellationId: prompt.drill.constellationId,
+          hostKey: lead.hostKey,
+          constellationId: lead.constellationId,
           taskId: focusedDrill.task.id,
         };
 
@@ -283,7 +292,7 @@ export const useControl = (context: ControlContext): Control => {
   });
 
   return {
-    drill: gone ? null : drill,
+    drill: gone === null ? drill : null,
     gone,
     focusIds,
     onKeyDown,

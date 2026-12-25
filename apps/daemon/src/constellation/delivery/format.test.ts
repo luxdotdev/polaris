@@ -98,7 +98,7 @@ test.each([{ by: "lead" }, { by: "user" }] as const)(
         constellationId: CID,
         attemptId: first.id,
         question: new ConstellationQuestion({
-          id: "base",
+          id: "q1",
           to: "lead",
           text: "Which base?",
           blocking: false,
@@ -115,7 +115,7 @@ test.each([{ by: "lead" }, { by: "user" }] as const)(
         constellationId: CID,
         action: AnswerAction.cases.Question.make({
           attemptId: first.id,
-          questionId: "base",
+          questionId: "q1",
           text: "Use main.",
         }),
       }),

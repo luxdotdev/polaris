@@ -6,6 +6,7 @@ import { dlopen } from "bun:ffi";
 import { ProfileError } from "@polaris/protocol";
 import { findExecutable } from "../../platform/executable.ts";
 import { libcPath } from "../../platform/index.ts";
+import { cutArgv } from "../redact.ts";
 
 export const attachError = (
   message: string,
@@ -21,7 +22,11 @@ export interface AttachTarget {
   readonly pid: number;
   readonly executable: string;
   readonly identity: string;
+  /** The argv as one line, at most 4096 characters of it. */
   readonly command: string;
+  /** False when `command` only counts some arguments. */
+  readonly whole: boolean;
+  readonly argv: ReadonlyArray<string>;
 }
 
 const darwin = () =>
@@ -125,12 +130,15 @@ export const inspectTarget = (pid: number, launchToken: string): AttachTarget =>
   if (/--(?:disable-sigusr1|experimental-permission|permission)\b/.test(options))
     throw attachError("This process opts out of inspector attach or restricts inspector access.");
   const file = statSync(facts.executable);
+  const { text: command, whole } = cutArgv(facts.argv, 4096);
 
   return {
     pid,
     executable: facts.executable,
     identity: `${pid}:${facts.start}:${file.dev}:${file.ino}`,
-    command: facts.argv.join(" ").slice(0, 4096),
+    command,
+    whole,
+    argv: facts.argv,
   };
 };
 

@@ -12,7 +12,13 @@ import {
   SessionId,
 } from "@polaris/protocol";
 import type { GraphCommand, RecordedCheck } from "../../engine/constellation.inputs.ts";
-import { acceptedEvidence, currentAttempt, startAttempt, weighReceipts } from "../attempts.ts";
+import {
+  acceptedEvidence,
+  currentAttempt,
+  finalAcceptRefusal,
+  startAttempt,
+  weighReceipts,
+} from "../attempts.ts";
 import type { GraphDecision } from "../decision.ts";
 import { acceptanceLoop } from "../loop/model.ts";
 
@@ -82,6 +88,17 @@ export const claimed = (d: GraphDecision, before: Attempt) => {
   );
 };
 
+/** The verdict is durable while the Claim is still in review and no replacement exists. */
+export const heldSendBack = (attempt: Attempt) =>
+  attempt.state === "review" &&
+  attempt.inspection?.state === "sent_back" &&
+  attempt.claim?.head === attempt.inspection.head
+    ? attempt.inspection
+    : null;
+
+export const continuingSendBack = (attempt: Attempt, command: GraphCommand<"Inspect">) =>
+  command.verdict === "send_back" && heldSendBack(attempt)?.reason === command.reason;
+
 /** The Attempt and pending Inspection a verdict names, when the binding is its Inspector. */
 const inspected = (d: GraphDecision, command: GraphCommand<"Inspect">) => {
   const stale = () =>
@@ -109,7 +126,11 @@ const inspected = (d: GraphDecision, command: GraphCommand<"Inspect">) => {
     return undefined;
   }
 
-  if (attempt === undefined || !inspecting(attempt) || attempt.claim?.head !== inspection.head) {
+  if (
+    attempt === undefined ||
+    (!inspecting(attempt) && !continuingSendBack(attempt, command)) ||
+    attempt.claim?.head !== inspection.head
+  ) {
     stale();
 
     return undefined;
@@ -153,7 +174,11 @@ const sendBack = (d: GraphDecision, attempt: Attempt, command: GraphCommand<"Ins
     return;
   }
 
-  const recorded = record(d, attempt, command, "sent_back");
+  const recorded = continuingSendBack(attempt, command)
+    ? attempt
+    : record(d, attempt, command, "sent_back");
+
+  if (d.record.graph.state === "paused") return;
 
   d.emit(
     ConstellationEvent.cases.AttemptRejected.make({
@@ -201,6 +226,9 @@ const grantedAccept = (d: GraphDecision, attempt: Attempt) => {
     return { refusal: "Polaris did not merge it" } as const;
 
   if (merge.refusal !== null) return { refusal: merge.refusal } as const;
+  const paused = finalAcceptRefusal(d.record.graph, attempt.taskId, d.ctx.binding);
+
+  if (paused !== null) return { refusal: paused.message } as const;
 
   return weigh(d.record.graph, attempt, d.ctx.recordedChecks);
 };

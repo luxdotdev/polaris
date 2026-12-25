@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import type { GitHubFake } from "./githubFake/index.ts";
+import { openPullByUrl } from "./openPull.ts";
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync(
@@ -76,17 +77,7 @@ const refresh = (page: Page) =>
     if (!r.ok) throw new Error(r.error.code + ": " + r.error.message);
   })`);
 
-/** Review → #42: from the pull request list, or from the queue when a subject is open. */
-const openPull = async (page: Page) => {
-  await page.getByRole("radio", { name: /^Review/ }).click();
-
-  const row = page.locator('[data-testid="pull-row"][data-pull="PR_kwDOacme42"]');
-  // Once reviewed (findingsFlow submits one), #42 leaves "Review requested" for a compact group.
-  const queued = page.locator('[data-testid="review-queue-row"][data-row="PR_kwDOacme42"]');
-
-  await row.or(queued).first().click();
-  await page.getByTestId("pull-review-title").waitFor();
-};
+const openPull = (page: Page) => openPullByUrl(page, "acme/widgets", 42);
 
 const removeFromMenu = async (page: Page) => {
   await openMenu(page);
@@ -212,16 +203,7 @@ export const afterMerge = async ({
   step,
   shoot,
 }: Pick<CheckoutFlowInput, "page" | "step" | "shoot">) => {
-  // Merged, #42 has left the open list: by URL, as anyone would reach it.
-  await page.getByRole("radio", { name: /^Review/ }).click();
-
-  const back = page.getByRole("button", { name: "Pull requests" });
-
-  if ((await back.count()) > 0) await back.click();
-  await page.getByTestId("review-by-url").click();
-  await page.getByTestId("review-by-url-input").fill("https://github.com/acme/widgets/pull/42");
-  await page.keyboard.press("Enter");
-  await page.getByTestId("pull-review-title").waitFor();
+  await openPull(page);
 
   const merged = await chipIn(page, "removed", 90_000);
 
@@ -235,7 +217,6 @@ interface CloneFlowInput extends Pick<CheckoutFlowInput, "page" | "fake" | "step
   /** The local code host's root, which `git@github.com:` resolves to on the smoke Daemon. */
   readonly codeHostRoot: string;
   /** The smoke Daemon's `HOME`, whose git config gets that mapping. */
-  readonly userHome: string;
 }
 
 /** mona/dotfiles with pull request #7 at the code host; returns #7's head and base. */
@@ -264,21 +245,10 @@ const dotfilesAtCodeHost = (root: string) => {
  * "Clone on…": mona/dotfiles#7, which no Workspace holds, is cloned into ~/code on the local
  * Host, becomes a Workspace the PR list matches, and is checked out there.
  */
-export const cloneFlow = async ({
-  page,
-  fake,
-  codeHostRoot,
-  userHome,
-  step,
-  shoot,
-}: CloneFlowInput) => {
+export const cloneFlow = async ({ page, fake, codeHostRoot, step, shoot }: CloneFlowInput) => {
   const { head, base } = dotfilesAtCodeHost(codeHostRoot);
 
   setFakeHead(fake, 7, head, base, "mona/dotfiles");
-  writeFileSync(
-    join(userHome, ".gitconfig"),
-    `[url "${codeHostRoot}/"]\n\tinsteadOf = git@github.com:\n`
-  );
 
   await page.getByRole("radio", { name: /^Review/ }).click();
 

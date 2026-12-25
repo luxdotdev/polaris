@@ -24,7 +24,7 @@ import { DataApprovalRequired, type DataAgentContext } from "./approvalRequired.
 import { knownCredentials } from "./execution.ts";
 import { scrubLogText } from "./writeRedaction.ts";
 import { editStatements } from "./writeEdits.ts";
-import { queryError } from "./execution.ts";
+import { queryError } from "./queryError.ts";
 import { writeEffect, editsEffect, type WritePreview } from "./writeExecution.ts";
 
 type Context = (
@@ -51,7 +51,18 @@ export const sqliteReadOnly = (source?: Pick<DataSource, "foundIn">) =>
         fix: "Use query to read; make changes with your project's own tools.",
       });
 
+/** An older Client shows this scrubbed text, which may hide code; it says so when it does (V-556). */
+const sqlForOlderClients = (text: string, known: ReturnType<typeof knownCredentials>) => {
+  const scrubbed = scrubLogText(text, known);
+
+  return scrubbed === text
+    ? text
+    : `-- Part of this statement can't be shown in this version. Update Polaris to review it.\n${scrubbed}`;
+};
+
 const previewFacts = (preview: WritePreview) => ({
+  ...(preview.identity === undefined ? undefined : { identity: preview.identity }),
+  ...(preview.changes === undefined ? undefined : { changes: preview.changes }),
   ...(preview.redactedCells === undefined ? undefined : { redactedCells: preview.redactedCells }),
   ...(preview.databaseFilledColumns === undefined
     ? undefined
@@ -254,11 +265,11 @@ export const writeQueries = Effect.fnUntraced(function* (
               ? undefined
               : { requestHash: writeRequestHash(input) }),
             queryId: initial.id,
-            sql: scrubLogText(input.sql, known).slice(0, 32000),
+            sql: sqlForOlderClients(preview.statement?.text ?? "", known),
+            ...(preview.statement === undefined ? undefined : { statement: preview.statement }),
             reason: scrubLogText(input.reason, known).slice(0, 4000),
             params: preview.params ?? [],
             previewed: preview.previewed !== false,
-            ...(preview.identity === undefined ? undefined : { identity: preview.identity }),
             affected: preview.affected,
             columns: preview.columns,
             before: preview.before,
@@ -322,6 +333,7 @@ export const writeQueries = Effect.fnUntraced(function* (
             ? undefined
             : { expected: previous.request.dataWrite!.affected }),
           expectedIdentity: previous.request.dataWrite!.identity,
+          expectedChanges: previous.request.dataWrite!.changes,
         }).pipe(Effect.tapError((error) => approvals.writes.fail(approvalId, error)));
 
         const answer = new DataWriteResult({

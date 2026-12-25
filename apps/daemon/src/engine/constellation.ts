@@ -32,6 +32,7 @@ import { finalAccepted } from "../constellation/final.ts";
 import { plan, taskRef, validateProposedIds, validateQuestionId } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
+import { isOwnerBinding, userPauseRefusal } from "../constellation/userPause.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
 import {
   foldConstellation,
@@ -46,7 +47,7 @@ export const constellationMachine = createMachine({
   schemas: {
     events: {
       Dispatch: types<Record<string, never>>(),
-      Pause: types<Record<string, never>>(),
+      Pause: types<{ by: "lead" | "user" }>(),
       Resume: types<Record<string, never>>(),
       Complete: types<Record<string, never>>(),
       Archive: types<Record<string, never>>(),
@@ -75,6 +76,7 @@ export const constellationMachine = createMachine({
     },
     paused: {
       on: {
+        Pause: ({ event }) => (event.by === "user" ? {} : undefined),
         Resume: () => ({ target: "running" }),
         Complete: () => ({ target: "completed" }),
         Mutate: () => ({}),
@@ -187,7 +189,8 @@ const propose = (
 const askAsWorker = (d: GraphDecision, command: GraphCommand<"WorkerAsk">, attempt: Attempt) => {
   const question = withQuestionId(d.record, attempt.id, command.question);
 
-  if (!validateQuestionId(d, question.id)) return;
+  // Only an id the worker chose can break the rule: Polaris minted any other.
+  if (question === command.question && !validateQuestionId(d, question.id)) return;
 
   if (d.record.questions.has(questionKey(attempt.id, question.id)))
     d.reject(
@@ -296,14 +299,41 @@ const settle = (d: GraphDecision) => {
     complete(d);
 };
 
+/** Records who paused it, which decides who resumes it. */
+const pause = (d: GraphDecision) => {
+  const graph = d.record.graph;
+  const by = isOwnerBinding(d.ctx.binding) ? "user" : "lead";
+  const input = { type: "Pause", by } as const;
+  const state = constellationTransition(graph.state, input);
+
+  if (state === null) refuseLifecycle(d, input);
+  else if (state !== graph.state || by !== graph.pausedBy)
+    d.emit(ConstellationEvent.cases.ConstellationStateChanged.make({ ...d.fields(), state, by }));
+};
+
+/** Resume and Complete both end a pause: a session is refused the user's (V-413, V-520). */
+const endPause = (d: GraphDecision, end: () => void) => {
+  const refused = userPauseRefusal(d.record.graph, d.ctx.binding);
+
+  if (refused === null) end();
+  else d.reject(refused.code, refused.message, refused.fix);
+};
+
 const setState = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { _tag: "SetState" }>
 ) => {
+  if (d.ctx.binding.kind === "user" && !isOwnerBinding(d.ctx.binding))
+    return d.reject(
+      "E-AUTHORITY",
+      "A Teammate cannot change a Constellation's state",
+      "Ask the user to change its state from the Constellation view."
+    );
+
   SetConstellationStateAction.match(command.action, {
-    Pause: () => lifecycle(d, { type: "Pause" }),
-    Resume: () => lifecycle(d, { type: "Resume" }),
-    Complete: () => complete(d),
+    Pause: () => pause(d),
+    Resume: () => endPause(d, () => lifecycle(d, { type: "Resume" })),
+    Complete: () => endPause(d, () => complete(d)),
     Archive: () => {
       lifecycle(d, { type: "Archive" });
       cancelHandover(d);

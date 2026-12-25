@@ -403,6 +403,58 @@ test("signing out a lapsed session clears its cookie and revokes no one (ENG-149
   expect(await readSession(live, env, later, deps.store)).toEqual({ personId: "p_other_admin" });
 });
 
+test("V-220: signing out a lapsed session also ends every copy of its cookie, and no other", async () => {
+  const browser = setup();
+  const lapsed = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE) ?? "";
+  const other = valueOf(await signIn(browser, "p_other_admin"), SESSION_COOKIE);
+  const later = now + SESSION_TTL_S * 1000;
+  const lastDay = later + (SESSION_COOKIE_MAX_AGE_S - 1) * 1000;
+  const { store } = browser.instance();
+
+  const logout = () =>
+    signOut(
+      new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+        method: "POST",
+        headers: { origin: SITE_ORIGIN, cookie: `${SESSION_COOKIE}=${lapsed}` },
+      }),
+      browser.instance({ now: () => later })
+    );
+
+  expect(await lapsedSession(lapsed, env, lastDay, store)).toBe(true);
+  expect((await logout()).status).toBe(303);
+
+  // base64url ignores padding, so a copy can be spelled differently and still verify.
+  for (const copy of [lapsed, `${lapsed}=`]) {
+    expect(await lapsedSession(copy, env, later, store)).toBe(false);
+    expect(await lapsedSession(copy, env, lastDay, store)).toBe(false);
+  }
+
+  expect((await logout()).status).toBe(404);
+  expect(await lapsedSession(other, env, lastDay, store)).toBe(true);
+});
+
+test("a lapsed sign-out that can't be recorded says so and keeps the cookie", async () => {
+  const browser = setup();
+  const lapsed = valueOf(await signIn(browser, "p_admin"), SESSION_COOKIE);
+  const { store } = browser.instance();
+
+  if (store === null) throw new Error("Missing store");
+
+  const failed = await signOut(
+    new Request(`${SITE_ORIGIN}/telemetry/sign-out`, {
+      method: "POST",
+      headers: { origin: SITE_ORIGIN, cookie: `${SESSION_COOKIE}=${lapsed}` },
+    }),
+    browser.instance({
+      now: () => now + SESSION_TTL_S * 1000,
+      store: { ...store, retire: () => Promise.reject(new Error("down")) },
+    })
+  );
+
+  expect(failed.status).toBe(503);
+  expect(failed.headers.getSetCookie()).toEqual([]);
+});
+
 test("production without Redis fails closed, including on an outage", async () => {
   const browser = setup();
   const unconfigured = { ...env, KV_REST_API_TOKEN: undefined };
@@ -452,21 +504,31 @@ test("addresses in one IPv6 /64 share a source budget", async () => {
 test.each([
   ["IPv6 /48", (i: number) => `2001:db8:1:${i.toString(16)}::1`],
   ["IPv4 /24", (i: number) => `198.51.100.${i}`],
-])("one %s has a start budget of its own", async (_, address) => {
-  const { instance } = setup();
-  const vercel = { ...env, VERCEL: "1" };
+])("V-142: neighbours in the admin's %s can't refuse their sign-in", async (_, address) => {
+  const { instance, accounts } = setup();
 
-  const from = (ip: string) =>
-    start(undefined, instance({ env: vercel }), { "x-vercel-forwarded-for": ip });
+  // Eight neighbours each start as often as they may, then replay one callback until refused.
+  for (let i = 1; i <= 8; i++) {
+    const first = await start(address(i), instance());
 
-  for (let i = 1; i <= 12; i++) {
-    expect((await from(address(i))).status).toBe(i <= 10 ? 303 : 429);
+    while ((await start(address(i), instance())).status !== 429);
+    const location = first.headers.get("location");
+
+    if (location === null) continue;
+    const callback = accounts.approve(new URL(location), "p_member");
+    const request = () => callbackRequest(callback, valueOf(first, SIGN_IN_COOKIE));
+
+    while ((await finishSignIn(request(), address(i), instance())).status !== 429);
   }
 
-  expect((await from("2001:db8:2::1")).status).toBe(303);
+  const started = await start(address(100), instance());
+  expect(started.status).toBe(303);
+  const callback = accounts.approve(new URL(started.headers.get("location") ?? ""), "p_admin");
+  const request = callbackRequest(callback, valueOf(started, SIGN_IN_COOKIE));
+  expect((await finishSignIn(request, address(100), instance())).status).toBe(303);
 });
 
-/** One start and callback from its own IPv6 /48, so no source or network budget is shared. */
+/** One start and callback from its own IPv6 /48, so no source budget is shared. */
 async function signInFrom(browser: ReturnType<typeof setup>, network: number, personId: string) {
   const address = `2001:db8:${network.toString(16)}::1`;
   const started = await start(address, browser.instance());

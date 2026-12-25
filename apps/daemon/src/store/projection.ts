@@ -259,7 +259,10 @@ const subagentRow = (subagent: Subagent) =>
       })}`
   );
 
-/** The Comments `ids` of `sessionId` as the fold left them; `added` keeps their order on load. */
+/**
+ * The Comments `ids` of `sessionId` as the fold left them; `added` keeps their order on load. An
+ * id is its session's own (V-424): one another session's row already uses gets a random row key.
+ */
 const commentRows =
   (sessionId: SessionId, ids: ReadonlyArray<CommentId>): Projection =>
   ({ sql, after, envelope }) => {
@@ -270,13 +273,20 @@ const commentRows =
 
     return Effect.forEach(
       comments,
-      (comment) =>
-        sql`INSERT INTO comments ${sql.insert({
-          id: comment.id,
-          session_id: sessionId,
-          added: envelope.sequence,
-          data: CommentJson.encode(comment),
-        })} ON CONFLICT (id) DO UPDATE SET data = excluded.data`,
+      (comment) => {
+        const data = CommentJson.encode(comment);
+        const own = sql`session_id = ${sessionId} AND json_extract(data, '$.id') = ${comment.id}`;
+
+        return Effect.andThen(
+          sql`UPDATE comments SET data = ${data} WHERE ${own}`,
+          sql`INSERT INTO comments (id, session_id, added, data)
+            SELECT
+              CASE WHEN EXISTS (SELECT 1 FROM comments WHERE id = ${comment.id})
+                THEN lower(hex(randomblob(16))) ELSE ${comment.id} END,
+              ${sessionId}, ${envelope.sequence}, ${data}
+            WHERE NOT EXISTS (SELECT 1 FROM comments WHERE ${own})`
+        );
+      },
       { discard: true }
     );
   };
@@ -430,6 +440,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
         },
   SessionStartLimitChanged: (event) => sessionRow(event.sessionId),
   HostSessionStartLimitChanged: () => () => Effect.void,
+  DataAccessRevoked: () => () => Effect.void,
   SessionStateChanged: ({ sessionId, state }) =>
     sessionRow(sessionId, ({ sql }) =>
       state === "archived" ? retireSubagentReports(sql, sessionId) : Effect.void

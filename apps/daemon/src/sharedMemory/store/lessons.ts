@@ -11,6 +11,7 @@ import {
   SHARED_MEMORY_LIMITS,
   type SharedMemoryBrief,
   Timestamp,
+  visibleText,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -40,10 +41,17 @@ const decodeSummaries = Schema.decodeUnknownSync(Schema.Array(SummaryRow));
 
 const decodeLessons = Schema.decodeUnknownSync(Schema.Array(FullRow));
 
+/** An older lesson's text may hide characters; one with nothing else still needs a title and a body. */
+const shown = (stored: string) => {
+  const text = visibleText(stored);
+
+  return /\S/u.test(text) ? text : "(only hidden characters)";
+};
+
 const toSummary = (row: typeof SummaryRow.Type): LessonSummary => ({
   id: row.id,
   revision: row.revision,
-  title: row.title,
+  title: shown(row.title),
   scope:
     row.workspace_id === null
       ? LessonScope.cases.Host.make({})
@@ -58,7 +66,10 @@ const toSummary = (row: typeof SummaryRow.Type): LessonSummary => ({
   protection: row.protected === 1 ? "user-protected" : "ordinary",
 });
 
-const toLesson = (row: typeof FullRow.Type): Lesson => ({ ...toSummary(row), body: row.body });
+const toLesson = (row: typeof FullRow.Type): Lesson => ({
+  ...toSummary(row),
+  body: shown(row.body),
+});
 
 export const scopeToken = (workspaceId: WorkspaceId | null) =>
   workspaceId === null ? "host" : digest(["workspace", workspaceId]);
@@ -142,12 +153,13 @@ const briefHeading = "# MEMORY.md";
 const briefSection = (lesson: Lesson) =>
   `\n\n## ${lesson.title.trim().replace(/\s+/gu, " ")}\n\n${lesson.body}`;
 
+/** The user's own lessons come first, so agents' newer ones never push them out (V-56). */
 export const renderBrief = (db: Database, workspaceId: WorkspaceId | null): SharedMemoryBrief => {
   const recent = decodeLessons(
     db
       .query(`
     SELECT ${selectSummary}, l.body FROM lessons AS l WHERE ${visible}
-    ORDER BY l.updated_at DESC, l.seq DESC LIMIT ?
+    ORDER BY l.protected DESC, l.updated_at DESC, l.seq DESC LIMIT ?
   `)
       .all(workspaceId, SHARED_MEMORY_LIMITS.results)
   ).map(toLesson);

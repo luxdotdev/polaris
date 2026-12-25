@@ -115,7 +115,8 @@ the cards, each opening a sheet: the workspace's sessions with a Turn, then that
 Turns among its last 30, the latest picked (`forkSource.ts`, `useForkSource.ts`). Send makes the fork on the
 Model the chip shows, then sends the prompt, if any, as its first Turn; a prompt the Host refuses
 opens the fork with it in the composer, and one whose answer was lost waits in the fork's thread to be sent
-again under the same command id (`sendFork.ts`, `thread/handoff.ts`). The fork keeps its session's permission mode
+again under the same command id (`sendFork.ts`, `thread/handoff.ts`). That prompt is kept on the phone, with
+its command id, until its Turn shows, so an app restart doesn't lose it (`thread/unsentStore.ts`, ENG-1798). The fork keeps its session's permission mode
 and takes the Worktree ADR 0005 gives it, so neither choice shows. Drafts stay on
 the phone, one per Host and Workspace, until the send. Once started, the thread replaces the screen
 and the celestial rises into its header (MX-AS; `src/thread/Rise.tsx`). Plan first starts in `plan`
@@ -123,6 +124,11 @@ where the Host announces `session.plan-mode`, and sends `supervised` where it do
 (`permissionModeFor`, ENG-466). `scripts/newSession.test.ts` starts a real session on a test Daemon
 through the dev bridge. `-polarisDevNewSession <ao|aq|ar|as|away|signin|pending|failed>` (with `-polarisDevTheme`, and
 `-polarisDevSlowRise 10` to slow the rise) opens the states from fixtures in a development build.
+
+A draft is kept per Host and Workspace until the first send (`draftStore.ts`, SecureStore). The
+store's key is a hash of ids the Host picks, so each record holds the whole ids and one that differs
+isn't read (V-532). An earlier app's draft is text alone: the first place to open it takes it, and it
+is written back with that place's ids.
 
 ## Attach and the mic
 
@@ -144,7 +150,7 @@ pulling them in, rebuild the development client (`bun run --cwd apps/mobile ios`
 
 ## The constellation view
 
-`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event (a read has 10 s, doubling to 160 s for a Host that needs longer; while reads go unanswered the graph says "Updates delayed · Polaris keeps trying"); `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
+`src/constellation/` is Paper C2: `ConstellationScreen({ hostId, constellationId, onBack? })` follows `constellation.subscribe` and re-reads `constellation.status` on each event (a read has 10 s, doubling to 160 s for a Host that needs longer; while reads go unanswered the graph says "Updates delayed · Polaris keeps trying"; a first Snapshot 10 s late says "Still loading · {Host} is taking longer than usual"); `model.ts` folds it into the lead row, the task bar and the rail (finished groups fold; a parent task has no row of its own). Accept approves the claim (`constellation.review`) and then messages the lead; Send back only messages the lead, who sends it back (`verdict.ts`). `scripts/verdict.test.ts` checks both against a real Daemon over the dev bridge.
 
 ## Widgets
 
@@ -195,7 +201,10 @@ module `modules/polaris-live-activity` and `src/live/`.
 - **Answers.** Approve, Always here and Deny are `LiveAnswerIntent`s (`LiveActivityIntent`, Face ID
   first). iOS runs the module's copy in the app; it hands the answer to JS (`takeAnswers`), which
   sends it as a notification action's answer, with the same command id (`src/live/answer.ts`).
-  A question opens its agent session.
+  A command request uses the exact command the Harness supplied, with secrets redacted. The takeover
+  opens its agent session for questions, legacy requests with separate details, or command text
+  that is shortened or does not fit on one line (up to 72 characters). The app checks the exact
+  line against the Host's request before sending an answer (V-542).
 - **Looks.** The lock screen follows the app's theme (`Theme.swift`); the island is system black
   in Midnight's text colours. The celestials are generated: `bun scripts/liveCelestials.ts`.
 - **Checks.** `scripts/widgets.live.slow.test.ts` folds the app's slices with `LiveSlices.swift` and
@@ -321,7 +330,8 @@ folding never navigates and the focus stays put. `arrangement.ts` decides what i
   on its own Task with "led by {lead}" back to the Lead. Changes is `ContextPane`, which follows
   the step, file or finding tapped in the thread (`onFocus`/`focusedKey`); Review holds the
   latest ended turn's review in the pane (`output/OutputReview.tsx`), following the Risk Summary the
-  Host already has for that turn (`turnSummary.ts`); only "Review turn" starts one. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
+  Host already has for that turn (`turnSummary.ts`, by `review.turn-summary` where the Host has it, so another agent session ending
+  on the same commit doesn't hide it); only "Review turn" starts one. `-polarisDevOutput lead|worker` shows a synthetic constellation there.
 - A constellation is its Lead's thread (MR-2a): once its screen names the Lead's agent session
   (`useLeadThread`), `frontOf` arranges it as that thread, with its Output or as the laptop.
 - Any other screen unfolded keeps the first pane (`aside`).
@@ -356,7 +366,16 @@ opaquely; the Notification Service Extension opens it.
   Host as its connection comes live (`devices.registerPush`, again after a reconnect), and answers.
   The `approval` category has Approve, Always here and Deny; each needs Face ID or the passcode and
   doesn't open the app. The answer is a RespondToApproval with a command id per request, sent
-  once the Host's connection is live, within a background task (about 30 s). `usePushLinks`
+  once the Host's connection is live, within a background task (about 30 s). The app first
+  reads the request from its session and answers only when the notification showed that request
+  in full (`confirmRequest`, shared with the Live Activity; V-531, V-542), since any linked Host
+  can seal a push naming another's. The body uses the Harness's redacted command when known, or
+  the whole title and detail otherwise. Command approvals need the whole body in at most 300
+  characters and six lines, without hidden control or format characters. Approve names the scope
+  an Origin Approval needs (older Daemons deny a write without it). On a mismatch, a secret or a
+  question, or when the Host can't be read, nothing is sent,
+  for Deny too, and a notice opens the session.
+  `usePushLinks`
   (in `Shell`) opens what a tap points at: the constellation for one about a constellation
   (`constellationId` in `userInfo.polaris`), else the session.
 - This iPhone's switches ride on each registration, and a change registers again (ENG-561):

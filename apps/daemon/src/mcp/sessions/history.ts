@@ -4,7 +4,13 @@
  */
 import { type AgentSession, type SessionId, type Turn, TurnId, TurnItem } from "@polaris/protocol";
 import { Data, Effect, Match } from "effect";
-import { type PairingVisibility, pairingVisibility } from "../../constellation/sweeps/index.ts";
+import {
+  type PairingVisibility,
+  pairingVisibility,
+  type TranscriptHold,
+  transcriptHold,
+  withoutWords,
+} from "../../constellation/sweeps/index.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
 import type { ServiceError } from "../../services.ts";
@@ -20,7 +26,7 @@ export type HistoryOutcome = Data.TaggedEnum<{
   NoCaller: Record<never, never>;
   NotFound: { readonly reference: string };
   Ambiguous: { readonly reference: string; readonly candidates: ReadonlyArray<AgentSession> };
-  /** A session the caller may not read while `review`'s paired Sweeps run (`pairingVisibility`). */
+  /** A session the caller may not read while `review`'s paired Sweeps run (`transcriptHold`). */
   Withheld: { readonly reference: string; readonly review: string };
 }>;
 
@@ -159,8 +165,17 @@ const byRecent = (a: AgentSession, b: AgentSession) => b.updatedAt.localeCompare
 interface Reader {
   readonly session: AgentSession;
   readonly visibility: PairingVisibility;
+  /** Whose Turns it may not read; a non-pair still lists those sessions with their state. */
+  readonly holds: TranscriptHold;
   readonly privacy: SessionReadAccess;
 }
+
+/** The session as the reader is shown it: a held one under no title its Turns gave it (V-403). */
+const shownTo = (reader: Reader, session: AgentSession) => {
+  const reviews = reader.holds(session.id);
+
+  return reviews === null ? session : withoutWords(session, reviews);
+};
 
 /** The sessions a scope covers that the reader may read, most recently updated first. */
 const inScope = (model: ReadModel, reader: Reader, scope: Exclude<HistoryScope, "session">) =>
@@ -169,29 +184,28 @@ const inScope = (model: ReadModel, reader: Reader, scope: Exclude<HistoryScope, 
       (scope === "host" || session.workspaceId === reader.session.workspaceId) &&
       !reader.privacy.hides(session.id) &&
       !reader.visibility.hidesSession(session.id)
-        ? [session]
+        ? [shownTo(reader, session)]
         : []
     )
     .sort(byRecent);
 
-/** The session, unless the reader's sibling pairs' work could be read from it. */
-const readable = (reader: Reader, session: AgentSession, reference: string) =>
-  reader.visibility.hidesSession(session.id)
-    ? Effect.fail(
-        new Unresolved({
-          outcome: HistoryOutcome.Withheld({
-            reference,
-            review: reader.visibility.sides.map((side) => side.review).join(", "),
-          }),
-        })
-      )
-    : Effect.succeed(session);
+/** The session, unless a running pair's work could be read from it. */
+const readable = (reader: Reader, session: AgentSession, reference: string) => {
+  const review = reader.holds(session.id);
+
+  return review === null
+    ? Effect.succeed(session)
+    : Effect.fail(new Unresolved({ outcome: HistoryOutcome.Withheld({ reference, review }) }));
+};
 
 /** An id without its `session_`/`ses_` kind, so a prefix compares where ids differ. */
 const bareId = (id: string) => id.replace(/^(?:session_|ses_)/, "");
 
-/** The sessions a prefix or a title names: the id prefix first, then the exact title. */
-const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
+/**
+ * The sessions a prefix or a title names: the id prefix first, then the exact title as `reader`
+ * is shown it. A held session's own title answers as an unknown one does (V-522).
+ */
+const named = (reader: Reader, sessions: ReadonlyArray<AgentSession>, reference: string) => {
   const lower = reference.toLowerCase();
   const prefix = bareId(reference);
 
@@ -202,7 +216,11 @@ const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
 
   return prefixed.length > 0
     ? prefixed
-    : sessions.filter((session) => session.title.toLowerCase() === lower);
+    : sessions.filter(
+        (session) =>
+          !reader.visibility.hidesSession(session.id) &&
+          shownTo(reader, session).title.toLowerCase() === lower
+      );
 };
 
 /**
@@ -220,8 +238,8 @@ const resolveSession = (model: ReadModel, reader: Reader, reference: string | nu
 
   if (exact !== undefined) return readable(reader, exact, reference);
 
-  const every = named(sessions, reference);
-  const matches = every.filter((session) => !reader.visibility.hidesSession(session.id));
+  const every = named(reader, sessions, reference);
+  const matches = every.filter((session) => reader.holds(session.id) === null);
   const [only] = matches;
 
   if (matches.length === 1 && only !== undefined) return Effect.succeed(only);
@@ -297,7 +315,7 @@ const hitLine = (hit: HistoryHit, scope: HistoryScope) => {
   return `- ${where}Turn ${hit.turn} · ${hit.at} · ${hit.source}: ${hit.snippet}`;
 };
 
-const searchText = (options: SearchOptions, scan: Scan) => {
+const searchText = (options: SearchOptions, scan: Scan, held: ReadonlyArray<string>) => {
   const hits = scan.hits.slice(0, options.limit);
   const stopped = scan.turns >= SEARCH_TURN_BUDGET;
 
@@ -311,6 +329,11 @@ const searchText = (options: SearchOptions, scan: Scan) => {
           `Stopped after ${SEARCH_TURN_BUDGET} Turns; older ones weren't searched. Narrow with session or more words.`,
         ]
       : []),
+    ...(held.length === 0
+      ? []
+      : [
+          `${held.length} sessions of running paired Sweeps weren't searched; their Turns open when ${[...new Set(held)].join(", ")} settles.`,
+        ]),
   ].join("\n");
 };
 
@@ -321,10 +344,13 @@ const search = Effect.fnUntraced(function* (
 ) {
   const model = yield* store.model;
 
-  const targets =
+  const covered =
     options.scope === "session"
       ? [yield* resolveSession(model, reader, options.session)]
       : inScope(model, reader, options.scope);
+
+  const held = covered.flatMap((session) => reader.holds(session.id) ?? []);
+  const targets = covered.filter((session) => reader.holds(session.id) === null);
 
   const terms = termsOf(options.query);
   const scan: Scan = { hits: [], turns: 0, sessions: 0 };
@@ -336,7 +362,7 @@ const search = Effect.fnUntraced(function* (
 
   for (const hit of scan.hits.slice(0, options.limit)) reader.privacy.copies(hit.session.id);
 
-  return HistoryOutcome.Text({ text: searchText(options, scan) });
+  return HistoryOutcome.Text({ text: searchText(options, scan, held) });
 });
 
 const list = Effect.fnUntraced(function* (
@@ -383,7 +409,7 @@ const sessionsWithTurn = Effect.fnUntraced(function* (
 
   const ids = yield* store.readTurnIds(
     [...model.sessions.keys()].filter(
-      (id) => !reader.privacy.hides(id) && !reader.visibility.hidesSession(id)
+      (id) => !reader.privacy.hides(id) && reader.holds(id) === null
     )
   );
 
@@ -501,9 +527,10 @@ const asCaller =
 
       // A pair's worker of running paired Sweeps reads its own pair's sessions only (ENG-1102).
       const visibility = pairingVisibility(model, callerId);
+      const holds = transcriptHold(model, visibility, callerId);
 
       return yield* readWithSessionPrivacy(store, callerId, (privacy) =>
-        run(store, { session, visibility, privacy }, options).pipe(
+        run(store, { session, visibility, holds, privacy }, options).pipe(
           Effect.catchTag("Unresolved", (error) => Effect.succeed(error.outcome))
         )
       );

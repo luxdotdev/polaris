@@ -8,7 +8,17 @@ import type { Page } from "playwright-core";
 
 const REPORT = "Bench subagent report: all clear.";
 
+/** A Subagent's card starts closed, its report inside: open the last completed one, then read it. */
 const reportShown = async (page: Page) => {
+  const head = page
+    .locator('[data-testid="subagent"][data-status="completed"]')
+    .last()
+    .getByTestId("subagent-head")
+    .locator("button[aria-expanded]");
+
+  await head.waitFor({ timeout: 15_000 });
+
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
   await page
     .locator('[data-testid="subagent"][data-status="completed"] [data-testid="subagent-report"]')
     .filter({ hasText: REPORT })

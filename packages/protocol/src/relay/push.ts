@@ -6,6 +6,7 @@
  */
 import { Option, Schema } from "effect";
 import { Base64Url } from "effect/encoding";
+import type { ApprovalRequest } from "../domain.ts";
 import { LinkedDeviceId } from "../ids.ts";
 import { ApnsToken, MAX_WAKE_PAYLOAD_CHARS, PushEnvironment, PushTicket } from "./wire.ts";
 
@@ -31,6 +32,9 @@ export const PushCategory = Schema.Literals([
 
 export type PushCategory = typeof PushCategory.Type;
 
+/** The most a notification's body holds. */
+export const MAX_PUSH_BODY_CHARS = 600;
+
 /** The plaintext inside a sealed push: what the notification shows and what its buttons answer. */
 export const PushMessage = Schema.Struct({
   v: Schema.Literal(1),
@@ -51,7 +55,7 @@ export const PushMessage = Schema.Struct({
   deviceId: Schema.optionalKey(LinkedDeviceId),
   title: Schema.String.check(Schema.isMaxLength(120)),
   subtitle: Schema.String.check(Schema.isMaxLength(160)),
-  body: Schema.String.check(Schema.isMaxLength(600)),
+  body: Schema.String.check(Schema.isMaxLength(MAX_PUSH_BODY_CHARS)),
   /** When the Host decided to send it (ISO 8601). */
   at: Schema.String,
   /** The Constellation a `notify` is about, so a tap opens it; null or absent otherwise. */
@@ -59,6 +63,85 @@ export const PushMessage = Schema.Struct({
 });
 
 export type PushMessage = typeof PushMessage.Type;
+
+/** `text` in at most `max` characters, ending in an ellipsis when cut. */
+export const cutPushText = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/** The parts of a request that decide what a notification says and whether it can answer. */
+export type Asked = Pick<
+  ApprovalRequest,
+  "kind" | "title" | "detail" | "commandText" | "textExact" | "dataSource" | "dataWrite" | "origin"
+>;
+
+/**
+ * Without an exact command, the request includes both pieces of its legacy display text. A data
+ * write's SQL and values stay in the app: a lock screen shows this, and only the app answers one.
+ */
+export const approvalText = ({
+  kind,
+  title,
+  detail,
+  commandText,
+  dataWrite,
+}: Pick<Asked, "kind" | "title" | "detail" | "commandText" | "dataWrite">): string => {
+  if (kind === "command" && commandText !== undefined) return commandText;
+
+  if (kind === "secret" || dataWrite !== undefined || detail === null || detail === title)
+    return title;
+
+  return `${title}\n${detail}`;
+};
+
+/** A Needs You push's body for `request`, before it is fitted to a wake. */
+export const needsYouBody = (request: Asked) =>
+  cutPushText(approvalText(request), MAX_PUSH_BODY_CHARS);
+
+/** Requests Polaris words itself, so nothing was redacted from them. */
+const POLARIS_KINDS: ReadonlySet<ApprovalRequest["kind"]> = new Set([
+  "app",
+  "headed-input",
+  "computer-use",
+]);
+
+const byPolaris = ({ kind, dataSource, origin }: Asked) =>
+  POLARIS_KINDS.has(kind) || dataSource !== undefined || origin !== undefined;
+
+/**
+ * Whether the request's text is all of what the answer decides (V-542, V-547, V-554). False opens
+ * the app: a question or a secret, a file change or a data write, whose content only the app
+ * shows, a command whose exact text isn't known, a tool or a grant whose text leaves some of it out,
+ * and text that redaction changed or may have.
+ */
+export const statesRequest = (request: Asked): boolean => {
+  if (request.dataWrite !== undefined) return false;
+
+  if (byPolaris(request)) return request.textExact !== false;
+
+  return (
+    (request.kind === "tool" ||
+      request.kind === "grant" ||
+      (request.kind === "command" && request.commandText !== undefined)) &&
+    request.textExact === true
+  );
+};
+
+/** Characters that can hide or reorder what the text says, and U+FFFD, which stands for a lost one. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+
+export const hasUnseen = (text: string) => UNSEEN.test(text);
+
+/** An expanded notification has more room than the takeover, but not for any text: a long one, or blank lines, would push the rest out of view. */
+const fitsBody = (body: string) => body.length <= 300 && body.split("\n").length <= 6;
+
+/** A cut body is only a preview, not a request the phone can answer (V-531, V-542). */
+export const showsRequest = (shown: string, request: Asked): boolean =>
+  shown !== "" &&
+  shown.length <= MAX_PUSH_BODY_CHARS &&
+  shown === approvalText(request) &&
+  statesRequest(request) &&
+  !hasUnseen(shown.replaceAll("\n", "")) &&
+  fitsBody(shown);
 
 export const encodePushMessage = Schema.encodeSync(Schema.fromJsonString(PushMessage));
 

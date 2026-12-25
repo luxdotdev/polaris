@@ -5,6 +5,7 @@ import { notificationLine } from "../delivery/format.ts";
 import { notificationSources, notificationState } from "../delivery/privateResults.ts";
 import { operatorRecipients } from "../heldMessages.ts";
 import { hasClaimText } from "../claimText.ts";
+import type { LeadNames } from "../loop/format.ts";
 import { statusOutline } from "../status.ts";
 import {
   allowsSources,
@@ -20,14 +21,15 @@ import {
 const queuedLine = (
   record: ConstellationRecord,
   notice: ConstellationNotification,
-  allow: WorkerText
+  allow: WorkerText,
+  constellations?: LeadNames["constellations"]
 ) => {
   const { id, item } = notice;
 
-  const line = notificationLine(record, notice);
+  const line = notificationLine(record, notice, constellations);
   const state = notificationState(record, item);
 
-  return `${id}: ${allowsSources(allow, notificationSources(record, notice), line !== state) ? line : state}`;
+  return `${id}: ${allowsSources(allow, notificationSources(record, notice, constellations), line !== state) ? line : state}`;
 };
 
 const gateLines = (record: ConstellationRecord, allow: WorkerText) =>
@@ -51,7 +53,8 @@ export const handoverHeader = (
   to: SessionId,
   summary: string,
   sessions: ReadonlyMap<SessionId, SessionRecord>,
-  allow: WorkerText = (_, hasText) => !hasText
+  allow: WorkerText = (_, hasText) => !hasText,
+  constellations?: LeadNames["constellations"]
 ) => {
   const { graph } = record;
   const source = (id: AttemptId) => attemptSource(graph.attempts, id);
@@ -59,7 +62,7 @@ export const handoverHeader = (
   return [
     `Polaris handover · ${constellationName(record, allow)} · revision ${graph.revision}`,
     `You are the new Lead (${to}), replacing ${graph.leadSessionId}. Existing workers continue their Attempts.`,
-    statusOutline(record, sessions, undefined, { workerText: allow }),
+    statusOutline(record, sessions, undefined, { workerText: allow, constellations }),
     ...gateLines(record, allow),
     "Claims awaiting review:",
     ...graph.attempts.flatMap((a) => {
@@ -83,7 +86,7 @@ export const handoverHeader = (
         `${attemptId}: ${JSON.stringify(allow(source(attemptId), question.text !== "") ? question : withheldQuestion(question))}`
     ),
     "Queued digest items (still queued):",
-    ...graph.pendingNotifications.map((n) => queuedLine(record, n, allow)),
+    ...graph.pendingNotifications.map((n) => queuedLine(record, n, allow, constellations)),
     "Every message in transit:",
     ...[...record.messages.values()].map((m) =>
       JSON.stringify({
