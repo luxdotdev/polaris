@@ -151,11 +151,12 @@ test("a secret given as a JSON list or map of its bytes is redacted (V-311)", ()
     bytes.flatMap((byte, at) => [String(at), byte]),
     bytes.flatMap((byte, at) => [at, byte.toString(16)]),
     bytes.map((byte, at) => (at % 2 === 0 ? byte : String(byte))),
+    bytes.map((byte) => ({ byte, text: String(byte) })),
   ];
 
   for (const listed of mixed) {
     const shown = JSON.stringify(redactDeep(listed, redaction.text));
-    expect(shown, JSON.stringify(listed)).not.toMatch(/\b(?:115|107|"6b"|"73")\b/);
+    expect(shown, JSON.stringify(listed)).not.toMatch(/\b(?:115|107|6b|73)\b/);
     expect(shown).toContain("[secret]");
   }
 

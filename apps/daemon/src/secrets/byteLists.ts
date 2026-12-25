@@ -67,7 +67,11 @@ const startsLine = (text: string, at: number, from: number) => {
   return before < 0 || text[before] === "\n";
 };
 
-const NEGATIVE = /(?:^|[\s,;:([{])-$/;
+const BEFORE_SIGN = /[\s,;:([{]/;
+
+/** Whether the `-` before a number at `start` is its sign, not a mark between two numbers. */
+const isNegative = (text: string, start: number) =>
+  text[start - 1] === "-" && (start === 1 || BEFORE_SIGN.test(text[start - 2]!));
 
 /** Every number in `text`, in order. */
 const numbersIn = (text: string): ReadonlyArray<NumberToken> => {
@@ -77,7 +81,7 @@ const numbersIn = (text: string): ReadonlyArray<NumberToken> => {
   for (const match of text.matchAll(NUMBER)) {
     const [whole, prefix, digits = ""] = match;
     const start = match.index;
-    const negative = NEGATIVE.test(text.slice(Math.max(0, start - 2), start));
+    const negative = isNegative(text, start);
 
     tokens.push({
       start: negative ? start - 1 : start,

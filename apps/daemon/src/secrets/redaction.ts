@@ -103,15 +103,16 @@ const numericIn = (value: Json, isNumeric: IsNumeric): ReadonlyArray<string> => 
 
 /** The kinds of number in `value` whose texts, one a line, still hold a secret. */
 const spelling = (value: Json, text: (s: string) => string): ReadonlyArray<IsNumeric> => {
-  const seen = new Set<string>();
+  // Numbers and their strings often read alike: worked out once, but true of each kind.
+  const known = new Map<string, boolean>();
 
   return NUMERIC.filter((isNumeric) => {
     const shown = numericIn(value, isNumeric).join("\n");
 
-    if (shown === "" || seen.has(shown)) return false;
-    seen.add(shown);
+    const spells = known.get(shown) ?? (shown !== "" && text(shown) !== shown);
+    known.set(shown, spells);
 
-    return text(shown) !== shown;
+    return spells;
   });
 };
 
