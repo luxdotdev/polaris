@@ -12,10 +12,10 @@ import { Option, Schema } from "effect";
 import { byteListRanges, byteListTails, byteText } from "../secrets/byteLists.ts";
 import { heldTail, redactDeep, textForms, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
-import { redactNamed, redactText, redactUrls, sensitive } from "../traces/redact.ts";
+import { redactNamed, redactText, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
 import { maskDecoded } from "./decodedRuns.ts";
-import { scrubBody, scrubPath, scrubPathAndQuery } from "./scrub.ts";
+import { scrubBody, scrubPathAndQuery } from "./scrub.ts";
 import {
   base64Forms,
   encodedForms,
@@ -144,7 +144,7 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
   return {
     text,
     truncatedBody,
-    url: (url) => redactUrls(scrubPath(text(url))),
+    url: (url) => scrubPathAndQuery(text(url)),
     path: (path) => scrubPathAndQuery(text(path)),
     headers: (headers) =>
       headers.map(({ name, value }) => ({

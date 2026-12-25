@@ -64,7 +64,7 @@ import {
   valueEnd,
 } from "./scan.ts";
 import { shellReader, type ShellReader } from "./shell.ts";
-import { opensQuotedValue, scrubUrl, urlToken, withoutEmptyValue } from "./urls.ts";
+import { hiddenIn, quotedRest, scrubUrl, urlToken, withoutEmptyValue } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
 
@@ -74,7 +74,7 @@ export { redactUrls } from "./urls.ts";
 const pem = /----[- ]BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?[- ]----/;
 
 const spacedLabel =
-  /(?:token|secret|auth_token|passwd|passphrase|password|otp|(?:api|access|secret|private|auth)[ _-]key|vault[ \t]{1,32}login|ENV[ \t]{1,32}NPM_TOKEN)(?=[\s(<：])/;
+  /(?:(?:api|access|secret|private|auth)[ _-]key|token|secret|auth_token|passwd|passphrase|password|otp|vault[ \t]{1,32}login|ENV[ \t]{1,32}NPM_TOKEN)(?=[\s(<：])/;
 
 // Rules that all start a word, so most characters are passed over with one test.
 const word = (...sources: ReadonlyArray<string>): string => String.raw`\b(?:${sources.join("|")})`;
@@ -288,6 +288,8 @@ type Scan = {
   readonly ahead: Range[];
   /** Where the last guessed range ends: a match before it is read all the same. */
   guessedEnd: number;
+  /** Where the last URL with quoted values ends: one inside it is read up to its first (V-259). */
+  quotedEnd: number;
   /** Where the rows of the last `INSERT` end. */
   rowsEnd: number;
   /** What stays hidden of a range that holds code of a command (V-547). */
@@ -344,7 +346,11 @@ const addAhead = ({ ahead }: Scan, ranges: ReadonlyArray<Range>) => {
 };
 
 /** The key a value stands under, and whether the value ends with its shell word. */
-type Named = { readonly key?: number; readonly word: boolean };
+type Named = {
+  readonly key?: number;
+  readonly word: boolean;
+  readonly url?: "last" | "inside";
+};
 
 // What is left of a value stands near the scan: only the few ranges before its last part move.
 const addValues = ({ ahead }: Scan, values: ReadonlyArray<Span>) => {
@@ -422,29 +428,13 @@ const catchUp = (text: string, index: number, scan: Scan): boolean => {
     if (range.guessed === true) scan.guessedEnd = range.end;
     const rest = { ...range, start: Math.max(range.start, scan.copied) };
 
-    redactRange(text, rest, scan, { word: false });
+    redactRange(text, rest, scan, {
+      word: false,
+      ...(range.url !== undefined && { url: range.url }),
+    });
   }
 
   return scan.copied > index && index >= scan.guessedEnd;
-};
-
-// What `scrubUrl` hid, by what it kept: the text between two markers is found again in the URL.
-const hiddenIn = (url: string, safeUrl: string): ReadonlyArray<Span> => {
-  const hidden: Span[] = [];
-  const kept = safeUrl.split(marker);
-  let at = kept[0]?.length ?? 0;
-
-  for (let index = 1; index < kept.length; index++) {
-    const part = kept[index] ?? "";
-    const last = index === kept.length - 1;
-    const next = last ? url.length - part.length : url.indexOf(part, at);
-
-    if (next < at) return [];
-    hidden.push({ start: at, end: next });
-    at = next + part.length;
-  }
-
-  return hidden;
 };
 
 const codeInUrl = /[;&|<>()$`]/;
@@ -467,7 +457,7 @@ const pushCode = (text: string, end: number, scan: Scan) => {
 
 /** Hide a URL's credentials around the code in them; false when none holds code (V-547). */
 const redactUrlCode = (text: string, start: number, url: string, safeUrl: string, scan: Scan) => {
-  const hidden = hiddenIn(url, safeUrl).map((span) => ({
+  const hidden = (hiddenIn(url, safeUrl) ?? [{ start: 0, end: url.length }]).map((span) => ({
     start: start + span.start,
     end: start + span.end,
   }));
@@ -512,10 +502,8 @@ const withoutQuotedPair = (text: string, start: number, url: string): string => 
 // A URL that starts in a guessed word: what it hides after the word goes ahead of the scan, which reads
 // the rest again, so code after the word stays visible (V-547).
 const redactRestOfUrl = (start: number, url: string, safeUrl: string, scan: Scan) => {
-  const hidden = hiddenIn(url, safeUrl);
-
   // Where it was hidden is unknown: all of the URL goes.
-  const rest = (hidden.length === 0 ? [{ start: 0, end: url.length }] : hidden)
+  const rest = (hiddenIn(url, safeUrl) ?? [{ start: 0, end: url.length }])
     .map((span) => ({ start: Math.max(start + span.start, scan.copied), end: start + span.end }))
     .filter((span) => span.end > span.start);
 
@@ -526,27 +514,35 @@ const redactRestOfUrl = (start: number, url: string, safeUrl: string, scan: Scan
 // An entity's quote is in the URL's match, but for its `;`.
 const quoteEntity = /&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27])$/i;
 
-// `https://h/?password='x'` and `https://h/Users(password='x')`: the URL's match ends before the quote.
-const quotedValue = (text: string, start: number, url: string): Range | undefined => {
+// `https://h/?password='x'` and `https://h/Users(name='x')?token=y`: the URL's match ends before the quote.
+const quotedAfter = (text: string, start: number, url: string, scan: Scan) => {
   const at = start + url.length;
   const quote = text.slice(at, at + openLength(text, at));
 
   // The quote that opened before the URL closes after it.
-  if (quote === "" || text.slice(Math.max(0, start - quote.length), start) === quote) return;
+  if (quote === "" || text.slice(Math.max(0, start - quote.length), start) === quote) return false;
+  const { hidden, end } = quotedRest(text, at, url, start < scan.quotedEnd);
 
-  if (!opensQuotedValue(url, text.charAt(at + quote.length))) return;
+  scan.quotedEnd = Math.max(scan.quotedEnd, end);
 
-  return credential(text, at, valueEnd(text, at, "word"));
+  addAhead(
+    scan,
+    hidden.map((span) => ({
+      ...(credential(text, span.start, span.end) ?? span),
+      guessed: true,
+      ...(span.start > at && { url: span.end === end ? ("last" as const) : ("inside" as const) }),
+    }))
+  );
+
+  return hidden[0]?.start === at;
 };
 
 const redactUrl = (text: string, match: RegExpExecArray, found: string, scan: Scan) => {
   const whole = found.replace(quoteEntity, "");
-  const quoted = quotedValue(text, match.index, whole);
-  const url = withoutQuotedPair(text, match.index, quoted === undefined ? found : whole);
-
-  if (quoted !== undefined) addAhead(scan, [quoted]);
+  const isHidden = quotedAfter(text, match.index, whole, scan);
+  const url = withoutQuotedPair(text, match.index, isHidden ? whole : found);
   const safe = scrubUrl(url);
-  const safeUrl = quoted === undefined ? safe : withoutEmptyValue(safe);
+  const safeUrl = isHidden ? withoutEmptyValue(safe) : safe;
 
   scan.tokens.pattern.lastIndex = match.index + url.length;
 
@@ -693,6 +689,7 @@ export const redactWith = (
     copied: 0,
     ahead: [],
     guessedEnd: 0,
+    quotedEnd: 0,
     rowsEnd: 0,
     shell: shellReader(text, command),
     command,

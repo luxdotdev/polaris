@@ -404,7 +404,7 @@ const nextUser = /[\w.-]{1,256}:/y;
 // `[2001:db8::7]` and `[fe80::1%en0]`: a colon after the first group tells it from `[12]` or `[abc]`.
 const ipv6 = String.raw`\[(?=[\da-fA-F]{0,4}:)[\da-fA-F:.]{2,45}(?:%[\w.~-]{1,64})?\]`;
 
-const port = String.raw`@(?:[\w-]+(?:\.[\w-]+)*|${ipv6})(?::\d|\/)`;
+const port = String.raw`@(?:[\w-]+(?:\.[\w-]+)*|${ipv6})(?::\d|:?\/)`;
 
 const userinfoHost = new RegExp(String.raw`[^\s@/?#:]{1,256}${port}`, "y");
 
@@ -442,13 +442,14 @@ const loginAhead = new RegExp(
 
 // The same where the password holds a `:` or an `@`.
 const markedAhead = new RegExp(
-  String.raw`(?=[^\s\d]{0,256}\d)(?=[^\sA-Za-z]{0,256}[A-Za-z])[^\s/?#"'\x60<>,;|(){}[\]]{6,256}${plainHost}`,
+  String.raw`(?=[^\s\d!$%^&*~+]{0,256}[\d!$%^&*~+])(?=[^\sA-Za-z]{0,256}[A-Za-z])[^\s/?#"'\x60<>,;|(){}[\]]{6,256}${plainHost}`,
   "y"
 );
 
-// A password without a letter: longer than a port, before an address or a name with a dot in it.
+// A password without a letter: longer than a port, before an address or a name with a dot in it. A `:` or
+// an `@` in it is not counted.
 const digitsAhead = new RegExp(
-  String.raw`[\d!$%^&*~+]{6,256}@(?:${address}|[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){1,8}(?![\w@=(]))`,
+  String.raw`(?:[:@]{0,8}[\d!$%^&*~+]){6,256}[:@]{0,8}@(?:${address}|[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){1,8}(?![\w@=(]))`,
   "y"
 );
 
@@ -519,10 +520,25 @@ export const userinfoCredential = (text: string, match: RegExpExecArray, offset:
 
 const oracleUser = String.raw`(?:\\{0,7}["'])?[\w$#.-]{1,128}(?:\\{0,7}["'])?\/`;
 
-const oracleWord = String.raw`(?:\\{0,7}"[^"\r\n]{1,256}"|[^\s"'@<>;|&]{1,256}(?:@[^\s"'@/<>;|&]{1,256}(?=@))?)`;
+const oracleWord = String.raw`(?:\\{0,7}"[^"\r\n]{1,256}"|[^\s"'@<>;|&]{1,256}(?:@[^\s"'@/<>;|&]{0,256}(?=@)){0,4})`;
+
+// A TNS descriptor: `(DESCRIPTION=(ADDRESS=…))`.
+const descriptor = String.raw`\(\s{0,8}(?:DESCRIPTION|ADDRESS)(?:_LIST)?\s{0,8}=`;
 
 // A service's name or address, and no version: `connect actions/checkout@v4` names a package.
-const service = String.raw`@(?=\/\/[\w[]|(?!v\d)[A-Za-z]|\d{1,3}(?:\.\d{1,3}){3}|\[)`;
+const service = String.raw`@(?=\/\/[\w[]|(?!v\d)[A-Za-z]|\d{1,3}(?:\.\d{1,3}){3}|\[|${descriptor})`;
+
+// A service that also tells a login with no word before it.
+const addressed = String.raw`@(?:\/\/[\w[]|(?:[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}|\d{1,3}(?:\.\d{1,3}){3}|${ipv6}):\d{2,5}\/\w|${descriptor})`;
+
+// In quotes around the whole login its password may hold blanks.
+const wholeQuoted = (ahead: string): string =>
+  ['"', "'"]
+    .map(
+      (quote) =>
+        `(?<=${quote}[\\w$#.-]{1,128}\\/)(?=[^${quote}\\r\\n]{1,256}${ahead}[^${quote}\\r\\n]{0,512}${quote})`
+    )
+    .join("|");
 
 /**
  * `sqlplus`, whose arguments `oracleCredentials` reads; or a login up to the `/` after its user, in
@@ -532,16 +548,17 @@ const service = String.raw`@(?=\/\/[\w[]|(?!v\d)[A-Za-z]|\d{1,3}(?:\.\d{1,3}){3}
 export const oracle = new RegExp(
   [
     String.raw`\bjdbc:oracle:\w{1,16}:(?=(?:\\{0,7}["'])?[^\s@/]{1,128}\/(?:\\{0,7}"[^"\r\n]{1,256}"|[^\s@]{1,256})@)${oracleUser}`,
+    String.raw`\bjdbc:oracle:\w{1,16}:${oracleUser}(?:${wholeQuoted("@")})`,
     String.raw`(?<![^\S\r\n]-)\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?=[^\S\r\n]+[^\s=:])`,
-    String.raw`\bconn(?:ect(?:ed|ing|ion)?)?[^\S\r\n]+(?:(?:to|as|with|using)[^\S\r\n]+)?${oracleUser}(?=${oracleWord}${service})`,
+    String.raw`\bconn(?:ect(?:ed|ing|ion)?)?[^\S\r\n]+(?:(?:to|as|with|using)[^\S\r\n]+)?${oracleUser}(?:(?=${oracleWord}${service})|${wholeQuoted(service)})`,
     // From the `/`, with the user behind it: tried at a user's start, it was tried at every word.
-    String.raw`(?:\\{0,7}["'])?\/(?=${oracleWord}@(?:\/\/[\w[]|(?:[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}|\d{1,3}(?:\.\d{1,3}){3}):\d{2,5}\/\w))(?<=(?<![\w.$#/@:-])[A-Za-z][\w$#.-]{0,127}(?:\\{0,7}["'])?\/)`,
+    String.raw`(?:\\{0,7}["'])?\/(?:(?=${oracleWord}${addressed})|${wholeQuoted(addressed)})(?<=(?<![\w.$#/@:-])[A-Za-z][\w$#.-]{0,127}(?:\\{0,7}["'])?\/)`,
   ].join("|")
 );
 
 const oraclePassword = /[^\s"']{1,256}(?=@)|[^\s"'@]{1,256}/y;
 
-const oracleQuote = /\\{0,7}["'](?=(?:userid=)?[\w$#.-]{1,128}\/$)/i;
+const oracleQuote = /\\{0,7}["'](?=(?:(?:userid|target|catalog|auxiliary)=)?[\w$#.-]{1,128}\/$)/i;
 
 // The last `@` and a service; an `@` before other text is part of the password.
 const oracleService = /@[^\s@]*(?:\s{1,16}as\s{1,16}\w{1,16})?$/i;
@@ -577,7 +594,7 @@ const passwordAt = (text: string, index: number, offset: number): Range | undefi
 const MAX_TOOL_WORDS = 64;
 
 const toolLogin = new RegExp(
-  String.raw`(?:(?:\\{0,7}["'])?userid=)?(?:\\{0,7}["'])?${oracleUser}`,
+  String.raw`(?:(?:\\{0,7}["'])?(?:userid|target|catalog|auxiliary)=)?(?:\\{0,7}["'])?${oracleUser}`,
   "iy"
 );
 
@@ -600,6 +617,13 @@ const pastArgument = (text: string, at: number): number => {
   return quoted > at ? quoted : nextIndex(argumentEnd, text, at);
 };
 
+// The end of a login's quotes, which may hold `as sysdba` after its service.
+const pastLogin = (text: string, index: number, offset: number, end: number): number => {
+  const quote = oracleQuote.exec(text.slice(index, offset));
+
+  return quote === null ? end : Math.max(end, closeOf(text, index + quote.index, false));
+};
+
 /** The passwords among a tool's arguments: past its options and their values, up to any other word. */
 const toolCredentials = (text: string, offset: number): ReadonlyArray<Range> => {
   const found: Range[] = [];
@@ -616,7 +640,7 @@ const toolCredentials = (text: string, offset: number): ReadonlyArray<Range> => 
 
       if (range === undefined) break;
       found.push({ ...range, guessed: true });
-      from = nextIndex(argumentEnd, text, range.end);
+      from = nextIndex(argumentEnd, text, pastLogin(text, at, login, range.end));
       flagged = false;
       continue;
     }
@@ -633,6 +657,19 @@ const toolCredentials = (text: string, offset: number): ReadonlyArray<Range> => 
   return found;
 };
 
+const quotedUser = /\\{0,7}["'][\w$#.-]{1,128}\/$/;
+
+// The quote before the user of a login that was found from its `/`, when that quote closes after it.
+const loginStart = (text: string, index: number, offset: number): number => {
+  const from = Math.max(0, offset - 137);
+  const quoted = text[index] === "/" ? quotedUser.exec(text.slice(from, offset)) : null;
+
+  if (quoted === null) return index;
+  const start = from + quoted.index;
+
+  return closeOf(text, start, false) > offset ? start : index;
+};
+
 /** The passwords of an `oracle` match, which runs from `index` to `offset`. */
 export const oracleCredentials = (
   text: string,
@@ -640,7 +677,7 @@ export const oracleCredentials = (
   offset: number
 ): ReadonlyArray<Range> => {
   if (text[offset - 1] !== "/") return toolCredentials(text, offset);
-  const range = passwordAt(text, index, offset);
+  const range = passwordAt(text, loginStart(text, index, offset), offset);
 
   return range === undefined ? [] : [{ ...range, guessed: true }];
 };

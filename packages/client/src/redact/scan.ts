@@ -7,7 +7,7 @@ export const marker = "[redacted]";
  * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
  * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
  * the code in it was taken out. `guessed` marks a word known by its place alone: other rules still read
- * it, and what they find goes too.
+ * it, and what they find goes too. `url` marks a value in a URL, and whether the URL ends with it.
  */
 export type Span = { readonly start: number; readonly end: number };
 
@@ -20,6 +20,7 @@ export type Range = {
   readonly later?: boolean;
   readonly clipped?: boolean;
   readonly guessed?: boolean;
+  readonly url?: "last" | "inside";
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -123,6 +124,9 @@ let lineCache = noLine;
 // Where a far-off closing quote is, by where its value starts; -1 when there is none.
 let farQuotes = new Map<number, number>();
 
+// Where a far-off closing bracket is, by where its value starts.
+let farBrackets = new Map<number, number>();
+
 /**
  * Drop what was remembered about a text. Call it once the text is done: `===` on another text of the
  * same length compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
@@ -132,23 +136,28 @@ export const forgetText = () => {
   nextStops.clear();
 
   if (farQuotes.size > 0) farQuotes.clear();
+
+  if (farBrackets.size > 0) farBrackets.clear();
 };
 
 /** Run `scan` over another text, such as a decoded copy, without touching what is remembered of this one. */
 export const scanApart = <A>(scan: () => A): A => {
   const line = lineCache;
   const quotes = farQuotes;
+  const brackets = farBrackets;
   const known = nextStops;
 
   lineCache = noLine;
   nextStops = new Map();
   farQuotes = new Map();
+  farBrackets = new Map();
 
   try {
     return scan();
   } finally {
     lineCache = line;
     farQuotes = quotes;
+    farBrackets = brackets;
     nextStops = known;
   }
 };
@@ -214,7 +223,7 @@ export const opaqueCredential = (text: string, start: number): Range | undefined
   return nonKeyCredential(text, from, end);
 };
 
-const pinValue = /\d{4,8}(?=$|[\s"'`),;\]}&]|\\+(?:["'`nrt]|u00))/y;
+const pinValue = /\d{4,8}(?=$|[\s"'`),;\]}>&]|\\+(?:["'`nrt]|u00)|\.(?:\s|$))/y;
 
 export const pinCredential = (text: string, start: number): Range | undefined => {
   const from = start + openLength(text, start);
@@ -227,7 +236,7 @@ export const pinCredential = (text: string, start: number): Range | undefined =>
 
 // `token is x`, `password -> x`, `token: is x`, `secret (x)`, `passwd [x]` and a value on the next line.
 export const spacedGap =
-  /[^\S\r\n]{0,64}(?:(?:is(?=[\s:]):?|[-=]>|→|：)[^\S\r\n]{0,64}|\r?\n[^\S\r\n]{0,64}(?=[\w"'`-]{12,258}[^\S\r\n]{0,16}(?:[\r\n]|$)))?[(<[]?/y;
+  /[^\S\r\n]{0,64}(?:(?:is(?=[\s:]):?|[-=]>|→|：)[^\S\r\n]{0,64}|\r?\n[^\S\r\n]{0,64}(?=[(<[]?[\w"'`\\-]{12,274}[)>\]]?[^\S\r\n]{0,16}(?:[\r\n]|$)))?[(<[]?/y;
 
 // Whole words and a short version, as in `tokenizerV2Fast`.
 const namedThing = /^[A-Za-z][a-z]{3,}(?:[A-Z][a-z]{2,}|V\d{1,2})+$/;
@@ -484,18 +493,37 @@ const stringEnd = (text: string, at: number): number => {
   return offset;
 };
 
+const rememberBracket = (start: number, end: number) => {
+  if (end - start > 1024) farBrackets.set(start, end);
+};
+
 /** The end of the bracketed value at `start`, quote-aware; an unbalanced one runs to the end. */
 export const bracketEnd = (text: string, start: number): number => {
-  let depth = 0;
+  const known = farBrackets.get(start);
+
+  if (known !== undefined) return known;
+  const open: number[] = [];
 
   for (let at = start; at < text.length; at++) {
     const char = text[at];
 
     if (char === "\\") at++;
     else if (char === '"' || char === "'") at = stringEnd(text, at);
-    else if (opensBracket(char)) depth++;
-    else if (closesBracket(char) && --depth === 0) return at + 1;
+    else if (opensBracket(char)) {
+      const end = farBrackets.get(at);
+
+      if (end === undefined) open.push(at);
+      else at = end - 1;
+    } else if (closesBracket(char)) {
+      const from = open.pop() ?? start;
+
+      rememberBracket(from, at + 1);
+
+      if (open.length === 0) return at + 1;
+    }
   }
+
+  for (const from of open) rememberBracket(from, text.length);
 
   return text.length;
 };
