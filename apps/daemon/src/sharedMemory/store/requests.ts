@@ -47,8 +47,8 @@ export type Request = {
 export const sessionToken = (sessionId: SessionId) => digest(["session", sessionId]);
 
 /**
- * Run first inside a write's BEGIN IMMEDIATE. A row with no time (from before v4), or one from a
- * clock since set back, starts its window now.
+ * Run before each write, in a transaction of its own: a refused write must not undo it (ADR 0160). A row
+ * with no time, or one from a clock since set back, starts its window now.
  */
 export const pruneRequests = ({ db, now }: Pick<MutationStore, "db" | "now">) => {
   db.query("UPDATE requests SET saved_at = ?1 WHERE saved_at IS NULL OR saved_at > ?1").run(now);

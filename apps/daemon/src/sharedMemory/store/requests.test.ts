@@ -9,6 +9,7 @@ import { TestClock } from "effect/testing";
 import { type MemoryAgent, type MemoryWriteGuard, SharedMemory } from "../service.ts";
 import { lessonStorePath } from "./database.ts";
 import { sharedMemoryLayer } from "./index.ts";
+import { makeOldStore } from "./oldStore.testing.ts";
 
 const DAY = 24 * 60 * 60_000;
 
@@ -35,18 +36,18 @@ const note = (name: string) => ({
   requestId: RequestId.make(name),
 });
 
+const LIMITS = { requests: 64, workspaceRequests: 16, sessionRequests: 8 };
+
 const run = async <A, E>(
-  use: (store: SharedMemory["Service"], root: string) => Effect.Effect<A, E>
+  use: (store: SharedMemory["Service"], root: string) => Effect.Effect<A, E>,
+  prepare: (root: string) => Promise<void> = async () => {}
 ) => {
   const root = mkdtempSync(join(tmpdir(), "polaris-memory-requests-"));
-
-  const layer = sharedMemoryLayer(root, {
-    requests: 64,
-    workspaceRequests: 16,
-    sessionRequests: 8,
-  });
+  const layer = sharedMemoryLayer(root, LIMITS);
 
   try {
+    await prepare(root);
+
     return await Effect.runPromise(
       SharedMemory.use((store) => use(store, root)).pipe(
         Effect.provide(layer),
@@ -125,5 +126,80 @@ test("an Approval's retry window starts when its change is applied", () =>
         kind: "replayed",
         value: { id: saved.id, revision: saved.revision },
       });
+    })
+  ));
+
+/** A store with one saved lesson, `rows` more old requests, and no time on any of them. */
+const oldStore =
+  (old: Parameters<typeof makeOldStore>[1]) =>
+  async (root: string): Promise<void> => {
+    await Effect.runPromise(
+      SharedMemory.use((store) => store.create(looping, note("before"), guard)).pipe(
+        Effect.provide(sharedMemoryLayer(root, LIMITS)),
+        Effect.provide(TestClock.layer())
+      )
+    );
+    makeOldStore(root, old);
+  };
+
+const release = WorkspaceId.make("release");
+
+// The saved lesson takes one row and reserves another.
+const fullStores = [
+  ["a v3 store, full", { version: 3, rows: LIMITS.requests - 2, workspace: null }],
+  [
+    "a v3 store, full for one Workspace",
+    { version: 3, rows: LIMITS.workspaceRequests - 2, workspace: release },
+  ],
+  ["a v4 store, full of untimed rows", { version: 4, rows: LIMITS.requests - 2, workspace: null }],
+] as const;
+
+test.each(fullStores)(
+  "%s, takes writes again 24 hours after a write that was refused",
+  (_name, old) =>
+    run(
+      (store) =>
+        Effect.gen(function* () {
+          const save = (name: string) => store.create(agentOf("new"), note(name), guard);
+
+          for (const wait of [0, DAY / 2, DAY / 2 - 1]) {
+            yield* TestClock.adjust(wait);
+            expect((yield* Effect.flip(save("refused"))).reason).toBe("capacity");
+          }
+
+          expect((yield* store.create(looping, note("before"), guard)).kind).toBe("replayed");
+          yield* TestClock.adjust(1);
+          expect((yield* save("next-day")).kind).toBe("applied");
+        }),
+      oldStore(old)
+    )
+);
+
+test.each(fullStores)("%s, takes writes 24 hours after a read opened it", (_name, old) =>
+  run(
+    (store) =>
+      Effect.gen(function* () {
+        yield* store.search(looping, {});
+        yield* TestClock.adjust(DAY);
+        expect((yield* store.create(looping, note("next-day"), guard)).kind).toBe("applied");
+      }),
+    oldStore(old)
+  )
+);
+
+test("a full store whose clock was set back takes writes again after a day of refusals", () =>
+  run((store, root) =>
+    Effect.gen(function* () {
+      for (let round = 0; round < LIMITS.sessionRequests; round++)
+        yield* store.create(looping, note(`save-${round}`), guard);
+      using db = new Database(lessonStorePath(root));
+      db.query("UPDATE requests SET saved_at = ?").run(400 * DAY);
+
+      const save = store.create(looping, note("next"), guard);
+      expect((yield* Effect.flip(save)).reason).toBe("capacity");
+      yield* TestClock.adjust(DAY - 1);
+      expect((yield* Effect.flip(save)).reason).toBe("capacity");
+      yield* TestClock.adjust(1);
+      expect((yield* save).kind).toBe("applied");
     })
   ));

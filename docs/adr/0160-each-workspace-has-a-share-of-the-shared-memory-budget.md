@@ -23,8 +23,9 @@ wrote them, and a new session is free to start. An Agent Session writes from one
 Workspace's share also bounds each of its sessions.
 
 **Requests are remembered for 24 hours.** The tools ask an agent to reuse `requestId` on a retry, and
-now say for how long. A day covers a Harness timeout, a restart and a night's sleep. Each write first
-deletes the rows past their window in its own transaction, so no timer wakes an idle Daemon. A later
+now say for how long. A day covers a Harness timeout, a restart and a night's sleep. Before
+each write, the rows past their window are deleted in a transaction of their own, so a refused write
+doesn't undo it and no timer wakes an idle Daemon. A later
 retry is a new request: a revise or forget is refused by its `expectedRevision`, and a create saves
 the lesson again.
 
@@ -43,7 +44,7 @@ a session or Workspace over its share can come back under it.
 - The v3 migration adds the Workspace to each request row. Older rows have none and count only
   towards the Host's totals. A Daemon from before v3 refuses the store.
 - The v4 migration adds each row's time and a digest of the Agent Session that asked. Older rows start
-  their 24 hours at the first write and count towards no session. A Daemon from before v4 refuses the
+  their 24 hours when the store is opened, by a read or a write, and count towards no session. A Daemon from before v4 refuses the
   store.
 - Four Workspaces at their full share still use up the Host's totals: for a day in request rows, for
   good in guards, and until some are forgotten in lessons.
