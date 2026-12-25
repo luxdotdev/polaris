@@ -2,7 +2,7 @@ import { harnessEntry, type AgentSession, type Task } from "@polaris/protocol";
 import { Clock, Effect, Option } from "effect";
 import { Availability } from "../../harness/availability/Availability.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { emptyQuota, readQuota, UsageIndex } from "../../usage/service.ts";
+import { emptyQuota, readQuota, refreshLimitsOf, UsageIndex } from "../../usage/service.ts";
 import { finding, refusal } from "../decision.ts";
 import { pairOf } from "../sweeps/declare.ts";
 import { resetOf } from "./limitWindows.ts";
@@ -33,6 +33,8 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
   const usage = yield* Effect.serviceOption(UsageIndex);
 
   const snapshot = Option.isSome(usage) ? yield* readQuota(usage.value) : emptyQuota;
+
+  for (const { pair } of pairs) yield* refreshLimitsOf(Option.getOrUndefined(usage), pair.harness);
   const availability = yield* Effect.serviceOption(Availability);
 
   const connected =

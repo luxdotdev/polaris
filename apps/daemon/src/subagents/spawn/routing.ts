@@ -26,7 +26,7 @@ import { rejection } from "../../mcp/tools/shared.ts";
 import type { SessionDefaultsFor } from "../../mcp/sessions/control.ts";
 import { HarnessRegistry } from "../../services.ts";
 import { hostSettings, hostSettingsPath } from "../../settings/index.ts";
-import { emptyQuota, readQuota, UsageIndex } from "../../usage/service.ts";
+import { emptyQuota, readQuota, refreshLimitsOf, UsageIndex } from "../../usage/service.ts";
 import {
   modelKey,
   preferredHarness,
@@ -264,6 +264,7 @@ const validateSelection = Effect.fnUntraced(function* (
     );
 
   const quota = usage === undefined ? emptyQuota : yield* readQuota(usage);
+  yield* refreshLimitsOf(usage, harness);
   const now = yield* Clock.currentTimeMillis;
 
   const { windows } = decideSeatQuota(
