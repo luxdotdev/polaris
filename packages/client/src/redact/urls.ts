@@ -1,4 +1,5 @@
 import { querySecret, sensitive, vendorToken } from "./keys.ts";
+import { isPlainLogin } from "./forms.ts";
 import { marker } from "./scan.ts";
 
 // A quote or angle bracket belongs to a password only before more of it: `"https://h:80","a@b"` has none.
@@ -94,14 +95,34 @@ const layers = (value: string): ReadonlyArray<string> => {
   return decoded;
 };
 
+// A database's or a broker's URL names no file or package with an `@`, so `bob:12345/x@host` is a login;
+// in any other URL those digits are the port, as the URL standard reads them (ADR 0157).
+const slashLogin =
+  /^((?:postgres(?:ql)?|mysqlx?|mariadb|mongodb|rediss?|valkeys?|amqps?|mssql|sqlserver|cockroachdb|clickhouse|cassandra|nats|smtps?|ldaps?)(?:\+[\w.-]{1,32})?:\/\/)[^\s/?#@:]{0,256}:\d{1,5}\/[^\s?#@]{0,1024}@(?=[\w[])/i;
+
 // A key of a JSON object: `{"password":`, `{\"password\":` or `,password:`.
 const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:/g;
 
 // `https://bob:hunter2@host/` inside a query value; `host:8080/` is no password.
 const nestedUserinfo = /:\/\/[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s@]{1,256}@/;
 
+// `?next=//bob:hunter2@host/`: a login of a URL without its scheme.
+const nestedRelative = /^\/\/[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s@/?#]{1,256}@[\w[]/;
+
+const nestedUser = /^([\w.-]{1,256}):/;
+
+const nestedLogin = (decoded: string): boolean => {
+  if (nestedUserinfo.test(decoded) || nestedRelative.test(decoded)) return true;
+  const user = nestedUser.exec(decoded);
+
+  return (
+    slashLogin.test(decoded) ||
+    (user !== null && isPlainLogin(user[1] ?? "", decoded, user[0].length))
+  );
+};
+
 const nestedSecret = (decoded: string): boolean => {
-  if (vendorToken.test(decoded) || nestedUserinfo.test(decoded)) return true;
+  if (vendorToken.test(decoded) || nestedLogin(decoded)) return true;
 
   if (decoded.includes("{")) {
     for (const nested of decoded.matchAll(jsonKey)) if (sensitive(nested[1] ?? "")) return true;
@@ -120,7 +141,7 @@ const secretValue = (value: string): boolean => layers(value).some(nestedSecret)
 // Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`. After a colon, up to
 // five digits and a `/` are a port: `host:8080/@scope` can't be told from a password `8080/`.
 const scrubFirstLogin = (url: string): string => {
-  const plain = /^(\w[\w+.-]*:\/\/)[^/?#]*@/.exec(url);
+  const plain = /^(\w[\w+.-]*:\/\/)[^/?#]*@/.exec(url) ?? slashLogin.exec(url);
 
   if (plain) return `${plain[1]}${marker}@${url.slice(plain[0].length)}`;
   const user = /^(\w[\w+.-]*:\/\/)[^/?#@:]*:(?!\d{0,5}(?:[/?#]|$))/.exec(url);

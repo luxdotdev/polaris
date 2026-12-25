@@ -196,6 +196,28 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("comparisons", repeated("password === a ")),
   linearCase("key file paths", (n) => `ssl_key=${repeated("/a")(n)}`),
   linearCase("many key file paths", repeated("ssl_key=/a/b ")),
+  // ENG-1806: the rules of round8.prop.test.ts.
+  linearCase(
+    "mixed vendor bodies before a file name",
+    (n) => `${repeated("EAAa1B-expo_a1B-")(n)}.x`
+  ),
+  linearCase("vendor prefixes in the middle of a word", repeated("a8Q~APA91bAKIAsl.hvs.gsk_")),
+  linearCase("key ids glued to words", repeated("idAKIAIOSFODNN7EXAMPLE")),
+  linearCase("padded tokens without an end", repeated("ATATT3a1B2-")),
+  linearCase("htpasswd without a password", repeated("htpasswd -b f ")),
+  linearCase("rclone settings", (n) => `rclone config create r s3 ${repeated("pass x ")(n)}`),
+  linearCase("rclone commands", repeated("rclone config create r pass ")),
+  linearCase("guessed words before a URL", repeated("rclone config create r s pass a://b:c@d ")),
+  linearCase("Redis AUTH lines", repeated("AUTH a b1b1b1 c\n")),
+  linearCase("Redis AUTH words", repeated("AUTH a1b2c3 ")),
+  linearCase("spaced labels with connectors", repeated("password is: token -> secret (")),
+  linearCase("two-word labels", repeated("access key [None] ")),
+  linearCase("blank lines after a key", (n) => `token =${repeated("\n")(n)}`),
+  linearCase("labels on their own lines", repeated("token\n")),
+  linearCase("logins without a scheme", repeated("bob:hunter2@")),
+  linearCase("long words before an address", repeated(`bob:${"a1".repeat(120)} `)),
+  linearCase("database URLs with a slash", repeated("postgres://b:1/a,")),
+  linearCase("seed keys", repeated("seed=a1B2c3D4e5F6g=")),
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
 
