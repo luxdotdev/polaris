@@ -52,7 +52,8 @@ import { configChange, effortOption, modelOption } from "./models.ts";
 import { isModeConfig, sessionMode } from "./sessionMode.ts";
 import type { museLimitReader } from "./museLimits.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
-import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
+import { openInMuseWorkspace } from "./museGuard.ts";
+import { confirmMuseWorkspace, requireMuseCursor } from "./museTrust.ts";
 import { approvalsIn, permissionPolicy, permissionDeclined } from "./permissions.ts";
 import { promptBlocks, promptFailure } from "./prompt.ts";
 import * as P from "./protocol.ts";
@@ -410,12 +411,6 @@ export const openSession = (
 
     const injectedNames = mcpServers.map((server) => server.name);
     const isMuse = harness.kind === "muse";
-    const museWorkspace = isMuse ? requireMuseWorkspace(options.cwd) : Effect.succeed(options.cwd);
-
-    const confirmWorkspace = (cwd: string) =>
-      Effect.flatMap(museWorkspace, (current) =>
-        current === cwd ? Effect.void : Effect.fail(fail("This folder changed. Try again."))
-      );
 
     const prepareOpen = (conn: AgentConnection, cwd: string, cursor: string | null) =>
       Effect.gen(function* () {
@@ -424,7 +419,7 @@ export const openSession = (
         if (!isMuse) return;
 
         if (cursor !== null) yield* requireMuseCursor(conn, cwd, cursor);
-        yield* confirmWorkspace(cwd);
+        yield* confirmMuseWorkspace(options.cwd, cwd);
       });
 
     const openOn = (conn: AgentConnection, cwd: string, cursor: string | null) =>
@@ -508,10 +503,17 @@ export const openSession = (
         if (shuttingDown) return yield* fail(`${name} is shutting down`);
         const connectionScope = yield* Scope.fork(scope);
 
-        const open = Effect.gen(function* () {
-          const cwd = yield* museWorkspace;
+        const start = Effect.fnUntraced(function* (cwd: string) {
           const { conn, path } = yield* config.acquireAgent(settings, mcpServers, onSpawn);
-          const session = yield* openOn(conn, cwd, cursor);
+
+          return { conn, path, cwd, session: yield* openOn(conn, cwd, cursor) };
+        });
+
+        const open = Effect.gen(function* () {
+          const { conn, path, cwd, session } = yield* isMuse
+            ? openInMuseWorkspace(options.cwd, start)
+            : start(options.cwd);
+
           const { sessionId } = session;
           modes = session.modes ?? null;
           observeConfigOptions(session.configOptions ?? []);
@@ -884,7 +886,7 @@ export const openSession = (
         if (harness.resumeArgs === null)
           return yield* fail(`${name} can't reopen this session in its own terminal`);
 
-        if (isMuse) yield* confirmWorkspace(agent.cwd);
+        if (isMuse) yield* confirmMuseWorkspace(options.cwd, agent.cwd);
 
         return [agent.path, ...harness.resumeArgs(agent.sessionId)];
       }),
