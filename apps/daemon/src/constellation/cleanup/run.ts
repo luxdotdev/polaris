@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { type Constellation, type ConstellationTransferError } from "@polaris/protocol";
 import { Effect, Option } from "effect";
 import {
@@ -9,9 +8,11 @@ import {
 import type { PathLocks } from "../pathLocks.ts";
 import type { TransferStorage } from "../transfers/storage.ts";
 import { CleanupLimits, type CleanupTimes, GIT_TIMEOUT, gitWithin } from "./deadline.ts";
+import { type DeviceOf, worktreeDevices } from "./devices.ts";
 import { type CleanupCandidate, inspectCandidate, recheck } from "./inspect.ts";
 import { type PlacementMarks, placementMarks } from "./marks.ts";
 import type { OccupancySource } from "./occupancy.ts";
+import { presenceAt } from "./presence.ts";
 import { removeFenced } from "./removal.ts";
 import type { CleanupResult } from "./reports.ts";
 
@@ -42,6 +43,7 @@ interface CleanupGit {
 interface CleanupRun {
   readonly marks: PlacementMarks;
   readonly registryPath: (path: string) => string;
+  readonly deviceOf: DeviceOf;
   readonly git: CleanupGit;
 }
 
@@ -95,9 +97,10 @@ const afterFailedRemoval = async (
   return {
     ...kept(candidate, failure),
     removed: true,
-    reason: existsSync(path)
-      ? `Git no longer lists it, but files are left there; delete the directory. ${failure}`
-      : null,
+    reason:
+      presenceAt(path) === "absent"
+        ? null
+        : `Git no longer lists it, but files are left there; delete the directory. ${failure}`,
   };
 };
 
@@ -105,7 +108,7 @@ const afterFailedRemoval = async (
 const cleanOne = Effect.fnUntraced(function* (
   { graph, leadPath, occupancy, mergedRef, onRemoved }: CleanupInput,
   candidate: CleanupCandidate,
-  { marks, registryPath, git }: CleanupRun
+  { marks, registryPath, deviceOf, git }: CleanupRun
 ) {
   const { checkMs, removeMs } = git.limits;
   const before = yield* occupancy.read;
@@ -116,6 +119,7 @@ const cleanOne = Effect.fnUntraced(function* (
     leadPath,
     mergedRef,
     registryPath,
+    deviceOf,
     hostId: before.hostId,
   };
 
@@ -170,7 +174,7 @@ const cleanOne = Effect.fnUntraced(function* (
     worktree: candidate.prepared.worktree,
     removal,
     onRemoved: onRemoved?.(candidate) ?? Effect.void,
-    occupied: (user) => kept(candidate, user),
+    kept: (reason) => kept(candidate, reason),
   });
 });
 
@@ -182,7 +186,14 @@ export const runCleanup = Effect.fnUntraced(function* (
 ) {
   const git = cleanupGit(yield* CleanupLimits);
   const marks = placementMarks(storage);
-  const run: CleanupRun = { marks, registryPath: pathCanonicalizer(), git };
+
+  const run: CleanupRun = {
+    marks,
+    registryPath: pathCanonicalizer(),
+    deviceOf: worktreeDevices(),
+    git,
+  };
+
   const results: Array<CleanupResult> = [];
 
   const progress = () =>

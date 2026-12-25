@@ -1,4 +1,4 @@
-import { lstatSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Attempt, Constellation, PreparedWorktree } from "@polaris/protocol";
 import { mergedInto } from "../../git/constellationBundles.ts";
@@ -14,7 +14,9 @@ import type { WorktreeInfo } from "../../services.ts";
 import { finalTask } from "../final.ts";
 import { leadWorktreePath } from "../leadCheckout.ts";
 import { accepted } from "../projections.ts";
+import type { DeviceOf } from "./devices.ts";
 import { type IgnoredFiles, ignoredFiles, uncommitted } from "./ignored.ts";
+import { presenceAt } from "./presence.ts";
 
 /** One candidate: the Attempt recorded in a worktree and the placement Polaris made for it. */
 export interface CleanupCandidate {
@@ -31,6 +33,7 @@ export interface InspectInput extends CleanupCandidate {
   readonly mergedRef: string;
   /** Canonical spellings of the paths git lists, looked up once per run (V-7). */
   readonly registryPath: (path: string) => string;
+  readonly deviceOf: DeviceOf;
 }
 
 /** What the first look found removable; `recheck` compares against it right before removal. */
@@ -56,14 +59,6 @@ const keep = (reason: string): Inspection => ({ kept: reason });
 const ABSENT = "The worktree is already absent";
 
 const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review"]);
-
-const isSymlink = (path: string): boolean | null => {
-  try {
-    return lstatSync(path).isSymbolicLink();
-  } catch {
-    return null;
-  }
-};
 
 const isLeadCheckout = (input: InspectInput, path: string) =>
   samePath(path, input.leadPath) ||
@@ -104,11 +99,13 @@ const recordBlock = (input: InspectInput): string | null => {
 
   if (!settled(graph, attempt)) return "The merging Gate has not been accepted";
 
-  const links = [isSymlink(prepared.worktree), isSymlink(attempt.worktree)];
+  const found = [presenceAt(prepared.worktree), presenceAt(attempt.worktree)];
 
-  if (links.includes(null)) return ABSENT;
+  if (found.includes("unknown")) return "The worktree can't be read right now";
 
-  return links.includes(true) ? "The recorded path is a symlink" : null;
+  if (found.includes("absent")) return ABSENT;
+
+  return found.includes("symlink") ? "The recorded path is a symlink" : null;
 };
 
 /** Registry, lock, branch, cleanliness and ancestry, as git sees them now. */
@@ -153,33 +150,41 @@ const registered = async (input: InspectInput) =>
   entryOf(await listRegistry(input.prepared.repoPath), input)?.info;
 
 /**
- * Whether `path` was deleted from the directory it was in, rather than its volume unmounted: a
- * deletion changes that directory, while a bare mount point is older than the work done on it.
+ * Whether a listed worktree was deleted from the directory it was in, rather than its volume
+ * unmounted. The directory must be on the device git last saw the worktree's files on, which a bare
+ * mount point is not, and changed since the Attempt started. Anything unknown is no.
  */
-const deletedInPlace = (path: string, since: string) => {
+const deletedInPlace = async ({ attempt, prepared, deviceOf }: InspectInput, listed: string) => {
+  const device = await deviceOf(prepared.repoPath, listed);
+
   try {
-    return statSync(dirname(path)).mtimeMs > Date.parse(since);
+    const parent = statSync(dirname(prepared.worktree));
+
+    // Git keeps the low 32 bits.
+    return parent.dev >>> 0 === device && parent.mtimeMs > Date.parse(attempt.startedAt);
   } catch {
     return false;
   }
 };
 
-/** An absent worktree is over once git dropped it, or calls it prunable after a deletion by hand. */
-const isGone = async (input: InspectInput) => {
-  const { attempt, prepared } = input;
-  const entries = await listRegistry(prepared.repoPath);
+/**
+ * An absent worktree is over once git dropped it, or calls it prunable after a deletion by hand.
+ * Git says prunable for one it can't read too, so only a look that finds nothing counts.
+ */
+export const isGone = async (input: InspectInput, entries: ReadonlyArray<RegisteredWorktree>) => {
+  const { prepared } = input;
   const own = entryOf(entries, input);
 
-  if (isSymlink(prepared.worktree) !== null) return false;
-
   if (entries.some((e) => e !== own && e.info.branch === prepared.branch)) return false;
+
+  if (presenceAt(prepared.worktree) !== "absent") return false;
 
   return (
     own === undefined ||
     (own.prunable &&
       own.info.lockReason === undefined &&
       own.info.branch === prepared.branch &&
-      deletedInPlace(prepared.worktree, attempt.startedAt))
+      (await deletedInPlace(input, own.info.path)))
   );
 };
 
@@ -189,7 +194,9 @@ export const inspectCandidate = async (input: InspectInput): Promise<Inspection>
 
   if (blocked === null) return gitBlock(input, await registered(input));
 
-  return blocked === ABSENT ? { kept: ABSENT, gone: await isGone(input) } : keep(blocked);
+  if (blocked !== ABSENT) return keep(blocked);
+
+  return { kept: ABSENT, gone: await isGone(input, await listRegistry(input.prepared.repoPath)) };
 };
 
 /** Immediately before removal: the same entry, still clean, HEAD unmoved and merged. */

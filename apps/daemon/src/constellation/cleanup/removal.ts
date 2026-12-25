@@ -14,10 +14,10 @@ export const removeFenced = (input: {
   readonly worktree: string;
   readonly removal: Effect.Effect<CleanupResult>;
   readonly onRemoved: Effect.Effect<void>;
-  /** The result when `user` turned out to be in it. */
-  readonly occupied: (user: string) => CleanupResult;
+  /** The result when it stays, with the reason. */
+  readonly kept: (reason: string) => CleanupResult;
 }): Effect.Effect<CleanupResult, ConstellationTransferError> => {
-  const { marks, occupancy, worktree, removal, onRemoved, occupied } = input;
+  const { marks, occupancy, worktree, removal, onRemoved, kept } = input;
 
   const finished = removal.pipe(
     Effect.tap((result) =>
@@ -28,12 +28,16 @@ export const removeFenced = (input: {
 
   return occupancy.whileRemoving(
     worktree,
-    Effect.flatMap(occupancy.readLast, (last) => {
-      const user = last.occupied(worktree);
+    Effect.gen(function* () {
+      const user = (yield* occupancy.readLast).occupied(worktree);
 
-      return user === null
-        ? Effect.andThen(marks.mark([worktree], "removing"), finished)
-        : Effect.succeed(occupied(user));
+      if (user !== null) return kept(user);
+
+      // Without a mark a restart would put up no fence, so git may not run.
+      if ((yield* marks.mark([worktree], "removing")) === 0)
+        return kept("No open placement records it any more");
+
+      return yield* finished;
     })
   );
 };

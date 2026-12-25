@@ -1,6 +1,6 @@
 import { promises, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { Predicate } from "effect";
+import { isAbsence } from "./presence.ts";
 
 /** Names that may be one file on some filesystem, by case or Unicode form, fold to one string. */
 const fold = (name: string) => name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
@@ -13,10 +13,7 @@ const namesIn = async (dir: string): Promise<ReadonlySet<string> | null> => {
   try {
     return new Set((await promises.readdir(dir)).map(fold));
   } catch (cause) {
-    const absent =
-      Predicate.hasProperty(cause, "code") && (cause.code === "ENOENT" || cause.code === "ENOTDIR");
-
-    return absent ? new Set() : null;
+    return isAbsence(cause) ? new Set() : null;
   }
 };
 

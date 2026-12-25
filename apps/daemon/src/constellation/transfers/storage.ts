@@ -18,6 +18,10 @@ const Row = Schema.Struct({ value: Schema.String });
 
 const rows = Schema.decodeUnknownSync(Schema.Array(Row));
 
+const numberedRows = Schema.decodeUnknownSync(
+  Schema.Array(Schema.Struct({ row: Schema.Number, value: Schema.String }))
+);
+
 const row = Schema.decodeUnknownSync(Schema.NullOr(Row));
 
 const outboxRow = Schema.decodeUnknownSync(
@@ -56,6 +60,8 @@ export class TransferStorage extends Context.Service<
   TransferStorage,
   {
     readonly changes: SubscriptionRef.SubscriptionRef<number>;
+    /** The sessions any assignment names, so a reader need not ask for every session. */
+    readonly assignedSessions: () => Iterable<SessionId>;
     readonly hasAssignmentsForSession?: (sessionId: SessionId) => boolean;
     readonly assignmentsForSession: (
       sessionId: SessionId
@@ -115,6 +121,13 @@ export class TransferStorage extends Context.Service<
     readonly receipts: Effect.Effect<ReadonlyArray<string>, ConstellationTransferError>;
     readonly placements: Effect.Effect<
       ReadonlyArray<typeof Placement.Type>,
+      ConstellationTransferError
+    >;
+    /** The placements first put after `row`, with their rows; an update keeps a placement's row. */
+    readonly placementsAfter: (
+      row: number
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly row: number; readonly placement: typeof Placement.Type }>,
       ConstellationTransferError
     >;
     readonly assignments: Effect.Effect<
@@ -292,6 +305,7 @@ export class TransferStorage extends Context.Service<
         return TransferStorage.of({
           changes,
           currentMirror: (sessionId, hostId) => index.current(sessionId, hostId, claims),
+          assignedSessions: () => index.sessions.keys(),
           hasAssignmentsForSession: (sessionId) => index.sessions.has(sessionId),
           assignmentChanges,
           assignmentsForSession: (sessionId) =>
@@ -321,6 +335,16 @@ export class TransferStorage extends Context.Service<
           requests: list("requests", (s) => s),
           receipts: list("receipts", (s) => s),
           placements: list("placements", Schema.decodeUnknownSync(placementCodec)),
+          placementsAfter: (after) =>
+            run(() =>
+              numberedRows(
+                db
+                  .query(
+                    "SELECT rowid AS row, value FROM placements WHERE rowid > ? ORDER BY rowid"
+                  )
+                  .all(after)
+              ).map(({ row, value }) => ({ row, placement: decodePlacement(value) }))
+            ),
           assignments: list("assignments", Schema.decodeUnknownSync(assignmentCodec)),
           enqueue: Effect.fnUntraced(function* (packet) {
             yield* run(() => {

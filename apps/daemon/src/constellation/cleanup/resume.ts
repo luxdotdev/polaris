@@ -2,7 +2,6 @@
  * What a restart owes the cleanups it cut off (V-5): a git that outlived the last Daemon may still
  * be deleting a worktree, so the worktree is fenced again until that git is gone.
  */
-import { existsSync } from "node:fs";
 import { Context, Effect, type Scope } from "effect";
 import { EXIT_WAIT_MS, KILL_GRACE_MS } from "../../git/interrupt.ts";
 import { canonicalPath, pathCanonicalizer } from "../../git/WorktreeTracker.ts";
@@ -13,6 +12,7 @@ import type { TransferStorage } from "../transfers/storage.ts";
 import { CleanupLimits } from "./deadline.ts";
 import { placementMarks } from "./marks.ts";
 import type { OccupancySource } from "./occupancy.ts";
+import { presenceAt } from "./presence.ts";
 
 const POLL_MS = 250;
 
@@ -52,7 +52,7 @@ const running = (worktree: string) =>
 /** Nothing is left to delete, or no git is at it; unknown counts as a git still running. */
 const isGone = (worktree: string) =>
   Effect.map(running(worktree), (pids) =>
-    pids === null ? !existsSync(worktree) : pids.length === 0
+    pids === null ? presenceAt(worktree) === "absent" : pids.length === 0
   );
 
 const goneWithin = Effect.fnUntraced(function* (worktree: string, ms: number) {
@@ -93,7 +93,7 @@ export class LeftoverGit extends Context.Reference<(worktree: string) => Effect.
  * next cleanup. Every fence is up when this returns, with the fibers that lift them.
  */
 export const resumeRemovals = Effect.fnUntraced(function* (
-  storage: Pick<TransferStorage["Service"], "get" | "placements" | "put">,
+  storage: Pick<TransferStorage["Service"], "get" | "placements" | "placementsAfter" | "put">,
   hold: OccupancySource["whileRemoving"],
   scope: Scope.Scope
 ) {
