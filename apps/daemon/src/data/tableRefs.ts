@@ -17,6 +17,21 @@ export const keyOf = (relation: { readonly schema?: string; readonly name: strin
 /** Words that may stand where a table does without naming one the catalog lists. */
 const NOT_TABLES = ["select", "with", "values", "table", "lateral", "dual"];
 
+/** What a statement of a routine's body may start after. */
+const OPENERS = ["begin", "do", "else", "loop", "repeat", "then"];
+
+/** Whether `i` is the cursor in `FETCH FROM c` or `FETCH NEXT FROM c`, not in `SELECT t.fetch FROM c`. */
+const isCursor = (tokens: Tokens, i: number) => {
+  const fetch = word(tokens[i - 2], "next") ? i - 3 : i - 2;
+  const before = tokens[fetch - 1];
+
+  return (
+    word(tokens[i - 1], "from") &&
+    word(tokens[fetch], "fetch") &&
+    (symbol(before, ";") || (word(before, ...OPENERS) && !symbol(tokens[fetch - 2], ".")))
+  );
+};
+
 /** Whether a table may be written at `i`: after FROM, JOIN or TABLE, a comma or an open bracket. */
 const tablePlace = (tokens: Tokens, i: number) => {
   const before = tokens[i - 1];
@@ -25,10 +40,9 @@ const tablePlace = (tokens: Tokens, i: number) => {
 
   if (tokens[i]!.clause !== "from") return false;
 
-  // `FETCH FROM c` and `FETCH NEXT FROM c` name a cursor; `{oj a LEFT JOIN b}` starts with a table.
-  if (word(before, "from") && word(tokens[word(tokens[i - 2], "next") ? i - 3 : i - 2], "fetch"))
-    return false;
+  if (isCursor(tokens, i)) return false;
 
+  // `{oj a LEFT JOIN b}`
   if (word(before, "oj")) return symbol(tokens[i - 2], "{");
 
   if (symbol(before, "(")) return !word(tokens[i - 2], "index", "key", "partition");

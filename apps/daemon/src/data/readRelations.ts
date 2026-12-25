@@ -231,6 +231,7 @@ const Routines = Schema.Array(
   Schema.Struct({
     schema_name: Schema.String,
     name: Schema.String,
+    type: Schema.Literals(["FUNCTION", "PROCEDURE"]),
     sql_mode: Schema.String,
     definition: Schema.NullOr(Schema.String),
   })
@@ -414,7 +415,12 @@ const bodyReadsCatalog = (body: RoutineBody) =>
   ) ??
     true);
 
-/** The routines a text calls that aren't MySQL's own, by `routineKey`; `CALL` without brackets too. */
+type RoutineType = (typeof Routines.Type)[number]["type"];
+
+/** A `routineKey` with its type: a function and a procedure may share a name. */
+const typedKey = (type: RoutineType, key: string) => `${type}\0${key}`;
+
+/** The routines a text calls that aren't MySQL's own, by `typedKey`; `CALL` without brackets too. */
 const routineCalls = ({ text, schema, mode }: ViewText, writer: "server" | "person") => {
   const tokens = readTokens(text, mode) ?? [];
 
@@ -425,10 +431,15 @@ const routineCalls = ({ text, schema, mode }: ViewText, writer: "server" | "pers
 
     if (name === undefined || !isIdentifier(name)) return [];
 
-    return [routineKey(qualified ? tokens[i + 1]!.lower : schema, name.lower)];
+    const key = routineKey(qualified ? tokens[i + 1]!.lower : schema, name.lower);
+
+    return [typedKey("PROCEDURE", key)];
   });
 
-  return [...called, ...storedCalls(tokens, schema, writer)];
+  return [
+    ...called,
+    ...storedCalls(tokens, schema, writer).map((key) => typedKey("FUNCTION", key)),
+  ];
 };
 
 /** What a statement reaches of the system schemas; `unchecked` may reach them, and can't be read. */
@@ -451,7 +462,7 @@ const unreadBehind = ({ relations, views }: Reached, bodies: ReadonlyArray<Routi
   ];
 };
 
-/** The routines asked for and listed so far, by `routineKey`. */
+/** The routines asked for and listed so far, by `typedKey`. */
 interface Followed {
   readonly asked: Set<string>;
   readonly listed: Set<string>;
@@ -469,7 +480,7 @@ const routinesStarted = async (
   for (const call of calls) asked.add(call);
   const rows = calls.length === 0 ? [] : await routinesCalled(tx, calls);
 
-  for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
+  for (const row of rows) listed.add(typedKey(row.type, routineKey(row.schema_name, row.name)));
   const bodies = rows.flatMap(routineBody);
 
   // MySQL itself refuses a statement that calls a routine this user may not run.
@@ -517,7 +528,7 @@ async function catalogsReached(
 }
 
 const ROUTINES = `SELECT LOWER(CAST(ROUTINE_SCHEMA AS CHAR)) AS schema_name,
-    LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(SQL_MODE AS CHAR) AS sql_mode,
+    LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(ROUTINE_TYPE AS CHAR) AS type, CAST(SQL_MODE AS CHAR) AS sql_mode,
     CAST(ROUTINE_DEFINITION AS CHAR) AS definition
   FROM information_schema.ROUTINES`;
 
@@ -530,14 +541,14 @@ const functionsNamed = async (tx: CatalogReader, names: ReadonlyArray<string>) =
     )
   );
 
-/** The routines with these `routineKey`s that the user may see; no schema is the connection's own. */
+/** The routines with these `typedKey`s that the user may see; no schema is the connection's own. */
 const routinesCalled = async (tx: CatalogReader, calls: ReadonlyArray<string>) =>
   Schema.decodeUnknownSync(Routines)(
     await tx.unsafe(
       `${ROUTINES} WHERE ${calls
         .map(
           () =>
-            "(LOWER(ROUTINE_SCHEMA) = LOWER(COALESCE(NULLIF(?, ''), DATABASE())) AND LOWER(ROUTINE_NAME) = ?)"
+            "(ROUTINE_TYPE = ? AND LOWER(ROUTINE_SCHEMA) = LOWER(COALESCE(NULLIF(?, ''), DATABASE())) AND LOWER(ROUTINE_NAME) = ?)"
         )
         .join(" OR ")}`,
       calls.flatMap((call) => call.split("\0"))
