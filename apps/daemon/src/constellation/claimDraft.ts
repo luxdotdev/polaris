@@ -15,6 +15,7 @@ import {
 import { Effect, Predicate } from "effect";
 import { isWithin } from "../files/fs.ts";
 import { gitText } from "../git/git.ts";
+import { shellQuote } from "../git/safeConfig/settings.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { commandDirectories, sentText } from "../engine/commandDirectories.ts";
 import type { RecordedCheck } from "../engine/constellation.inputs.ts";
@@ -109,7 +110,7 @@ const unplaced = (named: string, worktree: string) =>
   refuse(
     "E-RECEIPT-UNKNOWN",
     `Polaris can't tell which directory ${named} ran in`,
-    `Rerun it as one command starting with \`cd ${worktree} && \`, or report it as { label, text }.`
+    `Rerun it as one command starting with \`cd ${shellQuote(worktree)} && \`, or report it as { label, text }.`
   );
 
 /** A Turn of this Attempt, not of an earlier one in the same session (V-93). */

@@ -265,11 +265,11 @@ test("cursor: its input never says where a command was sent, so only the command
 
   expect(await refusalText(entries, "cursor")).toEqual([
     "Polaris can't tell which directory `bun test` ran in",
-    `Rerun it as one command starting with \`cd ${worktree} && \`, or report it as { label, text }.`,
+    `Rerun it as one command starting with \`cd '${worktree}' && \`, or report it as { label, text }.`,
   ]);
 
   const root = realpathSync.native(worktree);
-  const command = `cd ${root} && bun test`;
+  const command = `cd '${root}' && bun test`;
 
   const placed = (ranIn: string) =>
     completed(

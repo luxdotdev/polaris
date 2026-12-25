@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 
 const runner = fileURLToPath(new URL("./textViews.bounds.runner.testing.ts", import.meta.url));
 
-const HANG_GUARD_MS = 120_000;
+/** Only ends a hang: a slow CI machine takes up to 100 s for the longest view. */
+const HANG_GUARD_MS = 240_000;
 
 test.concurrent.each(["live", "send", "stream"])(
   "the %s redaction finishes on every large input (V-298)",
