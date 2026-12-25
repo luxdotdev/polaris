@@ -47,13 +47,14 @@ export const toolsOn = (row: ToolsRow): boolean =>
     Away: ({ last }) => last !== false,
   });
 
-export const toolsCaption = (row: ToolsRow, host: string): string =>
+/** Why the switch can't be used; null while it can, or is about to be. */
+export const toolsCaption = (row: ToolsRow): string | null =>
   ToolsRow.$match(row, {
-    Reading: () => `Runs tools like agy and CodexBar on ${host}`,
-    Switch: () => `Runs tools like agy and CodexBar on ${host}`,
-    Unread: () => `Couldn't read this setting from ${host}`,
-    TooOld: () => `${host} needs a newer daemon to turn this off`,
-    Away: () => `${host} isn't connected`,
+    Reading: () => null,
+    Switch: () => null,
+    Unread: () => "Couldn't read this setting",
+    TooOld: () => "Needs a newer daemon to turn this off",
+    Away: () => "Not connected",
   });
 
 /** "Plan limit checks are off on Vega Studio and Linux VM"; null while every Host checks. */

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Settings → Usage's plan limit checks (V-29): on beside a host too old for the switch, and off,
- * dark and light, at the 760px minimum window and at 1440px.
+ * Settings → Usage's plan limit checks (V-29): closed and with the Checks menu open, beside a host
+ * too old for the switch, and with the checks off, dark and light, at the 760px minimum window and at 1440px.
  *
  *   node scripts/limitChecksScreens.ts --out <dir> [--build]
  */
@@ -71,12 +71,17 @@ try {
         await appearance(page, theme);
         await page.evaluate(`location.hash = "#settings/${scene}"; location.reload()`);
         await page.waitForLoadState("domcontentloaded");
-        await page.getByTestId("usage-limit-tools").waitFor({ timeout: 20_000 });
-        await page.waitForTimeout(700);
-        const path = join(out, `${scene}-${theme}-${width}.png`);
+        const checks = page.getByTestId("usage-limit-checks");
+        const name = join(out, `${scene}-${theme}-${width}`);
 
-        await page.screenshot({ path });
-        console.log(`screens: ${path}`);
+        await checks.waitFor({ timeout: 20_000 });
+        await page.waitForTimeout(700);
+        await page.screenshot({ path: `${name}.png` });
+        await checks.click();
+        await page.getByTestId("usage-limit-tools").waitFor();
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${name}-menu.png` });
+        console.log(`screens: ${name}.png and its menu`);
       }
 } finally {
   await app.close();

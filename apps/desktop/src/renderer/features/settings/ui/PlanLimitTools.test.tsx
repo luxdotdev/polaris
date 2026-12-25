@@ -84,6 +84,9 @@ const mount = async (hosts: ReadonlyArray<HostView>) => {
       </AppProvider>
     );
   });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Plan limit checks" }));
+  });
 };
 
 const checks = () => screen.getAllByRole("switch", { name: /Check plan limits/ });
@@ -95,9 +98,13 @@ const flip = (el: HTMLElement | undefined) =>
     fireEvent.click(el ?? document.body);
   });
 
-const offText = () => screen.queryByTestId("plan-limits-off")?.textContent;
+/** What the Plan limits card says of its checks: under the limits, or in place of them. */
+const offText = () =>
+  [screen.queryByTestId("plan-limits-off"), screen.queryByTestId("plan-limits-none")]
+    .map((el) => el?.textContent ?? "")
+    .find((text) => text.includes("checks are off"));
 
-test("turning the checks off stores it on that Host, and the limits and CodexBar say so", async () => {
+test("turning the checks off stores it on that Host, the limits say so, and CodexBar's switch goes with it", async () => {
   await mount([usageHost("mac", "Vega Studio")]);
 
   expect(checks().map(isOn)).toEqual([true]);
@@ -108,13 +115,10 @@ test("turning the checks off stores it on that Host, and the limits and CodexBar
   expect(stored.get("mac")).toBe(false);
   expect(checks().map(isOn)).toEqual([false]);
   expect(offText()).toBe(
-    "Plan limit checks are off on Vega Studio. A harness still reports its limits as it runs."
+    "Plan limit checks are off on Vega StudioA harness reports its limits as it runs"
   );
   const codexbar = screen.getByRole("switch", { name: /Read limits from CodexBar/ });
   expect(codexbar.hasAttribute("disabled")).toBe(true);
-  expect(screen.getByTestId("usage-codexbar").textContent).toContain(
-    "Plan limit checks are off on Vega Studio"
-  );
 
   await flip(checks()[0]);
   expect(stored.get("mac")).toBe(true);
@@ -156,8 +160,8 @@ test("an older Host's row reads on, can't be flipped, says why, and is never ask
 
   expect(checks().map(isOn)).toEqual([true, true]);
   expect(checks().map((el) => el.hasAttribute("disabled"))).toEqual([true, false]);
-  expect(screen.getByTestId("usage-limit-tools").textContent).toContain(
-    "Raspberry Pi needs a newer daemon to turn this off"
+  expect(screen.getAllByTestId("usage-limit-host")[0]?.textContent).toContain(
+    "Needs a newer daemon to turn this off"
   );
   await flip(checks()[0]);
   expect(bridge.sent("usage.setPlanLimitTools")).toEqual([]);
