@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { PlanLimit } from "@polaris/protocol";
-import { Clock, Effect, Fiber, Queue, type Scope } from "effect";
+import { Clock, Effect, Exit, Fiber, Queue, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { usageCommand } from "./command.ts";
 import type { SourceInventory } from "./cache.ts";
@@ -120,34 +120,85 @@ describe.skipIf(process.platform === "win32")("installed usage CLI sources", () 
       })
     ));
 
-  test("the five-minute timer refreshes with no watch", () =>
+  /** A fake agy, and each answer the source took from it, with when it was taken. */
+  const agyAnswers = (agyCode: string) =>
+    Effect.gen(function* () {
+      const root = yield* withSourcePath;
+      fakeSource(root, "agy", agyCode);
+      fakeSource(root, "codexbar", printJson(codexOutput()));
+      const answers = yield* Queue.unbounded<string>();
+
+      const source = yield* startLimitSources(
+        { env: agyUsedIn(root), fallbackDirs: [], codexBarSetting: Effect.succeed(null) },
+        () => Effect.void,
+        () => Effect.void,
+        (inventory) =>
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            Queue.offer(answers, `${inventory.source} at ${now / 60_000}`)
+          ).pipe(Effect.asVoid)
+      );
+
+      return { ...source, answers };
+    });
+
+  test("the timer asks agy only while something holds it (V-29)", () =>
     run(
       Effect.gen(function* () {
-        const root = yield* withSourcePath;
-        fakeSource(root, "agy", printJson(agyOutput));
-        yield* Effect.gen(function* () {
-          const readings = yield* Queue.unbounded<PlanLimit>();
-          yield* startLimitSources(
-            {
-              env: agyUsedIn(root),
-              fallbackDirs: [],
-              codexBarSetting: Effect.die("CodexBar missing"),
-            },
-            (limit) => Queue.offer(readings, limit).pipe(Effect.asVoid)
-          );
-          yield* TestClock.adjust(299_999);
-          expect(yield* Queue.size(readings)).toBe(0);
-          yield* TestClock.adjust(1);
-          const first = yield* Queue.take(readings);
-          expect(first).toMatchObject({
-            provider: "antigravity",
-            observedAt: "1970-01-01T00:05:00.000Z",
+        const { answers, holdAgy } = yield* agyAnswers(printJson(agyOutput));
+
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* Queue.take(answers)).toBe("codexbar at 5");
+
+        const held = yield* Scope.make();
+        yield* Scope.provide(holdAgy(), held);
+        expect(yield* Queue.take(answers)).toBe("agy at 5");
+        yield* TestClock.adjust("5 minutes");
+        expect([yield* Queue.take(answers), yield* Queue.take(answers)].toSorted()).toEqual([
+          "agy at 10",
+          "codexbar at 10",
+        ]);
+
+        yield* Scope.close(held, Exit.void);
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* Queue.take(answers)).toBe("codexbar at 15");
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* Queue.take(answers)).toBe("codexbar at 20");
+      }).pipe(Effect.provide(TestClock.layer()))
+    ));
+
+  test("a signed-out agy is asked less and less, and at once for a new look (V-29)", () =>
+    run(
+      Effect.gen(function* () {
+        const { answers, holdAgy } = yield* agyAnswers(
+          `console.error(${JSON.stringify(SIGNED_OUT)}); process.exit(1);`
+        );
+
+        const agyAt: Array<string> = [];
+
+        /** Each tick's CodexBar answer is awaited, so agy's turn in it is over. */
+        const pass = (minutes: number) =>
+          Effect.gen(function* () {
+            for (let waited = 0; waited < minutes; waited += 5) {
+              yield* TestClock.adjust("5 minutes");
+              let answer = yield* Queue.take(answers);
+
+              while (!answer.startsWith("codexbar")) {
+                agyAt.push(answer);
+                answer = yield* Queue.take(answers);
+              }
+            }
           });
-          yield* Queue.take(readings);
-          yield* TestClock.adjust("5 minutes");
-          expect((yield* Queue.take(readings)).observedAt).toBe("1970-01-01T00:10:00.000Z");
-        }).pipe(Effect.provide(TestClock.layer()));
-      })
+
+        yield* holdAgy();
+        expect(yield* Queue.take(answers)).toBe("agy at 0");
+        yield* pass(60);
+        agyAt.push(...(yield* Queue.clear(answers)));
+        expect(agyAt).toEqual(["agy at 10", "agy at 30"]);
+
+        yield* TestClock.adjust("1 minute");
+        yield* holdAgy();
+        expect(yield* Queue.take(answers)).toBe("agy at 61");
+      }).pipe(Effect.provide(TestClock.layer()))
     ));
 
   test("both CLI sources skip queued and new refreshes inside the one-minute floor", () =>

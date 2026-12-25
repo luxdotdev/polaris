@@ -7,7 +7,7 @@ import type {
   UsageReport,
   UsageStreamItem,
 } from "@polaris/protocol";
-import { Context, Effect, type Stream, type SubscriptionRef } from "effect";
+import { Context, Effect, type Scope, type Stream, type SubscriptionRef } from "effect";
 import type { UsageHarness } from "./indexer.ts";
 import type { UsageResponseQuery, UsageResponses } from "./responses.ts";
 
@@ -46,6 +46,11 @@ export class UsageIndex extends Context.Service<
     readonly cachedPlanLimits?: Effect.Effect<ReadonlyArray<PlanLimit>>;
     readonly cachedQuota?: Effect.Effect<QuotaSnapshot>;
     readonly quotaVersion?: SubscriptionRef.SubscriptionRef<number>;
+    /**
+     * Has Antigravity's Plan Limits read now, then every few minutes until the scope closes. The
+     * reads are queued, never awaited.
+     */
+    readonly keepAgyLimits?: Effect.Effect<void, never, Scope.Scope>;
     /** The latest value of every Plan Limit window known (the Reviewer's near-limit note). */
     readonly planLimits: Effect.Effect<ReadonlyArray<PlanLimit>>;
   }
@@ -58,3 +63,21 @@ export const readQuota = (usage: UsageIndex["Service"]) => {
 
   return Effect.map(cached ?? usage.planLimits, (limits) => ({ limits, plans: [] }));
 };
+
+/**
+ * Keeps the readings a decision about `harness` uses fresh while the scope is open. Only
+ * Antigravity needs asking: the other Harnesses report their limits as their sessions run.
+ */
+export const keepLimitsOf = (
+  usage: UsageIndex["Service"] | undefined,
+  harness: string | undefined
+): Effect.Effect<void, never, Scope.Scope> =>
+  harness === "antigravity" && usage !== undefined && Object.hasOwn(usage, "keepAgyLimits")
+    ? (usage.keepAgyLimits ?? Effect.void)
+    : Effect.void;
+
+/** Queues one fresh reading for the next decision about `harness`; this one uses the cache. */
+export const refreshLimitsOf = (
+  usage: UsageIndex["Service"] | undefined,
+  harness: string | undefined
+) => Effect.scoped(keepLimitsOf(usage, harness));
