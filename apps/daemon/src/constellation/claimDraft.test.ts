@@ -1,87 +1,41 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
-  AgentSession,
+  type AgentSession,
   Attempt,
   AttemptId,
   CheckReceipt,
-  CommandId,
-  type ConstellationRejected,
   DomainEvent,
-  SessionId,
   ToolCallReference,
-  Turn,
   TurnId,
   TurnItem,
-  Workspace,
 } from "@polaris/protocol";
 import { Effect, Result, Schema, Struct } from "effect";
-import { AT, HOST, WS, claimed } from "../engine/constellation.testing.ts";
+import { AT, HOST, claimed } from "../engine/constellation.testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { SessionUpdate } from "../harness/acp/protocol.ts";
 import { fxCommandReplay } from "../harness/acp/fxCommandReplay.ts";
 import { newTranslator } from "../harness/acp/translate.ts";
-import { ClaudeTranslator } from "../harness/claude/translate.ts";
 import { toTurnItem } from "../harness/codex/mapping.ts";
 import { ThreadItem } from "../harness/codex/protocol.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { weighReceipts } from "./attempts.ts";
-import { receiptItem, type ReceiptMatch, workerClaimChecks } from "./claimDraft.ts";
+import { receiptItem, workerClaimChecks } from "./claimDraft.ts";
+import {
+  claudeRun,
+  codes,
+  completed,
+  CURRENT,
+  lookupReceipt,
+  recorded,
+  TEST_CWD,
+  turn,
+  withEntries,
+  WORKER,
+} from "./claimDraft.testing.ts";
 import { recordedChecks } from "./recordedChecks.ts";
-
-const WORKER = SessionId.make("worker");
-
-const TEST_CWD = tmpdir();
-
-/** The Attempt that claims: the second in its session. */
-const CURRENT = { id: AttemptId.make("second"), sessionId: WORKER, startedAt: AT };
-
-const lookupReceipt = (store: EventStore["Service"], match: ReceiptMatch, worktree = TEST_CWD) =>
-  receiptItem(store, HOST, match, { ...CURRENT, worktree });
-
-const session = (harness: AgentSession["harness"]) =>
-  new AgentSession({
-    id: WORKER,
-    workspaceId: WS,
-    harness,
-    title: "worker",
-    cwd: "/tmp",
-    worktreeId: null,
-    state: "idle",
-    permissionMode: "supervised",
-    model: null,
-    effort: null,
-    parentSessionId: null,
-    forkedFromTurnId: null,
-    harnessCursor: null,
-    turnCount: 0,
-    contextUsage: null,
-    lastError: null,
-    createdAt: AT,
-    updatedAt: AT,
-  });
-
-const turn = (id: string, index: number) =>
-  DomainEvent.cases.TurnStarted.make({
-    turn: new Turn({
-      id: TurnId.make(id),
-      sessionId: WORKER,
-      index,
-      prompt: id,
-      attachments: [],
-      model: null,
-      effort: null,
-      status: "working",
-      checkpointBefore: null,
-      checkpointAfter: null,
-      startedAt: AT,
-      endedAt: null,
-    }),
-  });
 
 const ran = (
   turnId: string,
@@ -104,34 +58,6 @@ const ran = (
     }),
   });
 
-const seeded = Effect.fnUntraced(function* (
-  entries: ReadonlyArray<DomainEvent>,
-  harness: AgentSession["harness"]
-) {
-  const store = yield* EventStore;
-  yield* store.commit({
-    commandId: CommandId.make("seed"),
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.WorkspaceRegistered.make({
-          workspace: new Workspace({
-            id: WS,
-            path: "/tmp",
-            name: "test",
-            isGitRepo: true,
-            worktreeRoot: "/tmp/trees",
-            hidden: false,
-            registeredAt: AT,
-          }),
-        }),
-        DomainEvent.cases.SessionCreated.make({ session: session(harness) }),
-        ...entries,
-      ]),
-  });
-
-  return store;
-});
-
 /** Two runs of `bun test` (last passed) and one failed `bun run lint`. */
 const defaultEntries = [
   turn("t1", 0),
@@ -144,15 +70,8 @@ const defaultEntries = [
 const inStore = <A, E>(
   f: (store: EventStore["Service"]) => Effect.Effect<A, E>,
   entries: ReadonlyArray<DomainEvent> = defaultEntries,
-  harness: AgentSession["harness"] = "codex"
-) =>
-  Effect.runPromise(
-    Effect.flatMap(seeded(entries, harness), f).pipe(
-      Effect.provide(EventStore.layerSqlite(":memory:"))
-    )
-  );
-
-const codes = (error: ConstellationRejected) => error.findings.map((f) => f.code);
+  harness?: AgentSession["harness"]
+) => withEntries(f, entries, harness);
 
 test("a receipt by command names the newest passing run of it in the worker's own session", async () => {
   const ref = await inStore((store) => lookupReceipt(store, { command: " bun test " }));
@@ -240,44 +159,27 @@ const replay = (
   fxHome?: string
 ) => {
   const turnId = TurnId.make("fx-turn");
-  const entries: Array<DomainEvent> = [turn(turnId, 0)];
+  const events: Array<HarnessEvent> = [];
 
   const translator = newTranslator(TEST_CWD, {
     harness,
     fxOutput: fxHome === undefined ? undefined : fxCommandReplay(fxHome, FX_SESSION),
-    emit: (event) => {
-      if (HarnessEvent.$is("ItemCompleted")(event))
-        entries.push(
-          DomainEvent.cases.TurnItemCompleted.make({
-            sessionId: WORKER,
-            turnId: event.turnId,
-            subagentId: null,
-            item: event.item,
-          })
-        );
-    },
+    emit: (event) => events.push(event),
     onModeChanged: () => {},
     onConfigOptions: () => {},
   });
 
-  const decodeUpdate = Schema.decodeUnknownSync(SessionUpdate);
+  const decodeUpdate = Schema.decodeUnknownSync(Schema.fromJsonString(SessionUpdate));
 
-  const decodeResult = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
-
-  for (const raw of updates) {
-    const update = decodeUpdate(raw);
-
-    if (update.sessionUpdate === "tool_call_update" && update.command_result !== undefined)
-      translator.update(turnId, {
-        ...update,
-        command_result: { ...decodeResult(update.command_result), cwd: TEST_CWD },
-      });
-    else translator.update(turnId, update);
-  }
+  for (const update of updates)
+    translator.update(
+      turnId,
+      decodeUpdate(JSON.stringify(update).replaceAll(`"/fixture/repo"`, JSON.stringify(TEST_CWD)))
+    );
 
   translator.endTurn(turnId);
 
-  return entries;
+  return recorded(events).then((entries) => [turn(turnId, 0), ...entries]);
 };
 
 const replayBlobs = (updates: ReadonlyArray<unknown>, blobs: typeof FxBlobs.Type = {}) => {
@@ -317,7 +219,7 @@ const readReceipt = Effect.fnUntraced(function* (store: EventStore["Service"], c
 test("interleaved fx background receipts preserve each run's launch, wait and final output", async () => {
   const items = await inStore(
     (store) => Effect.forEach(interleaved.runs, ({ command }) => readReceipt(store, command)),
-    replayBlobs(interleaved.updates, interleaved.blobs),
+    await replayBlobs(interleaved.updates, interleaved.blobs),
     "fx"
   );
 
@@ -351,7 +253,7 @@ test.each(["missing", "corrupt"])(
 
         return yield* Effect.flip(lookupReceipt(store, { command: first.command }));
       }),
-      replayBlobs(interleaved.updates, blobs),
+      await replayBlobs(interleaved.updates, blobs),
       "fx"
     );
 
@@ -364,7 +266,7 @@ test.each(fxCases.filter(({ exitCode }) => exitCode === 0))(
   async ({ command, itemId, output, updates, blobs }) => {
     const item = await inStore(
       (store) => readReceipt(store, command),
-      replayBlobs(updates, blobs),
+      await replayBlobs(updates, blobs),
       "fx"
     );
 
@@ -378,7 +280,7 @@ test.each(fxCases.filter(({ exitCode }) => exitCode !== 0))(
   async ({ command, exitCode, updates, blobs }) => {
     const refusal = await inStore(
       (store) => Effect.flip(lookupReceipt(store, { command })),
-      replayBlobs(updates, blobs),
+      await replayBlobs(updates, blobs),
       "fx"
     );
 
@@ -417,7 +319,10 @@ const nextFxRun = (run: ReturnType<typeof decodeFxCase>) => {
 };
 
 test("an unavailable newest fx replay does not verify an earlier run of the same command", async () => {
-  const entries = replayBlobs([...redirected.updates, ...nextFxRun(redirected)], redirected.blobs);
+  const entries = await replayBlobs(
+    [...redirected.updates, ...nextFxRun(redirected)],
+    redirected.blobs
+  );
 
   const result = await inStore(
     Effect.fnUntraced(function* (store) {
@@ -445,7 +350,7 @@ test("an unavailable newest fx replay does not verify an earlier run of the same
 });
 
 test("a newer unfinished fx run leaves the previous completed receipt available", async () => {
-  const entries = replayBlobs(
+  const entries = await replayBlobs(
     [
       ...redirected.updates,
       ...nextFxRun(redirected).slice(0, -1),
@@ -469,7 +374,7 @@ test.each([
 ] as const)("a receipt still refuses %s", async (_name, harness, updates) => {
   const refusal = await inStore(
     (store) => Effect.flip(lookupReceipt(store, { command: redirected.command })),
-    replay(updates, harness),
+    await replay(updates, harness),
     harness
   );
 
@@ -505,7 +410,7 @@ test.each([
 
     const lookup = await inStore(
       (store) => Effect.result(lookupReceipt(store, { command: foreground.command })),
-      replay([...foreground.updates, ...updates]),
+      await replay([...foreground.updates, ...updates]),
       "fx"
     );
 
@@ -541,7 +446,7 @@ test.each([
 
   const lookup = await inStore(
     (store) => Effect.result(lookupReceipt(store, { command: foreground.command })),
-    replay([...foreground.updates, ...newest]),
+    await replay([...foreground.updates, ...newest]),
     "fx"
   );
 
@@ -740,74 +645,10 @@ test.each([
   expect(codes(refused)).toEqual(["E-RECEIPT-UNKNOWN"]);
 });
 
-const completed = (turnId: TurnId, item: TurnItem) =>
-  DomainEvent.cases.TurnItemCompleted.make({
-    sessionId: WORKER,
-    turnId,
-    subagentId: null,
-    item,
-  });
-
-/**
- * One Bash call as Claude Code 2.1.355 gives it to the SDK: its input streams as `sent` in small
- * chunks, its `tool_use` comes before that block stops and says `reported`.
- */
-const claudeRun = (id: string, sent: string, reported: string, failed = false) => {
-  const turnId = TurnId.make("t1");
-  const translator = new ClaudeTranslator(TEST_CWD);
-  translator.beginTurn(turnId);
-  const tool = { type: "tool_use", id, name: "Bash" };
-  const chunks = JSON.stringify({ command: sent, description: "probe" }).match(/.{1,7}/gs) ?? [];
-
-  const stream = <Event>(event: Event) => ({
-    type: "stream_event",
-    parent_tool_use_id: null,
-    event,
-  });
-
-  const frames = [
-    stream({ type: "message_start", message: { id: "m1" } }),
-    stream({ type: "content_block_start", index: 0, content_block: { ...tool, input: {} } }),
-    ...chunks.map((partial_json) =>
-      stream({
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "input_json_delta", partial_json },
-      })
-    ),
-    {
-      type: "assistant",
-      parent_tool_use_id: null,
-      message: { id: "m1", content: [{ ...tool, input: { command: reported } }] },
-    },
-    stream({ type: "content_block_stop", index: 0 }),
-    {
-      type: "user",
-      parent_tool_use_id: null,
-      message: {
-        role: "user",
-        content: [{ type: "tool_result", tool_use_id: id, content: "ok", is_error: failed }],
-      },
-      tool_use_result: { stdout: "ok", stderr: "", interrupted: false },
-    },
-  ];
-
-  return frames.flatMap((raw) => {
-    // SAFETY: every frame above is in the SDK's wire shape.
-    const message = JSON.parse(JSON.stringify(raw)) as SDKMessage;
-
-    return translator
-      .onMessage(message)
-      .flatMap((event) =>
-        HarnessEvent.$is("ItemCompleted")(event) ? [completed(turnId, event.item)] : []
-      );
-  });
-};
-
 describe("a receipt names the command as the worker sent it", () => {
   test("Claude Code reported it without its `cd` to the directory it was in", async () => {
     const sent = `cd ${TEST_CWD} && bun run lint`;
-    const entries = [turn("t1", 0), ...claudeRun("lint", sent, "bun run lint")];
+    const entries = [turn("t1", 0), ...(await recorded(claudeRun("lint", sent, "bun run lint")))];
 
     const items = await inStore(
       (store) => Effect.forEach([sent, "bun run lint"], (command) => readReceipt(store, command)),
@@ -828,7 +669,7 @@ describe("a receipt names the command as the worker sent it", () => {
   ])("but not one that names %s", async (_, sent, named) => {
     const refusal = await inStore(
       (store) => Effect.flip(lookupReceipt(store, { command: named })),
-      [turn("t1", 0), ...claudeRun("lint", sent, "bun run lint")],
+      [turn("t1", 0), ...(await recorded(claudeRun("lint", sent, "bun run lint")))],
       "claude"
     );
 
@@ -842,8 +683,8 @@ describe("a receipt names the command as the worker sent it", () => {
       (store) => Effect.flip(lookupReceipt(store, { command: sent })),
       [
         turn("t1", 0),
-        ...claudeRun("pass", sent, "bun run lint"),
-        ...claudeRun("fail", sent, "bun run lint", true),
+        ...(await recorded(claudeRun("pass", sent, "bun run lint"))),
+        ...(await recorded(claudeRun("fail", sent, "bun run lint", true))),
       ],
       "claude"
     );

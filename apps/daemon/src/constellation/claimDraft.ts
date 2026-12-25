@@ -73,10 +73,19 @@ const canonical = (path: string) =>
 const placeOf = async (root: string, item: CommandExecution) => {
   const cwd = item.realCwd === undefined ? await canonical(item.cwd) : item.realCwd;
 
-  if (cwd === null) return "unknown";
+  // A command that first changes to a full path says where it ran, wherever it started.
+  if (cwd === null) return item.ranOn?.root === root ? "inside" : "unknown";
 
   return isWithin(root, cwd) ? "inside" : "outside";
 };
+
+/** For a Harness that doesn't say where it sent a command (ADR 0011), and how one still counts. */
+const unplaced = (named: string, worktree: string) =>
+  refuse(
+    "E-RECEIPT-UNKNOWN",
+    `The Harness didn't say which directory ${named} ran in`,
+    `Rerun it as one command starting with \`cd ${worktree} && \`, or report it as { label, text }.`
+  );
 
 /** A Turn of this Attempt, not of an earlier one in the same session (V-93). */
 const ofAttempt = (turn: Turn, attempt: Pick<Attempt, "id" | "startedAt">) =>
@@ -122,7 +131,7 @@ const select = Effect.fnUntraced(function* (
   for (const candidate of candidates.toReversed()) {
     const place = yield* Effect.promise(() => placeOf(root, candidate.item));
 
-    if (place !== "outside") return place === "inside" ? candidate : undefined;
+    if (place !== "outside") return { ...candidate, place };
   }
 
   return undefined;
@@ -173,10 +182,19 @@ export const receiptItem = Effect.fnUntraced(function* (
       "Run the check in this Attempt's worktree and give the command exactly as you ran it, or report it as { label, text }."
     );
 
+  if (found.place === "unknown") return yield* unplaced(named, worktree);
+
   yield* requirePass(found.item, named);
 
   return new ToolCallReference({ hostId, sessionId, turnId: found.turnId, itemId: found.item.id });
 });
+
+const notInWorktree = ({ itemId }: Pick<ToolCallReference, "itemId">) =>
+  refuse(
+    "E-RECEIPT-UNKNOWN",
+    `Receipt ${itemId} is not a finished command of this Attempt in its worktree`,
+    "Run the check in this Attempt's worktree and use { label, command }, or report it as { label, text }."
+  );
 
 /**
  * Resolve explicit Worker Claim references on the worker's Host, before committing or relaying, each
@@ -222,14 +240,15 @@ export const workerClaimChecks = Effect.fnUntraced(function* (
         item.origin === "user" ||
         item.command.trim() === "" ||
         !finished(item, fx) ||
-        root === null ||
-        (yield* Effect.promise(() => placeOf(root, item))) !== "inside"
+        root === null
       )
-        return yield* refuse(
-          "E-RECEIPT-UNKNOWN",
-          `Receipt ${ref.itemId} is not a finished command of this Attempt in its worktree`,
-          "Run the check in this Attempt's worktree and use { label, command }, or report it as { label, text }."
-        );
+        return yield* notInWorktree(ref);
+
+      const place = yield* Effect.promise(() => placeOf(root, item));
+
+      if (place === "unknown") return yield* unplaced(`item ${ref.itemId}`, attempt.worktree);
+
+      if (place === "outside") return yield* notInWorktree(ref);
 
       yield* requirePass(item, `item ${ref.itemId}`);
 

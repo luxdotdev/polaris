@@ -1,10 +1,14 @@
-/** Commands that overlap edits and slow snapshots: a recorded tree is one the command passed on. */
-import { mkdirSync, realpathSync } from "node:fs";
+/**
+ * Commands that overlap edits, slow snapshots and a link re-pointed under them: a recorded tree is
+ * one the command passed on, and a recorded directory the one the link led to as it started.
+ */
+import { mkdirSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { TurnItem } from "@polaris/protocol";
 import { Effect } from "effect";
 import { CommandCodes } from "./commandCode.ts";
+import { CommandPlaces } from "./commandPlaces.ts";
 import {
   commandItem,
   HeldTree,
@@ -22,19 +26,34 @@ type Act =
   | { readonly op: "finish"; readonly id: Id }
   | { readonly op: "again"; readonly id: Id }
   | { readonly op: "edit" }
+  /** The link commands are sent to leads to the other directory from now on. */
+  | { readonly op: "relink" }
   | { readonly op: "settle" };
 
 /** One run of a command: what the test knows of it, and what was last recorded. */
 interface Run {
   readonly name: string;
+  /** Where the link led as it started. */
+  readonly startedIn: string;
   /** The tree as it ended; null while it runs. */
   ended: string | null;
   output: string;
-  recorded: { output: string; tree: string | null | undefined } | null;
+  recorded: {
+    output: string;
+    realCwd: string | null | undefined;
+    root: string | undefined;
+    tree: string | null | undefined;
+  } | null;
 }
 
 interface App {
   readonly cwd: string;
+  readonly elsewhere: string;
+  readonly link: string;
+  /** Where the link leads: the worktree or elsewhere. */
+  leadsTo: string;
+  relinked: number;
+  readonly places: CommandPlaces;
   readonly tree: HeldTree;
   readonly codes: CommandCodes;
   readonly runs: Map<Id, Run>;
@@ -50,11 +69,29 @@ const asKept = (item: TurnItem) => ({ item, redactText: (text: string) => text }
 
 const record = (run: Run, item: TurnItem) => {
   if (!TurnItem.guards.CommandExecution(item)) throw new Error("expected a command");
-  run.recorded = { output: item.output, tree: item.ranOn?.tree };
+  run.recorded = {
+    output: item.output,
+    realCwd: item.realCwd,
+    root: item.ranOn?.root,
+    tree: item.ranOn?.tree,
+  };
+};
+
+/** The item as the Daemon records it: a Harness names only the link. */
+const located = (app: App, command: ReturnType<typeof commandItem>) => {
+  const { realCwd: _known, ...item } = command;
+
+  return Effect.runPromise(app.places.located(WORKER, TurnItem.cases.CommandExecution.make(item)));
+};
+
+const pointLink = (app: Pick<App, "link">, to: string, version: number) => {
+  const next = `${app.link}-${version}`;
+  symlinkSync(to, next, "junction");
+  renameSync(next, app.link);
 };
 
 const complete = async (app: App, run: Run) => {
-  const item = passedItem(app.cwd, { id: run.name, output: run.output });
+  const item = await located(app, passedItem(app.link, { id: run.name, output: run.output }));
   const asked = app.tree.asked;
 
   const done = await Effect.runPromise(
@@ -85,6 +122,13 @@ const act = async (app: App, action: Act) => {
     return;
   }
 
+  if (action.op === "relink") {
+    app.leadsTo = app.leadsTo === app.cwd ? app.elsewhere : app.cwd;
+    pointLink(app, app.leadsTo, ++app.relinked);
+
+    return;
+  }
+
   if (action.op === "settle") {
     await app.tree.settle();
 
@@ -94,6 +138,7 @@ const act = async (app: App, action: Act) => {
   if (action.op === "start") {
     const run: Run = {
       name: `${action.id}${app.all.length}`,
+      startedIn: app.leadsTo,
       ended: null,
       output: "",
       recorded: null,
@@ -101,7 +146,7 @@ const act = async (app: App, action: Act) => {
 
     app.runs.set(action.id, run);
     app.all.push(run);
-    const item = commandItem(app.cwd, { id: run.name });
+    const item = await located(app, commandItem(app.link, { id: run.name }));
     await Effect.runPromise(app.codes.seen(workerModel(app.cwd), of(item)));
 
     return;
@@ -118,11 +163,21 @@ const act = async (app: App, action: Act) => {
 const daemon = host<App, Act, null, Snap>({
   open: (ctx) => {
     const at = join(ctx.dataDir, "tree");
+    const other = join(ctx.dataDir, "elsewhere");
     mkdirSync(at, { recursive: true });
+    mkdirSync(other, { recursive: true });
     const tree = new HeldTree();
+    const cwd = realpathSync.native(at);
+    const link = join(ctx.dataDir, "link");
+    pointLink({ link }, cwd, 0);
 
     return {
-      cwd: realpathSync.native(at),
+      cwd,
+      elsewhere: realpathSync.native(other),
+      link,
+      leadsTo: cwd,
+      relinked: 0,
+      places: new CommandPlaces(),
       tree,
       codes: new CommandCodes(tree.snapshots, 1),
       runs: new Map(),
@@ -153,6 +208,7 @@ export default test<Act, State, { daemon: typeof daemon }>({
   state: () => ({ a: "idle", b: "idle" }),
   choices: (w): Choice<Act>[] => [
     choice<Act>({ op: "edit" }),
+    choice<Act>({ op: "relink" }),
     choice<Act>({ op: "settle" }, 4),
     ...IDS.flatMap((id): Choice<Act>[] => {
       if (w.state[id] === "running") return [choice<Act>({ op: "finish", id }, 2)];
@@ -170,7 +226,11 @@ export default test<Act, State, { daemon: typeof daemon }>({
   check(w) {
     for (const run of w.snapshots.daemon) {
       if (run.recorded === null) continue;
-      const { output, tree } = run.recorded;
+      const { output, realCwd, root, tree } = run.recorded;
+
+      expect(realCwd ?? "", "a-directory-is-the-one-it-started-in").toEqual(run.startedIn);
+
+      if (root !== undefined) expect(root, "code-is-read-where-it-started").toEqual(run.startedIn);
 
       expect(output, "a-late-tree-keeps-the-newest-item").toEqual(run.output);
 

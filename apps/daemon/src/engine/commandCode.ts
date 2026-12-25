@@ -136,7 +136,7 @@ const textOf = (item: Command) => item.sentCommand ?? shellScript(item.command) 
 
 /** The checkout a command stayed in, or the directory it left them for; null when unclear. */
 const placeOf = async (model: ReadModel, of: Item, item: Command) => {
-  const named = commandDirectories(textOf(item), item.realCwd ?? "");
+  const named = commandDirectories(textOf(item), item.realCwd ?? null);
 
   if (named === null) return null;
   const directories = present(await Promise.all(named.map(resolvedDirectory)));

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { TurnItem } from "@polaris/protocol";
 import { Effect, identity, Redacted } from "effect";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
@@ -182,6 +182,29 @@ test("a pass in another directory is recorded with that directory and no tree", 
   const { item } = await codes.completed(passedItem(cwd, fields));
 
   expect(ranOn(item)).toEqual({ root: elsewhere, tree: null });
+});
+
+test("from an unknown start, only a command that first changes to a full path is placed", async () => {
+  const codes = codesOf();
+
+  const run = async (id: string, command: string) => {
+    const fields = { id, command, realCwd: null };
+    await codes.seen(commandItem(cwd, fields));
+
+    if (tree.pending > 0) await tree.settle();
+    const completing = codes.completed(passedItem(cwd, fields));
+
+    return ranOn((id === "c1" ? await settling(completing) : await completing).item);
+  };
+
+  expect(await run("c1", `cd '${cwd}' && bun test`)).toEqual({ root: cwd, tree: treeId(1) });
+  expect(await run("c2", "bun test")).toBeUndefined();
+  expect(await run("c3", "cd pkg && bun test")).toBeUndefined();
+  // A `cd` relative to a start nobody knows, whatever its `..`s would reach from the root.
+  const fromRoot = cwd.slice(parse(cwd).root.length);
+  expect(await run("c5", `cd '../${fromRoot}' && bun test`)).toBeUndefined();
+  expect(await run("c6", `cd .. && cd '${fromRoot}' && bun test`)).toBeUndefined();
+  expect(await run("c4", `bun lint && cd '${cwd}' && bun test`)).toBeUndefined();
 });
 
 test("a Lead's pass elsewhere names its directory while every Attempt runs on another Host", async () => {

@@ -131,3 +131,17 @@ test("a command that changes directory many times doesn't say where it worked", 
 test("a command whose own directory isn't known worked nowhere that is known", () => {
   expect(commandDirectories("bun test", "")).toBeNull();
 });
+
+test.each([
+  ["cd /repo && bun test", ["/repo"]],
+  ["cd /repo && cd ../other && bun test", ["/repo", "/other"]],
+  ["bun test", null],
+  ["cd pkg && bun test", null],
+  ["cd ../repo && bun test", null],
+  ["cd .. && cd repo && bun test", null],
+  ["cd .. && cd /repo && bun test", null],
+  ["bun lint; cd /repo; bun test", null],
+  ["(cd /repo && bun lint); bun test", null],
+] as const)("from an unknown start, %j worked in %j", (command, named) => {
+  expect(commandDirectories(command, null)).toEqual(named?.map((path) => resolve(path)) ?? null);
+});

@@ -1,5 +1,3 @@
-import { realpath } from "node:fs/promises";
-import { isAbsolute } from "node:path";
 import { DomainEvent, type SessionId, type TurnId, TurnItem, Worktree } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { ServiceError } from "../services.ts";
@@ -7,37 +5,6 @@ import type { ReadModel } from "../store/model.ts";
 import type { Kept } from "./commandCode.ts";
 import { worktreeIdFor } from "./decider.ts";
 import type { EngineRuntime } from "./runtime.ts";
-
-/**
- * A Harness's command with its directory resolved once, as it is first seen: a later symlink or
- * deletion can't change where it ran (V-87). `seen` is the item's previous update.
- */
-export const withRealCwd = (
-  item: TurnItem,
-  seen: TurnItem | undefined
-): Effect.Effect<TurnItem> => {
-  if (!TurnItem.guards.CommandExecution(item) || item.origin === "user")
-    return Effect.succeed(item);
-
-  const known =
-    seen !== undefined && TurnItem.guards.CommandExecution(seen) && seen.cwd === item.cwd
-      ? seen.realCwd
-      : undefined;
-
-  const resolveCwd = async () => {
-    try {
-      return isAbsolute(item.cwd) ? await realpath(item.cwd) : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const resolved = known !== undefined ? Effect.succeed(known) : Effect.promise(resolveCwd);
-
-  return Effect.map(resolved, (realCwd) =>
-    TurnItem.cases.CommandExecution.make({ ...item, realCwd })
-  );
-};
 
 interface RanItem {
   readonly sessionId: SessionId;
@@ -87,6 +54,25 @@ export const commandCodes = (rt: EngineRuntime["Service"]) => {
 
       if (late !== null) yield* recordLate(rt, late, record);
     }),
+  };
+};
+
+/** Where each command was sent (ADR 0011), loaded with the first of them. */
+export const commandPlaces = () => {
+  const load = async () => {
+    const { CommandPlaces } = await import("./commandPlaces.ts");
+
+    return new CommandPlaces();
+  };
+
+  let loading: ReturnType<typeof load> | undefined;
+  const loaded = Effect.promise(() => (loading ??= load()));
+
+  return {
+    located: (sessionId: SessionId, item: TurnItem) =>
+      TurnItem.guards.CommandExecution(item)
+        ? Effect.flatMap(loaded, (places) => places.located(sessionId, item))
+        : Effect.succeed(item),
   };
 };
 

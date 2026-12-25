@@ -73,7 +73,7 @@ import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
 import { attachmentLost } from "./supervisor.exit.ts";
-import { commandCodes, withRealCwd, worktreeCreated } from "./supervisor.worktrees.ts";
+import { commandCodes, commandPlaces, worktreeCreated } from "./supervisor.worktrees.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
@@ -116,6 +116,7 @@ const make = (
   const { store, live, progress } = rt;
   const patchBudgets = new TurnPatchBudgets();
   const codes = commandCodes(rt);
+  const places = commandPlaces();
   // A live secret printed by a command never reaches the log or a Client (ADR 0089).
   const redact = secrets.files.redact;
   const redactText = secrets.files.redactText;
@@ -503,7 +504,7 @@ const make = (
 
     const fromWatch = yield* repliesToWatch(model, sessionId, event);
 
-    const located = yield* withRealCwd(event.item, items.get(event.item.id)?.item);
+    const located = yield* places.located(sessionId, event.item);
     yield* codes.seen(model, { sessionId, turnId: event.turnId, item: located });
     const item = heldItem(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
@@ -518,10 +519,7 @@ const make = (
     sessionId: SessionId,
     event: HarnessEventOf<"ItemCompleted">
   ) {
-    const located = yield* withRealCwd(
-      event.item,
-      progress.get(sessionId)?.get(event.item.id)?.item
-    );
+    const located = yield* places.located(sessionId, event.item);
 
     progress.get(sessionId)?.delete(event.item.id);
     // Its held delta tail is dropped: the completed item carries the full, redacted text.

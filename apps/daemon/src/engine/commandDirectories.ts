@@ -187,6 +187,7 @@ class Walk {
   /** The text opens with a `cd`, so nothing ran where the shell started. */
   leads = false;
   private readonly scopes: Array<Scope> = [];
+  /** From an unknown start nothing is sure, so only a `cd` to a full path settles it. */
   private place: Place;
   private list = newList();
   private branch = false;
@@ -197,8 +198,8 @@ class Walk {
   /** A subshell or block just closed: only an operator or a redirect can follow it. */
   private closed = false;
 
-  constructor(cwd: string) {
-    this.place = { path: cwd, sure: true, physical: false };
+  constructor(cwd: string | null) {
+    this.place = { path: cwd ?? "", sure: cwd !== null, physical: false };
   }
 
   read(token: ShellToken): boolean {
@@ -377,12 +378,17 @@ class Walk {
 /**
  * The directories a command started in `cwd` worked in, in order: every one it can have run in,
  * and those it only passed through. Null when its text doesn't settle that (ADR 0011). A command
- * that opens with `cd` never worked in `cwd` itself.
+ * that opens with `cd` never worked in `cwd` itself, so with `cwd` null, an unknown start, only one
+ * that opens with a `cd` to a full path has an answer.
  */
-export const commandDirectories = (command: string, cwd: string): ReadonlyArray<string> | null => {
-  if (!isAbsolute(cwd) || envMoves(command)) return null;
+export const commandDirectories = (
+  command: string,
+  cwd: string | null
+): ReadonlyArray<string> | null => {
+  if ((cwd !== null && !isAbsolute(cwd)) || envMoves(command)) return null;
 
-  if (!MOVES.test(command.replace(LINE_CONTINUATION, "").replace(QUOTING, ""))) return [cwd];
+  if (!MOVES.test(command.replace(LINE_CONTINUATION, "").replace(QUOTING, "")))
+    return cwd === null ? null : [cwd];
 
   // Another search path for `cd`.
   if (command.includes("CDPATH")) return null;
@@ -392,5 +398,7 @@ export const commandDirectories = (command: string, cwd: string): ReadonlyArray<
 
   if (!walk.finish()) return null;
 
-  return walk.leads ? walk.directories : [cwd, ...walk.directories];
+  if (walk.leads) return walk.directories;
+
+  return cwd === null ? null : [cwd, ...walk.directories];
 };

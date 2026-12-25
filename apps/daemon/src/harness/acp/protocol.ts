@@ -224,6 +224,23 @@ export const shellCommand = (fields: ToolCallFields, exact = false): string | nu
     },
   });
 
+const DIRECTORY_FIELDS = ["cwd", "Cwd", "workdir", "working_directory", "workingDirectory"];
+
+const decodeInput = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
+
+/** The directory a shell call's input names; undefined when it names none, null when unclear. */
+export const givenDirectory = (fields: ToolCallFields): string | null | undefined => {
+  const input = Option.getOrNull(decodeInput(fields.rawInput));
+
+  if (input === null) return null;
+  const given = new Set(DIRECTORY_FIELDS.flatMap((field) => input[field] ?? []));
+  const [first] = given;
+
+  if (first === undefined) return undefined;
+
+  return given.size === 1 && Predicate.isString(first) ? first : null;
+};
+
 export const exitCode = (fields: ToolCallFields): number | null =>
   Option.match(decodeExitOutput(fields.rawOutput), {
     onNone: () => null,

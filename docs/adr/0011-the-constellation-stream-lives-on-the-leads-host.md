@@ -127,7 +127,29 @@ commits, and a dirty flag can't tell that commit from another edit.
   hears of the command, without holding it, so an edit in the first moments of a command can
   come before that snapshot. One not finished when the command ends doesn't count.
 - A completion waits at most 400 ms for its tree. A later tree completes the item again.
-- The directory is where the command says it went: its starting directory and each `cd` or `pushd`
+- The directory a command was sent to is read from its call's own input, resolved as the command
+  starts and kept (`engine/commandPlaces.ts`); nothing is resolved when it ends. A link re-pointed
+  meanwhile changes nothing.
+  - An end that names the same directory, as it was sent or as it resolved, keeps it. An end that
+    names another, or that no start was seen for, leaves it unknown. A command whose directory
+    isn't known is never Verified, unless its text first changes to a full path. The refusal says
+    so, and gives the `cd <worktree> && …` to rerun it with.
+  - A background run keeps the directory of its launch. The call that collects it names only the
+    command and directory, so launches of one command that resolved differently leave it unknown.
+  - An input that names no directory means the session's. Which field names it, and how that was
+    checked (2026-12-25):
+
+    | Harness | Field | Checked against |
+    |---|---|---|
+    | fx 0.0.19 | `cwd` | fixtures, live calls |
+    | Antigravity CLI 1.6.3 | none offered; `Cwd` read if sent | fixtures, live call |
+    | Cursor CLI 2026.12.01 | never reported, so unknown | live calls, its ACP source |
+    | OpenCode 2.4.3 | `workdir` | fixtures, its source |
+    | Codex | the item's `cwd` | fixtures |
+    | Muse Code 1.5.5 | `workdir` | its tool's description only |
+    | Copilot CLI | the common spellings | nothing: not installed, not documented |
+    | Claude Code 2.1.355 | none: the session's directory | its tool's input |
+- From there, where it ran is what the command says: its starting directory and each `cd` or `pushd`
   to a plain path. `engine/commandDirectories.ts` follows the shell's own directory, and a subshell
   gives it back at its closing bracket. It answers with every directory a check can have run in,
   or that it doesn't know: a lost place costs a rerun, a wrong one a false Verified.
