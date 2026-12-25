@@ -156,3 +156,36 @@ test("a structured result keeps its words and a call its input, but not the star
     expect(heldItem(tool("t"))).toMatchObject({ output: "" });
   });
 });
+
+test("the other text a running item shows doesn't end in the start of a secret either", () => {
+  const cut = "use tskey-auth";
+  const patch = { diff: `@@ -0,0 +1,1 @@\n+${cut}\n`, added: 1, removed: 0, truncated: false };
+  const changes = [{ path: `/srv/${cut}`, kind: "add" as const, patch }];
+  const step = { text: cut, status: "pending" as const, detail: cut };
+
+  const items = [
+    TurnItem.cases.ToolCall.make({ ...tool(null), title: cut }),
+    TurnItem.cases.FileChange.make({ id: "f", startedAt: null, changes, status: "running" }),
+    TurnItem.cases.Plan.make({ id: "p", startedAt: null, steps: [step], explanation: cut }),
+    TurnItem.cases.Error.make({ id: "e", startedAt: null, message: cut }),
+    TurnItem.cases.CommandExecution.make({
+      id: "c",
+      startedAt: null,
+      command: cut,
+      sentCommand: cut,
+      cwd: "/srv",
+      output: cut,
+      exitCode: null,
+      status: "running",
+      changes,
+    }),
+  ];
+
+  whileLive("tskey-auth-k3y", () => {
+    for (const item of items) {
+      const shown = JSON.stringify(heldItem(item));
+      expect(shown).toContain("use ");
+      expect(shown).not.toContain("tskey");
+    }
+  });
+});
