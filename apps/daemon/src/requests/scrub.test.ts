@@ -121,6 +121,10 @@ test.each([
 test.each([
   ["/a/bob%3Ahunter2%40db.internal/x", "/a/[redacted]/x"],
   ["/a/bob%253Ahunter2%2540db.internal/x", "/a/[redacted]/x"],
+  ["/a/50%-bob%253Ahunter2%2540db.internal/x", "/a/[redacted]/x"],
+  ["/a/bob%3Ahunter2%40db.internal%/x", "/a/[redacted]/x"],
+  ["/a/%ff-bob%3Ahunter2%40db.internal/x", "/a/[redacted]/x"],
+  ["/a/50%/b%ff", "/a/50%/b%ff"],
   ["/a/100%2525/b%2520c", "/a/100%2525/b%2520c"],
 ])("a path's segment is read through its percent-encoding: %s", (path, expected) => {
   expect(scrubPathAndQuery(path)).toBe(expected);

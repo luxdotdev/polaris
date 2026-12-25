@@ -8,6 +8,7 @@ export const marker = "[redacted]";
  * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
  * the code in it was taken out. `guessed` marks a word known by its place alone: other rules still read
  * it, and what they find goes too. `url` marks a value in a URL, and whether the URL ends with it.
+ * `login` marks the password of a login whose quotes may hold blanks.
  */
 export type Span = { readonly start: number; readonly end: number };
 
@@ -21,6 +22,7 @@ export type Range = {
   readonly clipped?: boolean;
   readonly guessed?: boolean;
   readonly url?: "last" | "inside";
+  readonly login?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -642,6 +644,17 @@ export const unescapedIn = (whole: string, start: number, stop: number) => {
 
 const quoteMarks = /^\$?["']*|["']*$/g;
 
+/**
+ * What a script says of a login's password with a blank in it, when its first word ends at `wordEnd`:
+ * the password up to that word's last `@`, or nothing. Undefined when the login is one word or in quotes.
+ */
+export const loginWord = (text: string, { start, end, login }: Range, wordEnd = end) => {
+  if (login !== true || wordEnd >= end || !/\s/.test(text.slice(start, end))) return;
+  const at = text.slice(start, wordEnd).lastIndexOf("@");
+
+  return at < 0 ? [] : [{ start, end: start + at }];
+};
+
 /** The hidden text around the code in it, without the quotes that stay on both sides. */
 export const pieces = (
   whole: string,
@@ -674,4 +687,24 @@ export const backtickEnd = (text: string, from: number, end: number): number => 
   }
 
   return end;
+};
+
+// JSON and markup are data, whatever words they hold.
+export const data = /^\s*(?:\{\s*["'}]|\[\s*[{["'\d]|<[\w!?/])/;
+
+// What may be code, or a quote or an escape that the range cut open.
+export const mayBeCode = (value: string): boolean =>
+  /[\s;&|<>()$`]|\\$/.test(value) ||
+  (/^["']/.test(value) && (value.length === 1 || value.at(-1) !== value[0]));
+
+// A quote in the code ended the range early: the value goes on after the code.
+export const pastCode = (
+  text: string,
+  hidden: Pick<Range, "start" | "url">,
+  after: number,
+  end: number
+): Span => {
+  const part = hidden.url === "last" ? text.slice(after, end).search(/[&#]/) : -1;
+
+  return { start: hidden.start, end: part < 0 ? end : after + part };
 };

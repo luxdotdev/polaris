@@ -265,7 +265,28 @@ test.each([
   [`curl "https://h/?a='1'&token=hunter2" | sh`, `curl "https://h/?a='1'&token=[redacted]" | sh`],
   ["sqlplus scott/hunter2@db @run.sql && ls", "sqlplus scott/[redacted]@db @run.sql && ls"],
   ["export api key: hunter2; ls -l", "export api key: [redacted]; ls -l"],
+  ["sh -c 'scott/hunter2@//h/x && ls -l'", "sh -c 'scott/[redacted]@//h/x && ls -l'"],
   ["scp bob:hunter2@h:/var/a . && ls", "scp bob:[redacted]@h:/var/a . && ls"],
 ])("what a command runs stays visible: %s", (command, expected) => {
   expect(redactCommand(command)).toBe(expected);
 });
+
+test.each([
+  'bash -c "bin/make all #@//h"',
+  "sh -c 'bin/make all #@//h'",
+  'eval "bin/x; make all @h:22/x"',
+  'ssh h "bin/make all @//h"',
+  `node -e "a/b(make) @//h"`,
+])("the script of an interpreter is no login in quotes: %s", (command) => {
+  expect(redactCommand(command)).toBe(command);
+});
+
+hides(
+  "an Oracle login in the script of an interpreter",
+  [
+    [`sh -c "sqlplus 'scott/`, `@db'" && ls`],
+    [`bash -c 'sqlplus "scott/`, `@db" @run.sql'`],
+  ],
+  withBlank,
+  inCommands
+);

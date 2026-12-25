@@ -350,6 +350,7 @@ type Named = {
   readonly key?: number;
   readonly word: boolean;
   readonly url?: "last" | "inside";
+  readonly login?: boolean;
 };
 
 // What is left of a value stands near the scan: only the few ranges before its last part move.
@@ -430,6 +431,7 @@ const catchUp = (text: string, index: number, scan: Scan): boolean => {
 
     redactRange(text, rest, scan, {
       word: false,
+      login: range.login === true,
       ...(range.url !== undefined && { url: range.url }),
     });
   }

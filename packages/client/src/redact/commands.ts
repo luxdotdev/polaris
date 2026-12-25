@@ -639,7 +639,7 @@ const toolCredentials = (text: string, offset: number): ReadonlyArray<Range> => 
       const range = passwordAt(text, at, login);
 
       if (range === undefined) break;
-      found.push({ ...range, guessed: true });
+      found.push({ ...range, guessed: true, login: true });
       from = nextIndex(argumentEnd, text, pastLogin(text, at, login, range.end));
       flagged = false;
       continue;
@@ -679,5 +679,5 @@ export const oracleCredentials = (
   if (text[offset - 1] !== "/") return toolCredentials(text, offset);
   const range = passwordAt(text, loginStart(text, index, offset), offset);
 
-  return range === undefined ? [] : [{ ...range, guessed: true }];
+  return range === undefined ? [] : [{ ...range, guessed: true, login: true }];
 };

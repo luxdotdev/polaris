@@ -1,6 +1,6 @@
 /** Shape-based redaction for the Send Log, after known secrets are masked: credentials nobody declared. */
 import { Option, Predicate, Schema } from "effect";
-import { MAX_PERCENT_LAYERS } from "./decodedRuns.ts";
+import { MAX_PERCENT_LAYERS, percentDecoded } from "./decodedRuns.ts";
 import { redactNamed, redactText, redactUrls, sensitive } from "../traces/redact.ts";
 
 const REDACTED = "[redacted]";
@@ -88,20 +88,12 @@ export const scrubBody = (body: string): string =>
     Option.getOrElse(() => redactText(body))
   );
 
-const decoded = (text: string) => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-};
-
 // Whether a text, or a percent-decoding of it, has a credential-shaped part.
 const holdsSecret = (text: string): boolean => {
   let plain = text;
 
   for (let layer = 0; layer < MAX_PERCENT_LAYERS; layer++) {
-    const next = decoded(plain);
+    const next = percentDecoded(plain);
 
     if (next === plain) return false;
     plain = next;

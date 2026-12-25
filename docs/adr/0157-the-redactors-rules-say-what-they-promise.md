@@ -93,7 +93,8 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
 - **A vendor's prefix with another body**, or with a file's extension after it, is a name. `1//`, which
   starts Google's refresh tokens, is part of a path when a `/` stands right before it or after the token.
 - **What a shell would run** stays visible in a command that someone approves: a word on the line after
-  a name, or in round brackets, is a command there. Other text hides it.
+  a name, or in round brackets, is a command there. Other text hides it. In the script
+  of `sh -c`, `eval` or `node -e`, only quotes inside that script are a login's.
 - **Text made to get past it.** The redactor protects against accidents, in text as tools and people
   write it.
 
