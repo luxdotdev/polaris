@@ -3,7 +3,8 @@
  * How long opening the Mobile App takes to go live: its real connection code against a real relay
  * and real Daemons. packages/bench/README.md, "Opening the Mobile App", explains the numbers.
  *
- *   bun apps/mobile/scripts/goLive/main.ts [--samples N] [--hosts 1,4] [--rtt 0,60] [--json PATH]
+ *   bun apps/mobile/scripts/goLive/main.ts [--samples N] [--hosts 1,4] [--rtt 0,60]
+ *     [--only TEXT] [--json PATH]
  */
 import { parseArgs } from "node:util";
 import { Schema } from "effect";
@@ -21,6 +22,7 @@ const { values } = parseArgs({
     samples: { type: "string", default: "10" },
     hosts: { type: "string", default: "1,4" },
     rtt: { type: "string", default: "0,60" },
+    only: { type: "string", default: "" },
     json: { type: "string" },
   },
 });
@@ -45,7 +47,9 @@ if (samples < 1 || hostCounts.includes(0)) throw new Error("--samples and --host
 const log = (message: string) =>
   process.stderr.write(`[go-live ${(performance.now() / 1000).toFixed(1)}s] ${message}\n`);
 
-const RESUMES = SCENARIOS.map(({ name }) => name).filter((name) => name !== COLD_START);
+const CHOSEN = SCENARIOS.map(({ name }) => name).filter((name) => name.includes(values.only));
+
+const RESUMES = CHOSEN.filter((name) => name !== COLD_START);
 
 /** Phones measured at once: resumes are nearly all waiting, so they don't disturb each other. */
 const PHONES = 4;
@@ -91,7 +95,7 @@ const setups = roundTrips.flatMap((rttMs) => hostCounts.map((hosts) => ({ rttMs,
 const measureAll = async (rig: HostsRig): Promise<Cells> => {
   const cold: Array<Cells[number]> = [];
 
-  for (const { rttMs, hosts } of setups)
+  for (const { rttMs, hosts } of CHOSEN.includes(COLD_START) ? setups : [])
     cold.push(...(await measure(rig, hosts, rttMs, [COLD_START])));
 
   const waiting = setups.flatMap(({ rttMs, hosts }) =>
@@ -108,7 +112,7 @@ const measureAll = async (rig: HostsRig): Promise<Cells> => {
   await Promise.all(Array.from({ length: PHONES }, phone));
 
   return setups.flatMap(({ rttMs, hosts }) =>
-    SCENARIOS.flatMap(({ name }) =>
+    CHOSEN.flatMap((name) =>
       [...cold, ...resumed].filter(
         (cell) => cell.scenario === name && cell.hosts === hosts && cell.rttMs === rttMs
       )

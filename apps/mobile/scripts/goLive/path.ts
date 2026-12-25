@@ -12,9 +12,6 @@ const DIAL_ROUND_TRIPS = 2;
 /** Real time without a byte or a timer after which nothing more is coming. */
 const QUIET_MS = 40;
 
-/** The same, while the phone spoke last: the Host may still be working on its answer. */
-const ANSWER_MS = 120;
-
 /** The same, with no connection a byte could arrive on. */
 const UNREACHABLE_MS = 20;
 
@@ -26,8 +23,11 @@ export interface NetworkPath {
   /** Closes every connection and refuses new ones, until `up`. */
   readonly down: () => void;
   readonly up: () => void;
-  /** Nothing is in flight or expected, so only the phone's own timers can change anything. */
-  readonly quiet: (lastTimer: number) => boolean;
+  /**
+   * Nothing is in flight or expected, so only the phone's own timers can change anything. While the
+   * phone spoke last, the Host gets `answerMs` of real time to answer.
+   */
+  readonly quiet: (lastTimer: number, answerMs: number) => boolean;
   readonly stop: () => void;
 }
 
@@ -108,10 +108,10 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
 
   const reachable = () => [...pipes].some((pipe) => !pipe.silent);
 
-  const patience = () => {
+  const patience = (answerMs: number) => {
     if (!reachable()) return UNREACHABLE_MS;
 
-    return phoneSpokeLast ? ANSWER_MS : QUIET_MS;
+    return phoneSpokeLast ? answerMs : QUIET_MS;
   };
 
   return {
@@ -132,8 +132,8 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
     up: () => {
       refusing = false;
     },
-    quiet: (lastTimer) =>
-      inFlight === 0 && world.now() - Math.max(lastByte, lastTimer) >= patience(),
+    quiet: (lastTimer, answerMs) =>
+      inFlight === 0 && world.now() - Math.max(lastByte, lastTimer) >= patience(answerMs),
     stop: () => {
       for (const { phone, relay } of pipes) {
         phone.destroy();

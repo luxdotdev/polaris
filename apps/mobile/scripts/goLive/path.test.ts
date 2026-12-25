@@ -8,13 +8,13 @@ afterEach(() => {
 });
 
 /** A relay that answers every message with itself, behind a path. */
-const echoBehind = async (roundTrip: number): Promise<NetworkPath> => {
+const echoBehind = async (roundTrip: number, answer = true): Promise<NetworkPath> => {
   const echo = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch: (request, server) =>
       server.upgrade(request) ? undefined : new Response(null, { status: 400 }),
-    websocket: { message: (socket, message) => void socket.send(message) },
+    websocket: { message: (socket, message) => void (answer && socket.send(message)) },
   });
 
   const path = await openPath(`ws://127.0.0.1:${echo.port}/v1`, roundTrip);
@@ -77,11 +77,23 @@ test("a path with a message on its way isn't quiet, and becomes so once it was a
   const path = await echoBehind(60);
   const { socket, heard, opened } = dial(path);
   await opened;
-  await until(() => path.quiet(0));
+  await until(() => path.quiet(0, 40));
 
   socket.send("hello");
-  await until(() => !path.quiet(0));
-  await until(() => path.quiet(0));
+  await until(() => !path.quiet(0, 40));
+  await until(() => path.quiet(0, 40));
 
   expect(heard).toEqual(["hello"]);
+});
+
+test("a Host that owes an answer has as long to give it as the caller says", async () => {
+  const path = await echoBehind(0, false);
+  const { socket, opened } = dial(path);
+  await opened;
+
+  socket.send("anyone?");
+  await until(() => !path.quiet(0, 40));
+  await until(() => path.quiet(0, 40));
+
+  expect(path.quiet(0, 60_000)).toBe(false);
 });

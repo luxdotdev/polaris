@@ -42,8 +42,19 @@ const WARM_UP = 3;
 /** Longer than every wait the connection code has: past it, a scenario is stuck. */
 const STUCK_MS = 30 * MINUTE;
 
+/** Real time a Host gets for an answer the measurement waits for, however busy this machine is. */
+const OWED_MS = 2_000;
+
+/** Between samples the phone speaks last with acknowledgements, which nobody answers. */
+const ACKNOWLEDGED_MS = 120;
+
 /** Lets time pass until `done`, skipping waits that only the phone's own timers can end. */
-const until = async ({ clock, path, recorder }: Bench, done: () => boolean, deadline?: number) => {
+const until = async (
+  { clock, path, recorder }: Bench,
+  done: () => boolean,
+  answerMs: number,
+  deadline?: number
+) => {
   const stuckAt = clock.now() + STUCK_MS;
 
   while (!done()) {
@@ -51,7 +62,7 @@ const until = async ({ clock, path, recorder }: Bench, done: () => boolean, dead
     const next = Math.min(clock.nextDue() ?? Infinity, deadline ?? Infinity);
     const wait = next - clock.now();
 
-    const settled = !recorder.dialling() && path.quiet(clock.lastFired());
+    const settled = !recorder.dialling() && path.quiet(clock.lastFired(), answerMs);
 
     if (settled && wait > 1 && Number.isFinite(wait)) clock.suspend(wait);
     else await world.sleep(1);
@@ -61,7 +72,7 @@ const until = async ({ clock, path, recorder }: Bench, done: () => boolean, dead
 const pass = (bench: Bench, ms: number) => {
   const at = bench.clock.now() + ms;
 
-  return until(bench, () => bench.clock.now() >= at, at);
+  return until(bench, () => bench.clock.now() >= at, ACKNOWLEDGED_MS, at);
 };
 
 /** Opens the app with `open` and waits until every Host is Connected with its Snapshot. */
@@ -79,8 +90,13 @@ const measure = async (
       bench,
       () =>
         watches.every((watch) => watch.snapshotAt() !== null) &&
-        phone.connections.every((connection) => connection.status().state === "connected")
-    );
+        phone.connections.every((connection) => connection.status().state === "connected"),
+      OWED_MS
+    ).catch((error: Error) => {
+      const losses = watches.flatMap((watch) => [...watch.losses()]);
+
+      throw new Error(`${error.message}; they were lost to: ${losses.join(" | ")}`);
+    });
 
     return {
       connectedMs: Math.max(0, ...watches.map((watch) => watch.connectedAt() - started)),
@@ -160,7 +176,7 @@ const resume = (
     });
 
     try {
-      await until(bench, () => seen === phone.connections.length);
+      await until(bench, () => seen === phone.connections.length, OWED_MS);
 
       for (let n = 0; n < samples; n += 1) {
         await pass(bench, SETTLED_MS);
