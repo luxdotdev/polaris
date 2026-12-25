@@ -1,5 +1,6 @@
 import { querySecret, sensitive, vendorToken } from "./keys.ts";
-import { isPlainLogin } from "./forms.ts";
+import { isPlainLogin, serviceScheme } from "./commands.ts";
+import { isWeakName, nameField, weakCredential } from "./pairs.ts";
 import { marker } from "./scan.ts";
 
 // A quote or angle bracket belongs to a password only before more of it: `"https://h:80","a@b"` has none.
@@ -27,7 +28,26 @@ const nextLogin = String.raw`[a-z][a-z0-9+.-]{0,32}:\/\/[^\s/?#@:"'<>\\,;|)]{0,2
 
 const urlStart = String.raw`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:${urlLogin})?`;
 
-const urlPattern = new RegExp(String.raw`${urlStart}[^\s<>"']+`, "gi");
+// `?password='x'`: a quote after `=` opens a value, unless what closes a string or an attribute follows.
+const quotedPart = String.raw`(?<==)(?:'(?![\s+),;:\]}<>.\\]|$)[^'\r\n]+'?|"(?![\s+),;:\]}<>.\\]|$)[^"\r\n]+"?)`;
+
+// The URL up to a first quoted value, and the rest.
+const urlPattern = new RegExp(
+  String.raw`(${urlStart}[^\s<>"']+)((?:${quotedPart}[^\s<>"']*)*)`,
+  "gi"
+);
+
+const singleUrl = new RegExp(String.raw`${urlStart}[^\s<>"']+`, "gi");
+
+const quotedParts = new RegExp(`(${quotedPart})`);
+
+const entityQuote = "&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]);";
+
+// `?password=&quot;x&quot;` once its value, empty before the `&`, was hidden.
+const entityValue = new RegExp(
+  String.raw`(?<==\[redacted\])${entityQuote}(?![\s+),;:\]}<>.&]|$)[^&]{1,1024}(?:${entityQuote})?`,
+  "gi"
+);
 
 // In free text a URL ends before a glued `;key=`, `,key=`, `|key=` or `)key=`, before the next URL of a
 // list when that has a login, at an escape or an encoded quote, but not at an encoded `&` or `=` (V-253).
@@ -95,19 +115,28 @@ const layers = (value: string): ReadonlyArray<string> => {
   return decoded;
 };
 
-// A database's or a broker's URL names no file or package with an `@`, so `bob:12345/x@host` is a login;
-// in any other URL those digits are the port (ADR 0157). It ends at the last `@`, as drivers split it.
-const slashLogin =
-  /^((?:postgres(?:ql)?|mysqlx?|mariadb|mongodb|rediss?|valkeys?|amqps?|mssql|sqlserver|cockroachdb|clickhouse|cassandra|nats|smtps?|ldaps?)(?:\+[\w.-]{1,32})?:\/\/)[^\s/?#@:]{0,256}:\d{1,5}\/[^\s?#]{0,1024}@(?=[\w[])/i;
+// It ends at the last `@`, as drivers split it.
+const slashLogin = new RegExp(
+  String.raw`(${serviceScheme}:\/\/)[^\s/?#@:]{0,256}:\d{1,5}\/[^\s?#]{0,1024}@(?=[\w[])`,
+  "i"
+);
 
-// A key of a JSON object: `{"password":`, `{\"password\":` or `,password:`.
-const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:/g;
+const firstSlashLogin = new RegExp(`^${slashLogin.source}`, "i");
 
-// `https://bob:hunter2@host/` inside a query value; `host:8080/` is no password.
-const nestedUserinfo = /:\/\/[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s@]{1,256}@/;
+// `\u0070assword` in JSON is `password`.
+const jsonEscape = /(?<!\\)\\+u([0-9a-f]{4})/gi;
+
+// A key of a JSON object, before its value: `{"password":`, `{\"password\":` or `,password:`.
+const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:\s{0,16}/g;
+
+const jsonName = /\\{0,8}["']?([\w.$ -]{1,128})/y;
+
+// `https://bob:hunter2@host/` or `https://token@host/` inside a query value; `host:8080/` is no password.
+const nestedUserinfo =
+  /:\/\/(?:[^\s/?#@]{1,1024}@[\w[]|[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s@]{1,1024}@)/;
 
 // `?next=//bob:hunter2@host/`: a login of a URL without its scheme.
-const nestedRelative = /^\/\/[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s@/?#]{1,256}@[\w[]/;
+const nestedRelative = /^\/\/[^\s/?#@]{1,1024}@[\w[]/;
 
 const nestedUser = /^([\w.-]{1,256}):/;
 
@@ -121,16 +150,40 @@ const nestedLogin = (decoded: string): boolean => {
   );
 };
 
+const namesValue = (key: string, name: string): boolean =>
+  (nameField.test(key) || /^k$/i.test(key)) && sensitive(name);
+
+/** `{"password":"x"}`, `{"pin":1234}` and `{"name":"password","value":"x"}`, with its keys escaped or not. */
+const jsonSecret = (json: string): boolean => {
+  const plain = json.replace(jsonEscape, (_, code: string) =>
+    String.fromCharCode(Number.parseInt(code, 16))
+  );
+
+  let named = false;
+  let valued = false;
+
+  for (const { 0: found, 1: key = "", index } of plain.matchAll(jsonKey)) {
+    const at = index + found.length;
+
+    if (sensitive(key) || weakCredential(key, plain, at) !== undefined) return true;
+    jsonName.lastIndex = at;
+    named ||= namesValue(key, jsonName.exec(plain)?.[1] ?? "");
+    valued ||= /^(?:(?:header)?val(?:ue)?|v)$/i.test(key);
+  }
+
+  return named && valued;
+};
+
 const nestedSecret = (decoded: string): boolean => {
   if (vendorToken.test(decoded) || nestedLogin(decoded)) return true;
 
-  if (decoded.includes("{")) {
-    for (const nested of decoded.matchAll(jsonKey)) if (sensitive(nested[1] ?? "")) return true;
-  }
+  if (decoded.includes("{") && jsonSecret(decoded)) return true;
 
   if (!decoded.includes("=")) return false;
 
-  for (const nested of decoded.matchAll(nestedKey)) if (querySecret(nested[1] ?? "")) return true;
+  for (const { 1: key = "" } of decoded.matchAll(nestedKey)) {
+    if (querySecret(key) || querySecret(key.slice(key.lastIndexOf(",") + 1))) return true;
+  }
 
   return false;
 };
@@ -141,7 +194,7 @@ const secretValue = (value: string): boolean => layers(value).some(nestedSecret)
 // Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`. After a colon, up to
 // five digits and a `/` are a port: `host:8080/@scope` can't be told from a password `8080/`.
 const scrubFirstLogin = (url: string): string => {
-  const plain = /^(\w[\w+.-]*:\/\/)[^/?#]*@/.exec(url) ?? slashLogin.exec(url);
+  const plain = /^(\w[\w+.-]*:\/\/)[^/?#]*@/.exec(url) ?? firstSlashLogin.exec(url);
 
   if (plain) return `${plain[1]}${marker}@${url.slice(plain[0].length)}`;
   const user = /^(\w[\w+.-]*:\/\/)[^/?#@:]*:(?!\d{0,5}(?:[/?#]|$))/.exec(url);
@@ -151,14 +204,19 @@ const scrubFirstLogin = (url: string): string => {
 };
 
 // `https://proxy/https://bob:x@host/`: a login of a URL in the path.
-const pathLogin = /:\/\/[^\s/?#@]*@/g;
+const pathLogin = /:\/\/(?:[^\s/?#@]*|[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s?#@]{1,1024})@/g;
+
+const pathSlashLogin = new RegExp(slashLogin.source, "gi");
 
 const scrubUserinfo = (url: string): string => {
   const safe = scrubFirstLogin(url);
   const query = safe.search(/[?#]/);
   const end = query < 0 ? safe.length : query;
 
-  return safe.slice(0, end).replace(pathLogin, `://${marker}@`) + safe.slice(end);
+  return (
+    safe.slice(0, end).replace(pathSlashLogin, `$1${marker}@`).replace(pathLogin, `://${marker}@`) +
+    safe.slice(end)
+  );
 };
 
 // An encoded letter, digit, `-`, `.` or `_` after a vendor's token goes on with it; `%2F` does not.
@@ -170,19 +228,35 @@ const pathVendor = new RegExp(`(?:${vendorToken.source})(?:${encodedTail})?`, "g
 const pathSecret =
   /(?<=\/bot\d{3,20}:)[\w-]{20,}|(?<=hooks\.slack\.com\/services\/[^/?#]{1,64}\/[^/?#]{1,64}\/)[^/?#]+|(?<=\/api\/webhooks\/\d{1,32}\/)[^/?#]+/g;
 
+// The start of a value, which is enough to judge it: a path's value goes on to its segment's end.
+const MAX_JUDGED = 512;
+
+// The value of a PIN or a seed counts too (V-529).
+const isNamed = (name: string, value: string): boolean =>
+  sensitive(name) ||
+  (isWeakName(name) &&
+    layers(value.slice(0, MAX_JUDGED)).some(
+      (plain) => weakCredential(name, plain, 0) !== undefined
+    ));
+
 // `/token=x/` and `/(password=x)`: a credential name and a value in a path segment (V-259).
 const pathSegment = /(?<=[/(])[^/()]+/g;
 
 // `=`, percent-encoded up to nine times, or Gson's `\u003d`.
 const segmentEquals = /=|%(?:25){0,8}3d|(?<!\\)\\+u003d/gi;
 
-const segmentKey = /(?:^|[:@!*])([\w.%-]{1,128})$/;
+const segmentKey = /(?:^|[^\w.%-])([\w.%-]{1,128})$/;
 
-// A short lower-case word names a page (`/password=docs`), not a credential.
-const pageWord = /^[a-z]{1,12}$/;
+// A directory in a stack frame: `file:///app/auth=notes/server.mjs`.
+const directoryWord = /^[a-z]{1,12}$/;
+
+const encodedLogin = (segment: string): boolean =>
+  segment.includes("%") &&
+  layers(segment).some((plain) => plain.includes("://") && nestedLogin(plain));
 
 // Each `=` may be the one after the name: `a%3Dtoken=x`.
-const scrubSegment = (segment: string): string => {
+const scrubSegment = (segment: string, isFile: boolean): string => {
+  if (encodedLogin(segment)) return marker;
   let from = 0;
 
   for (const { 0: equals, index } of segment.matchAll(segmentEquals)) {
@@ -193,7 +267,9 @@ const scrubSegment = (segment: string): string => {
 
     if (value === "" || value === marker) return segment;
 
-    if (key !== undefined && !pageWord.test(value) && layers(key).some(sensitive)) {
+    if (isFile && directoryWord.test(value)) continue;
+
+    if (key !== undefined && layers(key).some((name) => isNamed(name, value))) {
       return segment.slice(0, from) + marker;
     }
   }
@@ -210,13 +286,14 @@ const scrubPath = (url: string): string => {
 
   if (pathStart < 0 || pathStart >= end) return url;
   const path = url.slice(pathStart, end);
+  const isFile = /^file:/i.test(url);
 
   const safe = url
     .slice(0, end)
     .replace(pathSecret, marker)
     .slice(pathStart)
     .replace(pathVendor, marker)
-    .replace(pathSegment, scrubSegment);
+    .replace(pathSegment, (segment) => scrubSegment(segment, isFile));
 
   return safe === path ? url : url.slice(0, pathStart) + safe + url.slice(end);
 };
@@ -240,7 +317,7 @@ const scrubPair = (pair: string, lead: number): string => {
   if (value === marker) return pair;
 
   const named = layers(pair.slice(lead, equals.index)).some((key) =>
-    key.split("?").some(querySecret)
+    key.split("?").some((name) => querySecret(name) || isNamed(name, value))
   );
 
   return named || secretValue(value) ? `${pair.slice(0, valueAt)}${marker}` : pair;
@@ -317,6 +394,52 @@ const listItems = (url: string): ReadonlyArray<string> => {
 
 export const scrubUrl = (url: string): string => listItems(url).map(scrubOne).join("");
 
+const endsInEquals = new RegExp(`(?:${segmentEquals.source}|${encodedEquals})$`, "i");
+
+// What may follow the quote that closes a string or an attribute, or a glued shell word.
+const closesQuote = /^(?:$|[\s+),;:\]}<>.\\])/;
+
+/** Whether a URL ends in `password=`, before a quote that opens its value; `next` is what follows the quote. */
+export const opensQuotedValue = (url: string, next: string): boolean =>
+  !closesQuote.test(next) && endsInEquals.test(url) && scrubUrl(`${url}0`).endsWith(marker);
+
+/** `?password=[redacted]` without its marker: the value stands in quotes after it. */
+export const withoutEmptyValue = (safe: string): string =>
+  safe.endsWith(marker) ? safe.slice(0, -marker.length) : safe;
+
+const BASE = "https://x/";
+
+// A quoted value under any other name: a secret by itself, or text that may hold a URL.
+const scrubOther = (quoted: string): string => {
+  const inner = quoted.slice(1, quoted.at(-1) === quoted[0] ? -1 : undefined);
+
+  return secretValue(inner) ? marker : redactUrls(quoted);
+};
+
+// The rest holds quoted values and what is between them: a value goes whole when its name is secret.
+const scrubQuoted = (_: string, url: string, rest: string): string => {
+  const safe = [scrubUrl(url).replace(entityValue, "")];
+
+  if (rest === "") return safe.join("");
+
+  // The first value stands after the URL's `=`.
+  const parts = `=${rest}`.split(quotedParts);
+  let before = url;
+
+  for (let index = 1; index < parts.length; index += 2) {
+    const secret = scrubUrl(`${before}0`).endsWith(marker);
+    const after = parts[index + 1] ?? "";
+
+    if (secret) safe.push(withoutEmptyValue(safe.pop() ?? ""), marker);
+    else safe.push(scrubOther(parts[index] ?? ""));
+    before = BASE + after;
+    safe.push(scrubUrl(before).replace(entityValue, "").slice(BASE.length));
+  }
+
+  // The login of a URL inside a quoted value may hold the quote that seemed to close it.
+  return safe.join("").replace(singleUrl, scrubUrl);
+};
+
 /** Preserve URL spelling, paths and stack-frame locations; only credentials are replaced. */
 export const redactUrls = (text: string): string =>
-  text.includes("://") ? text.replace(urlPattern, scrubUrl) : text;
+  text.includes("://") ? text.replace(urlPattern, scrubQuoted) : text;

@@ -249,7 +249,7 @@ const pairValue = (pair: Pair, start: number): Range | undefined => {
 // An unquoted `value=` word ends at a blank, `>` or `/>`.
 const attributeStop = /[\s>]|\/>/g;
 
-const nameField = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
+export const nameField = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
 
 const nameWord = /[^\s,;&"'`}>\]\\]{1,128}/y;
 
@@ -457,11 +457,23 @@ const partCredential = ({ text, before }: Pair, start: number): Range | undefine
   return value === close ? undefined : credential(text, value, nextIndex(partEnd, text, value));
 };
 
-// Names of a credential or of a plain number: only a value that looks random is hidden.
-const opaqueOnly = /^(?:[\w-]{0,64}[_-])?(?:seed|salt|sas)$/i;
+// Names of a credential or of a plain thing: only a value that looks random is hidden.
+const opaqueOnly = /^(?:(?:[\w.-]{0,64}[._-])?(?:seed|salt|sas)|(?:[\w.-]{0,64}\.)?bearer)$/i;
+
+const pinName = /^(?:[\w.-]{0,64}\.)?pin$/i;
+
+/** A name that needs a value of its own shape to be a credential's. */
+export const isWeakName = (name: string): boolean => opaqueOnly.test(name) || pinName.test(name);
+
+/** The value at `start` under a name that needs one of its own shape to be a credential (V-529). */
+export const weakCredential = (name: string, text: string, start: number): Range | undefined => {
+  if (pinName.test(name)) return pinCredential(text, start);
+
+  return opaqueOnly.test(name) ? opaqueCredential(text, start) : undefined;
+};
 
 const fieldCredential = (pair: Pair, name: string, start: number): Range | undefined => {
-  if (opaqueOnly.test(name)) return opaqueCredential(pair.text, start);
+  if (isWeakName(name)) return weakCredential(name, pair.text, start);
 
   const part = pair.separator === "=" ? partCredential(pair, start) : undefined;
 
@@ -622,10 +634,6 @@ export const pairCredential = (found: Pair): Range | undefined => {
   const start = valueStart(pair);
 
   if (/^private-lines$/i.test(name)) return puttyKey(text, start);
-
-  if (/^pin$/i.test(name)) return pinCredential(text, start);
-
-  if (/^bearer$/i.test(name) && pair.separator === "=") return opaqueCredential(text, start);
 
   const named = (candidate: string) =>
     sensitiveName(text, candidate.replace(sourceFile, ""), before);

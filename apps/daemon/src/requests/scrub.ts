@@ -1,6 +1,6 @@
 /** Shape-based redaction for the Send Log, after known secrets are masked: credentials nobody declared. */
 import { Option, Predicate, Schema } from "effect";
-import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
+import { redactNamed, redactText, redactUrls, sensitive } from "../traces/redact.ts";
 
 const REDACTED = "[redacted]";
 
@@ -40,6 +40,13 @@ const scrubItem = (child: Json, items: ReadonlyArray<Json>, index: number): Json
   return named && Predicate.isString(child) && child !== "" ? REDACTED : scrubJson(child);
 };
 
+// `{"pin":1234}`, as the redactor reads it in text (V-529).
+const scrubNamed = (key: string, child: Json): Json => {
+  const plain = Predicate.isNumber(child) ? String(child) : child;
+
+  return (Predicate.isString(plain) ? redactNamed(key, plain) : undefined) ?? scrubJson(child);
+};
+
 /** Values under credential keys become the marker; every other string goes through redactText. */
 const scrubJson = (value: Json): Json => {
   if (Predicate.isString(value)) return redactText(value);
@@ -61,7 +68,7 @@ const scrubJson = (value: Json): Json => {
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
       key,
-      secret(key) && !isEmpty(child) ? REDACTED : scrubJson(child),
+      secret(key) && !isEmpty(child) ? REDACTED : scrubNamed(key, child),
     ])
   );
 };

@@ -1,6 +1,6 @@
 /** Shell text as scripts of commands and words: where a value ends and what in it runs (V-547). */
 import * as names from "./keys.ts";
-import { endOf, pieces, type Span, unescapedIn } from "./scan.ts";
+import { backtickEnd, endOf, pieces, type Span, unescapedIn } from "./scan.ts";
 
 /** `$(…)`, `` `…` `` or `<(…)`, with the script inside it. */
 export type Substitution = Span & { readonly script: Script; readonly backtick: boolean };
@@ -84,14 +84,16 @@ const readSubstitution = (reader: Reader, open: number, close: ")" | "`"): Subst
 
   step(reader, open);
   reader.depth++;
-  const outer = reader.heredocs;
+  const { heredocs, end } = reader;
 
   reader.heredocs = [];
 
   if (reader.depth > MAX_DEPTH) breakOff(reader);
+  else if (close === "`") reader.end = backtickEnd(reader.text, reader.at, end);
   const script = readScript(reader, close);
 
-  reader.heredocs = outer;
+  reader.heredocs = heredocs;
+  reader.end = end;
   reader.depth--;
 
   if (char(reader) === close) step(reader);

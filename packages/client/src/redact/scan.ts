@@ -194,7 +194,8 @@ const keySeparatorAhead = new RegExp(`${keyTailSource}${separatorSource}`, "iy")
 const nonKeyCredential = (text: string, start: number, end: number): Range | undefined =>
   endOf(keySeparatorAhead, text, end) > end ? undefined : credential(text, start, end);
 
-const opaqueWord = /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}>]|\.(?:\s|$))/y;
+const opaqueWord =
+  /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}>&]|\\+(?:["'`nrt]|u00)|\.(?:\s|$))/y;
 
 const nonCredential = /^(?:[\da-f-]+$|sha(?:1|256|384|512)-)/i;
 
@@ -202,11 +203,10 @@ const mixed = (word: string) => /[a-z]/.test(word) && /[A-Z]/.test(word) && /\d/
 
 /** A bounded, mixed-case word with digits, excluding hashes, UUIDs and compound paths. */
 export const opaqueCredential = (text: string, start: number): Range | undefined => {
-  const quote = text[start];
-  const from = isQuote(quote) ? start + 1 : start;
+  const from = start + openLength(text, start);
   const end = endOf(opaqueWord, text, from);
 
-  if (end === from || (from !== start && text[end] !== quote)) return;
+  if (end === from || !text.startsWith(text.slice(start, from), end)) return;
   const word = text.slice(from, end);
 
   if (!mixed(word) || nonCredential.test(word)) return;
@@ -214,12 +214,15 @@ export const opaqueCredential = (text: string, start: number): Range | undefined
   return nonKeyCredential(text, from, end);
 };
 
-const pinValue = /\d{4,8}(?=$|[\s),;\]}])/y;
+const pinValue = /\d{4,8}(?=$|[\s"'`),;\]}&]|\\+(?:["'`nrt]|u00))/y;
 
 export const pinCredential = (text: string, start: number): Range | undefined => {
-  const end = endOf(pinValue, text, start);
+  const from = start + openLength(text, start);
+  const end = endOf(pinValue, text, from);
 
-  return end > start ? nonKeyCredential(text, start, end) : opaqueCredential(text, start);
+  return end > from && text.startsWith(text.slice(start, from), end)
+    ? nonKeyCredential(text, from, end)
+    : opaqueCredential(text, start);
 };
 
 // `token is x`, `password -> x`, `token: is x`, `secret (x)`, `passwd [x]` and a value on the next line.
@@ -630,4 +633,17 @@ export const pieces = (
   }
 
   return found;
+};
+
+/** Where a backtick substitution ends: at its first bare backtick, in a quote inside it or not. */
+export const backtickEnd = (text: string, from: number, end: number): number => {
+  for (let at = text.indexOf("`", from); at >= 0 && at < end; at = text.indexOf("`", at + 1)) {
+    let slashes = at;
+
+    while (slashes > from && text[slashes - 1] === "\\") slashes--;
+
+    if ((at - slashes) % 2 === 0) return at;
+  }
+
+  return end;
 };

@@ -4,12 +4,17 @@ import {
   configSetCredential,
   flag,
   flagCredential,
+  isUserinfo,
   netUse,
   netUseCredential,
+  oracle,
+  oracleCredentials,
   positional,
   positionalCredentials,
   secureString,
   secureStringCredential,
+  userinfo,
+  userinfoCredential,
 } from "./commands.ts";
 import {
   bearer,
@@ -22,32 +27,35 @@ import {
   escapedXml,
   insert,
   insertCredentials,
-  isUserinfo,
   login,
   loginCredential,
   named,
   namedCredential,
   netrcCredential,
-  oracle,
-  oracleCredential,
   redisAuth,
   redisAuthCredential,
   sql,
   sqlCredential,
   tuple,
   tupleCredential,
-  userinfo,
-  userinfoCredential,
   xml,
 } from "./forms.ts";
 import { keyId, sensitive, vendorToken } from "./keys.ts";
-import { escapedKey, hasRareEscape, key, pairCredential, separatorOf } from "./pairs.ts";
+import {
+  escapedKey,
+  hasRareEscape,
+  key,
+  pairCredential,
+  separatorOf,
+  weakCredential,
+} from "./pairs.ts";
 import {
   credential,
   forgetText,
   keysIn,
   marker,
   numbered,
+  openLength,
   pemEnd,
   type Range,
   scanApart,
@@ -56,7 +64,7 @@ import {
   valueEnd,
 } from "./scan.ts";
 import { shellReader, type ShellReader } from "./shell.ts";
-import { scrubUrl, urlToken } from "./urls.ts";
+import { opensQuotedValue, scrubUrl, urlToken, withoutEmptyValue } from "./urls.ts";
 
 export { sensitive } from "./keys.ts";
 
@@ -235,8 +243,6 @@ const keyRange = (found: Found, tokens: Tokens, label: string): Range | undefine
 const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
   const { text, match, offset } = found;
 
-  if (match[tokens.oracle] !== undefined) return oracleCredential(text, match.index, offset);
-
   if (match[tokens.netuse] !== undefined) return netUseCredential(text, offset);
 
   if (match[tokens.configset] !== undefined) return configSetCredential(text, offset);
@@ -261,7 +267,14 @@ const secretRange = (text: string, match: RegExpExecArray, tokens: Tokens): Rang
   const label = match[0].slice(0, -1);
 
   if (!sensitive(label) && isUserinfo(text, match, offset)) {
-    return userinfoCredential(text, match, offset);
+    const range = userinfoCredential(text, match, offset);
+
+    if (range === undefined) return;
+
+    // A user may be a token itself, and a password may start another rule, as in `bob:<password>@h`.
+    const start = vendorToken.test(label) ? match.index : range.start;
+
+    return { ...range, start, later: true, guessed: true };
   }
 
   return pairCredential({ text, label, before: match.index, offset, separator: ":" });
@@ -440,10 +453,13 @@ const codeInUrl = /[;&|<>()$`]/;
 const pushCode = (text: string, end: number, scan: Scan) => {
   const { pattern } = scan.tokens;
   const { lastIndex } = pattern;
-  const code = text.slice(scan.copied, end);
+  // The `@` and a letter of its host make `https://bob:x` a login.
+  const host = /^@[\w[]/.exec(text.slice(end, end + 2))?.[0] ?? "";
+  const code = text.slice(scan.copied, end) + host;
   const inner = scanApart(() => redactWith(code, scan.tokens, scan.command, scan.reread));
+  const isKept = host !== "" && inner.text.endsWith(host);
 
-  push(scan, inner.text, "");
+  push(scan, isKept ? inner.text.slice(0, -host.length) : inner.text, "");
   scan.copied = end;
   scan.tokens = inner.tokens;
   scan.tokens.pattern.lastIndex = lastIndex;
@@ -507,15 +523,41 @@ const redactRestOfUrl = (start: number, url: string, safeUrl: string, scan: Scan
   scan.tokens.pattern.lastIndex = Math.max(scan.copied, start + 1);
 };
 
+// An entity's quote is in the URL's match, but for its `;`.
+const quoteEntity = /&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27])$/i;
+
+// `https://h/?password='x'` and `https://h/Users(password='x')`: the URL's match ends before the quote.
+const quotedValue = (text: string, start: number, url: string): Range | undefined => {
+  const at = start + url.length;
+  const quote = text.slice(at, at + openLength(text, at));
+
+  // The quote that opened before the URL closes after it.
+  if (quote === "" || text.slice(Math.max(0, start - quote.length), start) === quote) return;
+
+  if (!opensQuotedValue(url, text.charAt(at + quote.length))) return;
+
+  return credential(text, at, valueEnd(text, at, "word"));
+};
+
 const redactUrl = (text: string, match: RegExpExecArray, found: string, scan: Scan) => {
-  const url = withoutQuotedPair(text, match.index, found);
-  const safeUrl = scrubUrl(url);
+  const whole = found.replace(quoteEntity, "");
+  const quoted = quotedValue(text, match.index, whole);
+  const url = withoutQuotedPair(text, match.index, quoted === undefined ? found : whole);
+
+  if (quoted !== undefined) addAhead(scan, [quoted]);
+  const safe = scrubUrl(url);
+  const safeUrl = quoted === undefined ? safe : withoutEmptyValue(safe);
 
   scan.tokens.pattern.lastIndex = match.index + url.length;
 
   if (url === safeUrl) return;
 
-  if (match.index < scan.copied) return redactRestOfUrl(match.index, url, safeUrl, scan);
+  const inside = scan.ahead.at(-1)?.start ?? text.length;
+
+  // Code in the URL is read apart, past what another rule found in it: that goes ahead with the URL's own.
+  if (match.index < scan.copied || (inside < match.index + url.length && codeInUrl.test(url))) {
+    return redactRestOfUrl(match.index, url, safeUrl, scan);
+  }
 
   if (codeInUrl.test(url) && redactUrlCode(text, match.index, url, safeUrl, scan)) return;
 
@@ -574,6 +616,10 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
     return redactInsert(text, match[tokens.columns] ?? "", scan);
   }
 
+  if (match[tokens.oracle] !== undefined) {
+    return addAhead(scan, oracleCredentials(text, match.index, tokens.pattern.lastIndex));
+  }
+
   const command = match[tokens.positional];
 
   if (command !== undefined) {
@@ -584,8 +630,10 @@ const redactMatch = (text: string, match: RegExpExecArray, scan: Scan) => {
 
   if (range === undefined || range.start < scan.copied) return;
 
-  // A value further on, past other fields: what stands between is scanned as usual.
-  if (range.later === true) return addAhead(scan, [range]);
+  const first = scan.ahead.at(-1)?.start ?? text.length;
+
+  // A value further on, past other fields or another value: what stands between is scanned as usual.
+  if (range.later === true || first < range.start) return addAhead(scan, [range]);
 
   const { pattern } = tokens;
 
@@ -684,6 +732,16 @@ const redact = (text: string, command: boolean): string => {
  * command stays visible where the text reads as one; in doubt it is hidden with the value.
  */
 export const redactText = (text: string): string => redact(text, false);
+
+/**
+ * The value of a field named `name`, hidden where text hides it after that name but `sensitive` doesn't
+ * know it: a PIN, or a random-looking `seed`, `salt`, `sas` or `bearer`. Undefined when it is none.
+ */
+export const redactNamed = (name: string, value: string): string | undefined => {
+  const range = weakCredential(name, value.trim(), 0);
+
+  return range === undefined || range.keep === true ? undefined : marker;
+};
 
 /**
  * `redactText` for a text known to be a shell command: a value ends where the shell ends it, and a
