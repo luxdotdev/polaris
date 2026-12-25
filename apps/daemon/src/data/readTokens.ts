@@ -37,14 +37,38 @@ export const fromSyntax = (mode: ReadMode): ReadonlySet<string> => FROM_SYNTAX[m
 const ENDS = "where group order having limit";
 
 /**
- * Words that end a FROM clause. PostgreSQL takes these as a name only after `AS`. The others take
- * more words as aliases and have no whole rows, so there a FROM clause read as too long is safe.
+ * Words that end a FROM clause; PostgreSQL and MySQL 8 take these as a name only after `AS`. SQLite
+ * takes more words as aliases and has no whole rows, so there a FROM clause read as too long is safe.
  */
 const ENDS_FROM = {
-  postgres: new Set(`${ENDS} offset union intersect except window returning fetch for`.split(" ")),
-  mysql: new Set(ENDS.split(" ")),
+  postgres: new Set(
+    `${ENDS} offset union intersect except window returning fetch for into`.split(" ")
+  ),
+  mysql: new Set(`${ENDS} union except window for lock into`.split(" ")),
   sqlite: new Set(ENDS.split(" ")),
 };
+
+/** Words that end one only since this version of MySQL; before it they may be a table's alias. */
+const ENDS_FROM_SINCE = new Map([
+  ["intersect", 80_031],
+  ["qualify", 80_400],
+]);
+
+/** Whether a word ends a FROM clause, given the keywords just before it, latest first. */
+const endsFrom = (word: string, mode: ReadMode, [before]: ReadonlyArray<string>) => {
+  if (mode.engine !== "mysql") return ENDS_FROM[mode.engine].has(word);
+
+  // An index hint goes on with the FROM clause: `USE INDEX FOR ORDER BY (k)`.
+  if (before === "for" || (word === "for" && (before === "index" || before === "key")))
+    return false;
+  const since = ENDS_FROM_SINCE.get(word);
+
+  return since === undefined ? ENDS_FROM.mysql.has(word) : (mode.version ?? 0) >= since;
+};
+
+/** Whether the bracket after these keywords, latest first, lists indexes or partitions. */
+const listsParts = ([last = "", before]: ReadonlyArray<string>) =>
+  ["index", "key", "partition"].includes(last) || (last === "join" && before === "for");
 
 const WORD = /^[\w$\u0080-\uffff]/;
 
@@ -134,11 +158,13 @@ const isSymbol = (lexeme: Lexeme | undefined, text: string) =>
   lexeme?.kind === "symbol" && lexeme.lower === text;
 
 /** Moves the level on at a word that is syntax there. */
-const enter = (level: Level, word: string, mode: ReadMode, compares: boolean) => {
+const enter = (level: Level, word: string, mode: ReadMode, keywords: ReadonlyArray<string>) => {
+  const compares = /^distinct (?:not )?is\b/.test(keywords.join(" "));
+
   if (word === "select") Object.assign(level, { clause: "select", selects: true, joining: false });
   else if (word === "from" && level.selects && !compares)
     Object.assign(level, { clause: "from", joining: false });
-  else if (ENDS_FROM[mode.engine].has(word))
+  else if (endsFrom(word, mode, keywords))
     Object.assign(level, { clause: "other", joining: false });
   else if (level.clause === "from" && (word === "on" || word === "using"))
     Object.assign(level, { clause: "other", joining: true });
@@ -171,14 +197,14 @@ const withClauses = (lexemes: ReadonlyArray<Lexeme>, mode: ReadMode): ReadToken[
       const item =
         level.clause === "from" &&
         lexeme.lower === "(" &&
+        !listsParts(keywords) &&
         (before?.kind === "symbol" || (before?.kind === "word" && syntax.has(before.lower)));
 
       levels.push({ clause: item ? "from" : "other", selects: false, joining: false });
     } else if ((isSymbol(lexeme, ")") || isSymbol(lexeme, "]")) && levels.length > 1) levels.pop();
     else if (isSymbol(lexeme, ",") && level.joining)
       Object.assign(level, { clause: "from", joining: false });
-    else if (keyword)
-      enter(level, lexeme.lower, mode, /^distinct (?:not )?is\b/.test(keywords.join(" ")));
+    else if (keyword) enter(level, lexeme.lower, mode, keywords);
 
     before = lexeme;
     keywords = keyword ? [lexeme.lower, ...keywords.slice(0, 2)] : [];

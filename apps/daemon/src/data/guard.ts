@@ -4,6 +4,8 @@ import { DataError } from "@polaris/protocol";
 export interface LexicalMode {
   readonly engine: "postgres" | "mysql";
   readonly sqlMode?: string | null;
+  /** MySQL's version as one number, 80046 for 8.0.46; absent when it isn't known. */
+  readonly version?: number | undefined;
   readonly foldTableNames?: boolean;
   readonly standardConformingStrings?: boolean;
 }

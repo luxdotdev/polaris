@@ -7,7 +7,7 @@ import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
 import { guardFunctions, type OutsideCalls } from "./functionGuard.ts";
 import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
-import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
+import { mysqlCatalogRead, mysqlCatalogStatement, mysqlVersion } from "./mysqlCatalogFacts.ts";
 import {
   checkPostgresReadWithoutLocks,
   postgresCatalogRead,
@@ -191,20 +191,22 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
   await tx`SET SESSION time_zone = '+00:00'`;
   let sqlMode: string | null = null;
   let foldTableNames = false;
+  let version: number | undefined;
 
   try {
     const [settings] = await tx<
-      Array<{ mode: string; casing: string }>
-    >`SELECT @@session.sql_mode AS mode,
+      Array<{ mode: string; casing: string; version: string }>
+    >`SELECT @@session.sql_mode AS mode, CAST(VERSION() AS CHAR) AS version,
       IF(@@global.lower_case_table_names = 0, 'exact', 'folded') AS casing`;
 
     sqlMode = Schema.decodeUnknownSync(Schema.String)(settings?.mode);
     foldTableNames = settings?.casing === "folded";
+    version = mysqlVersion(settings?.version ?? "");
   } catch {
     /* Unknown mode is deliberately handled by the conservative lexer. */
   }
 
-  return { engine, sqlMode, foldTableNames } as const;
+  return { engine, sqlMode, foldTableNames, version } as const;
 }
 
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {
