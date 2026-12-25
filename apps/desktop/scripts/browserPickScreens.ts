@@ -238,9 +238,15 @@ try {
   assert.equal(await chip.locator("img").count(), 1, "the chip shows the screenshot");
   // The selector leaves the build's class out; the HTML keeps it.
   assert.match(
-    (await chip.getAttribute("title")) ?? "",
+    (await chip.getByLabel(/^Open the picked element/).getAttribute("title")) ?? "",
     /^button\.add\nhttp:.*\n\n<button class="add css-1x9q2z"/
   );
+  // The chip opens the screenshot over the page it was picked from.
+  await chip.getByLabel(/^Open the picked element/).click();
+  await page.getByTestId("attachment-viewer").locator('img[src^="blob:"]').waitFor();
+  await shoot(app, page, "pick-viewer-dark");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("attachment-viewer").waitFor({ state: "detached" });
   await page.getByTestId("composer-input").fill("Make this button match the list items");
 
   for (const theme of ["dark", "light"] as const) {

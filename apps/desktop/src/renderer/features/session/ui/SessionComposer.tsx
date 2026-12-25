@@ -439,6 +439,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   return (
     <DraftComposer
+      hostKey={hostKey}
       className="px-panel pb-panel"
       harness={harness}
       typeToFocus

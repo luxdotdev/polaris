@@ -8,6 +8,7 @@ afterEach(cleanup);
 const composer = (onFiles?: (files: ReadonlyArray<File>, mode: string) => void) =>
   render(
     <DraftComposer
+      hostKey="mac"
       harness="claude"
       picker={null}
       value=""

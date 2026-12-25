@@ -261,6 +261,7 @@ export const NewSchedulePage = ({
       }
     >
       <DraftComposer
+        hostKey={hostKey}
         className="rounded-card"
         harness={start.hue ?? ""}
         autoFocus

@@ -51,6 +51,8 @@ const NO_COMMANDS: ComposerCommands = {
 };
 
 export interface DraftComposerProps {
+  /** The Host it writes to, where its attachments are staged. */
+  readonly hostKey: string;
   readonly harness: Harness;
   readonly picker: ReactNode;
   readonly value: string;
@@ -141,6 +143,7 @@ const shellWhere = (where: string, queued: boolean) => (
 );
 
 export const DraftComposer = ({
+  hostKey,
   harness,
   picker,
   value,
@@ -189,6 +192,12 @@ export const DraftComposer = ({
     else if (canSubmit) onSubmit();
   };
 
+  /** Plain DOM focus: the caret stays where it was, unlike `focusKey`'s move to the end. */
+  const focusPrompt = () =>
+    composerBox.current
+      ?.querySelector<HTMLElement>('[data-slot="prompt"]')
+      ?.focus({ preventScroll: true });
+
   const escape = () => {
     onEscape?.();
 
@@ -235,9 +244,11 @@ export const DraftComposer = ({
             onSend={onSubmit}
             attachments={
               <AttachmentTray
+                hostKey={hostKey}
                 attachments={attachments}
                 uploads={uploads}
                 onRemove={onRemoveAttachment}
+                focusPrompt={focusPrompt}
               />
             }
             input={

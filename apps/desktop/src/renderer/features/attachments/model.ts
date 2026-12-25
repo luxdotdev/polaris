@@ -29,6 +29,13 @@ export const fileName = (name: string, mimeType: string, index: number) => {
 
 const UNITS = ["B", "KB", "MB", "GB"] as const;
 
+/** "ZIP file", from the name's extension; "File" without one. */
+export const fileKind = (name: string) => {
+  const extension = /[^.]\.([a-z0-9]{1,10})$/i.exec(name)?.[1];
+
+  return extension === undefined ? "File" : `${extension.toUpperCase()} file`;
+};
+
 export const formatSize = (bytes: number) => {
   let size = bytes;
   let unit = 0;

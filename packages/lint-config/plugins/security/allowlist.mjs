@@ -68,8 +68,8 @@ export const IMAGE_DECODE = {
     "apps/desktop/src/renderer/features/attachments/previews.ts": "admitted",
     // A file the user picked, pasted or dropped on this Client: not Host bytes.
     "apps/desktop/src/renderer/features/attachments/stage.ts": "local",
-    // readStaged's admitted blob as an object URL.
-    "apps/desktop/src/renderer/features/attachments/ui/SentAttachments.tsx": "admitted",
+    // The attachment viewer: readHostImage's admitted blob, or Main's images.read admission.
+    "apps/desktop/src/renderer/features/attachments/viewing.ts": "admitted",
     // readHostImage's admitted blob as an object URL.
     "apps/desktop/src/renderer/features/session/ui/ImageViewer.tsx": "admitted",
     // The transcript image pool: object URLs for readHostImage's admitted blobs only.

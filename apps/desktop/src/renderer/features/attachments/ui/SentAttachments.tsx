@@ -3,22 +3,15 @@
  * attached, each in a box reserved from its stored size, then other files as
  * compact chips. A thumbnail opens the image larger in a dialog.
  */
-import { Chip, cn, Dialog, DialogContent, DialogDescription, DialogTitle } from "@polaris/ui";
-import { useEffect, useMemo, useState } from "react";
+import { Chip, cn } from "@polaris/ui";
+import { useRef, useState } from "react";
 import { formatSize } from "../model.ts";
 import { isPreviewable, previewBox } from "../preview.ts";
-import { type PreviewTarget, readStaged, usePreview } from "../previews.ts";
-import { FullImage, opens, thumbnailOf, ThumbnailView, viewerOf, ViewerView } from "./viewer.ts";
+import { usePreview } from "../previews.ts";
+import { AttachmentViewer, type ViewedAttachment } from "./AttachmentViewer.tsx";
+import { opens, thumbnailOf, ThumbnailView } from "./viewer.ts";
 
-export interface SentAttachment {
-  readonly id: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly size: number;
-  readonly hostPath: string;
-  readonly width: number | null;
-  readonly height: number | null;
-}
+export type SentAttachment = ViewedAttachment;
 
 const Thumbnail = ({
   hostKey,
@@ -29,7 +22,7 @@ const Thumbnail = ({
   readonly hostKey: string;
   readonly attachment: SentAttachment;
   readonly count: number;
-  readonly onOpen: () => void;
+  readonly onOpen: (from: HTMLElement) => void;
 }) => {
   const box = previewBox(attachment, count);
   const state = usePreview({ hostKey, ...attachment });
@@ -53,7 +46,7 @@ const Thumbnail = ({
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
       // Nothing readable to show larger: the viewer would have nothing to say but that.
       disabled={!opens(view)}
       aria-label={opens(view) ? `Open ${attachment.name}` : `${attachment.name}, no preview`}
@@ -76,100 +69,6 @@ const Thumbnail = ({
   );
 };
 
-/** The image at full size, read from the Host while the dialog is open; Unreadable when it can't be. */
-const useFull = (target: PreviewTarget): FullImage => {
-  const [full, setFull] = useState<FullImage>(FullImage.Reading());
-
-  useEffect(() => {
-    let created: string | null = null;
-    let live = true;
-
-    void readStaged(target)
-      .catch(() => null)
-      .then((blob) => {
-        if (!live) return;
-
-        if (blob === null) return setFull(FullImage.Unreadable());
-        created = URL.createObjectURL(blob);
-        setFull(FullImage.Read({ url: created }));
-      });
-
-    return () => {
-      live = false;
-      setFull(FullImage.Reading());
-
-      if (created !== null) URL.revokeObjectURL(created);
-    };
-  }, [target]);
-
-  return full;
-};
-
-const Viewer = ({
-  hostKey,
-  attachment,
-  onClose,
-}: {
-  readonly hostKey: string;
-  readonly attachment: SentAttachment;
-  readonly onClose: () => void;
-}) => {
-  const target = useMemo(() => ({ hostKey, ...attachment }), [hostKey, attachment]);
-  const view = viewerOf(useFull(target), usePreview(target));
-  const { width, height } = attachment;
-
-  const shown = (src: string) => (
-    <img
-      src={src}
-      alt={attachment.name}
-      className="max-h-[78vh] max-w-full object-contain"
-      style={width === null ? undefined : { aspectRatio: `${width} / ${height}` }}
-    />
-  );
-
-  const note = (text: string) => <span className="text-body text-text-subtle">{text}</span>;
-
-  return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent
-        className="w-auto max-w-[min(90vw,1200px)] gap-0 p-0"
-        aria-describedby="attachment-viewer-description"
-        data-testid="attachment-viewer"
-      >
-        <div className="flex h-12 items-center gap-3 pr-12 pl-4">
-          <DialogTitle className="text-label text-text-strong min-w-0 truncate font-mono">
-            {attachment.name}
-          </DialogTitle>
-          <DialogDescription
-            id="attachment-viewer-description"
-            className="text-caption text-text-subtle tabular shrink-0"
-          >
-            {[width === null ? null : `${width} × ${height}`, formatSize(attachment.size)]
-              .filter((p) => p !== null)
-              .join(" · ")}
-          </DialogDescription>
-        </div>
-        <div className="border-hairline bg-surface-sunken grid min-h-40 min-w-60 place-items-center border-t p-3">
-          {ViewerView.$match(view, {
-            Loading: () => note("Loading the image…"),
-            Preview: ({ url }) => shown(url),
-            Full: ({ url }) => shown(url),
-            Unreadable: ({ preview }) =>
-              preview === null ? (
-                note("Couldn't read this image from its host")
-              ) : (
-                <div className="grid justify-items-center gap-2">
-                  {shown(preview)}
-                  {note("Showing the preview: couldn't read this image from its host")}
-                </div>
-              ),
-          })}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-};
-
 export interface SentAttachmentsProps {
   readonly hostKey: string;
   readonly attachments: ReadonlyArray<SentAttachment>;
@@ -177,6 +76,7 @@ export interface SentAttachmentsProps {
 
 export const SentAttachments = ({ hostKey, attachments }: SentAttachmentsProps) => {
   const [open, setOpen] = useState<SentAttachment | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const images = attachments.filter(isPreviewable);
   const files = attachments.filter((a) => !isPreviewable(a));
 
@@ -192,7 +92,10 @@ export const SentAttachments = ({ hostKey, attachments }: SentAttachmentsProps) 
               hostKey={hostKey}
               attachment={a}
               count={images.length}
-              onOpen={() => setOpen(a)}
+              onOpen={(from) => {
+                opener.current = from;
+                setOpen(a);
+              }}
             />
           ))}
         </div>
@@ -213,7 +116,12 @@ export const SentAttachments = ({ hostKey, attachments }: SentAttachmentsProps) 
         </div>
       )}
       {open === null ? null : (
-        <Viewer hostKey={hostKey} attachment={open} onClose={() => setOpen(null)} />
+        <AttachmentViewer
+          hostKey={hostKey}
+          attachment={open}
+          onClose={() => setOpen(null)}
+          returnFocus={() => opener.current?.focus()}
+        />
       )}
     </div>
   );
