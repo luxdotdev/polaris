@@ -28,13 +28,23 @@ can outlive the Daemon that ran it, which that fence can't.
   path would be in and looks up only the paths now there. A symlink made anywhere may lead into the
   worktree, so no missing path is ruled out by its name. It sees a session whose directory appeared
   meanwhile, and the lookups grow with candidates plus paths, not their product (ENG-1835, ENG-1845).
-- **A worktree deleted by hand ends its placement** when git calls it prunable, its branch is nowhere
-  else and its parent directory changed after the Attempt started. Git says prunable for an
-  unmounted volume too, but there the parent is gone, or is a mount point older than the work. A
-  parent deleted with it, or a filesystem that doesn't date directories, leaves the placement open.
-  Polaris never prunes the user's registry (ENG-1845).
-- **What a cleanup is at is on disk.** Its placement is marked before git may delete the worktree,
-  in the same database as the placement. When the mark can't be written, the worktree is kept.
+- **A worktree deleted by hand ends its placement** when a look at its path finds nothing there, git
+  calls it prunable, and its branch is nowhere else. Its parent directory must also have changed
+  after the Attempt started and be on the device git's index last saw the worktree's files on. Git
+  says prunable for an unmounted volume too, but a bare mount point is on another device, whatever
+  is written into it. Polaris never prunes the user's registry (ENG-1845).
+- **What can't be read is not gone.** Only "no such file" and "not a directory" count as absent. Any
+  other error, such as a parent that can't be searched or a network mount that doesn't answer, keeps
+  the worktree and its placement for the next cleanup (ENG-1845).
+- **When in doubt a placement stays open**, which is harmless, where a wrong end loses track of a
+  worktree. So it stays open when the parent was deleted with the worktree, when the filesystem
+  doesn't date directories, when a volume came back under another device number, and always on
+  Windows, where git records no device (ENG-1845).
+- **What a cleanup is at is on disk.** Every open placement at the worktree's path is marked before
+  git may delete it, in the same database as the placement. Each mark first reads the placements
+  made since the last one, so it covers one prepared while the cleanup ran, and no mark reads them
+  all again. When no mark can be written, or no open placement of Polaris's own is there to carry
+  one, the worktree is kept (ENG-1845).
 - **A restart puts the fence up again** for each marked worktree, before any service can start a
   Turn. It comes down when the git that was removing it is gone. A git past the removal's limit
   is ended. Where the Host can't list processes (Windows), the fence stands until the directory

@@ -155,7 +155,7 @@ propTest(
     try {
       const { read, readLast } = occupancyReads({
         model: Effect.sync(() => model),
-        storage: { assignmentsForSession: () => Effect.succeed([]) },
+        storage: { assignedSessions: () => [], assignmentsForSession: () => Effect.succeed([]) },
         hostId: HOST,
         graph,
       });
