@@ -188,7 +188,8 @@ export class CommandCodes {
       return Effect.void;
 
     return Effect.promise(async () => {
-      const place = await placeOf(model, of, item);
+      // A text that can't be read, nested past the stack, leaves where it ran unknown.
+      const place = await placeOf(model, of, item).catch(none);
       const root = place?.inside === true ? place.root : null;
       const ours = root !== null && !this.hooked(model, of, root);
 

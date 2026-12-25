@@ -116,7 +116,10 @@ commits, and a dirty flag can't tell that commit from another edit.
   come before that snapshot. One not finished when the command ends doesn't count.
 - A completion waits at most 400 ms for its tree. A later tree completes the item again.
 - The directory is where the command says it went: its starting directory and each plain `cd`.
-  A `cd` to a variable or a substitution makes the state unknown.
+  The state is unknown for a `cd` to a variable or a substitution, a `cd` right after a quote
+  (`sh -c 'cd …'` inside a longer command), `env -C`, `--chdir` or `-S`, and more than 32
+  changes of directory. Known limit: a tool's own directory option (`git -C`, `bun --cwd`,
+  `make -C`) isn't read, so such a check counts as run where the command started.
 - A Claim recorded before this has receipts without `code`. They still read, and an Attempt
   already accepted keeps its evidence. An Accept of such a Claim records them as reported.
 

@@ -183,6 +183,15 @@ test("a pass in another directory is recorded with that directory and no tree", 
   expect(ranOn(item)).toEqual({ root: elsewhere, tree: null });
 });
 
+test("a command nested too deep to read is recorded without its code", async () => {
+  const codes = codesOf();
+  const fields = { command: `zsh -lc ${"$(".repeat(100_000)}` };
+  await codes.seen(commandItem(cwd, fields));
+  const { item } = await codes.completed(passedItem(cwd, fields));
+
+  expect(ranOn(item)).toBeUndefined();
+});
+
 test.each([
   ["a session outside any Constellation", () => workerModel(cwd, "codex", null), {}],
   ["a command that only reads", () => workerModel(cwd), { command: "git status" }],
