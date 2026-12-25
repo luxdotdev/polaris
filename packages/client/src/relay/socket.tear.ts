@@ -53,7 +53,8 @@ type Act =
   | { readonly op: "unreachable" }
   | { readonly op: "drop" }
   | { readonly op: "die" }
-  | { readonly op: "front" }
+  /** `buffered`: a record that arrived before the suspension is read first, even off a dead path. */
+  | { readonly op: "front"; readonly buffered: boolean }
   | { readonly op: "sleep" }
   | { readonly op: "backpressure"; readonly on: boolean }
   | { readonly op: "suspect" }
@@ -75,6 +76,8 @@ interface Snap {
   readonly dialling: number;
   /** At the front, and past the time the relay had to be ready by. */
   readonly late: boolean;
+  /** Still ready on a socket that was dead when the app came to the front, past the probe's wait. */
+  readonly deadKept: boolean;
 }
 
 interface ListenerRecord {
@@ -158,6 +161,8 @@ interface RelayState {
   needlessDials: number;
   /** When the relay must be ready by, since the app came to the front; null when nothing is due. */
   readyBy: number | null;
+  /** The socket that was dead as the front last probed it, and when it must be given up by. */
+  condemned: { readonly ws: FakeWebSocket; readonly by: number } | null;
   deliveredSeq: number;
   pendingHandshakes: number;
 }
@@ -208,6 +213,7 @@ const createHarness = async (): Promise<RelayHarness> => {
     healthyEnded: 0,
     needlessDials: 0,
     readyBy: null,
+    condemned: null,
     deliveredSeq: 0,
     pendingHandshakes: 0,
   };
@@ -363,12 +369,17 @@ const snapshotOf = ({ socket, state }: RelayHarness): Snap => {
     needlessDials: state.needlessDials,
     dialling: state.sockets.filter((ws) => ws.up && !ws.proven).length,
     late: state.readyBy !== null && Date.now() > state.readyBy,
+    deadKept: state.condemned !== null && state.condemned.ws.up && Date.now() > state.condemned.by,
   };
 };
 
 /** The app comes to the front: from then on the relay has `READY_WITHIN_MS` to be ready. */
-const comeToFront = ({ socket, state }: RelayHarness) => {
+const comeToFront = ({ socket, state, hostPeer }: RelayHarness, buffered: boolean) => {
   const now = Date.now();
+  const ws = state.activeWs;
+
+  const asked = ws?.probes ?? 0;
+
   // A dial that hangs is only given up once it is old: until then nothing is due.
 
   const hanging = state.sockets.some(
@@ -379,6 +390,15 @@ const comeToFront = ({ socket, state }: RelayHarness) => {
   // Each of three Hosts on the relay says so.
 
   for (let host = 0; host < 3; host++) socket.cameToFront();
+
+  // Without a new probe the app was never away: nothing is buffered, and nothing new is due.
+  if (ws === null || ws.probes === asked) return;
+  state.condemned = ws.dead ? { ws, by: now + PROBE_TIMEOUT_MS } : null;
+
+  if (buffered)
+    ws.onmessage?.({
+      data: encodeControl({ t: "presence", peer: hostPeer.address, online: true }),
+    });
 };
 
 /**
@@ -399,6 +419,7 @@ const sleep = async (
 
   for (const run of [...asleep.due, ...asleep.unread]) run();
   state.readyBy = null;
+  state.condemned = null;
 };
 
 /** The relay ends the socket, as when it restarts. */
@@ -486,7 +507,7 @@ const perform = async (
     }
 
     case "front": {
-      comeToFront(h);
+      comeToFront(h, a.buffered);
       break;
     }
 
@@ -541,7 +562,9 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
       choice<Act>({ op: "advance", ms: 60 }, 3),
       choice<Act>({ op: "advance", ms: READY_WITHIN_MS + 1 }, 4),
       choice<Act>({ op: "advance", ms: STALE_DIAL_MS }, 1),
-      choice<Act>({ op: "front" }, 4),
+      choice<Act>({ op: "front", buffered: false }, 3),
+      choice<Act>({ op: "front", buffered: true }, 3),
+      choice<Act>({ op: "advance", ms: STANDBY_AFTER_MS + 1 }, 2),
       choice<Act>({ op: "sleep" }, 2),
       choice<Act>({ op: "suspect" }, 1),
     ];
@@ -584,6 +607,7 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
       `${s.needlessDials} dials beside a live socket`
     );
     assert(s.dialling <= 1, "one-dial-at-a-time", `${s.dialling} dials at once`);
+    assert(!s.deadKept, "a-dead-socket-is-given-up", "still on a socket that died before");
     assert(!s.late, "ready-soon-after-coming-to-the-front", "the relay is still not ready");
 
     assert(

@@ -38,7 +38,8 @@ Offline clock too, or the Host would flash Offline.
 2. With no answer after 250 ms, a stand-by socket is dialled beside the old one.
 3. The first to hear from the relay wins. The probe's answer closes the stand-by. The relay's
    challenge on the stand-by, with nothing heard on the old socket since it was dialled, ends the
-   old one.
+   old one. If the stand-by gets no greeting, the end of the probe's wait judges by the same mark:
+   records buffered before the suspension can be read first, and don't count as life.
 4. Only then does the stand-by prove the device's key. The relay closes the older of two sockets
    that prove the same key, so proving it sooner would end a live socket's sessions.
 
