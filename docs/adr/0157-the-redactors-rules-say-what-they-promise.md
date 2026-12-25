@@ -44,8 +44,8 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
 - **Digits and a slash after a host** are a port and a path, as the URL standard reads them. Database,
   broker and mail URLs name no path with an `@`, so there they are a login.
 - **A vendor's prefix with another body**, or with a file's extension after it, is a name.
-- **A name spelled so that people read it and programs don't**, with invisible characters inside it.
-  The redactor protects against accidents; text made to pass it can encode a value in any way.
+- **Text made to get past it.** The redactor protects against accidents, in text as tools and people
+  write it.
 
 **In doubt after a credential's name, it hides.** `session=started`, `pass=ok`, `token: 0`, and a
 literal of more than three letters in `verifyToken("…")` go, although they may be harmless. States
