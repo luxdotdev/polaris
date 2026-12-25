@@ -1161,10 +1161,6 @@
       "react-hooks/exhaustive-deps": 1,
       "react/refs": 1
     },
-    "apps/mobile/src/home/feed/settled.ts": {
-      "react/purity": 1,
-      "react/refs": 7
-    },
     "apps/mobile/src/home/ui/constellationProgress.ts": {
       "react/purity": 1
     },
