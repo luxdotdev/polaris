@@ -93,6 +93,8 @@ describe("a Host's record", () => {
     expect(written).not.toContain("/code");
     const back = parseRecord("h1", written, NOW);
 
+    expect(back?.state.sessions.get("runs")?.asked).toBe("command");
+    expect(back?.state.sessions.get("ended")?.asked).toBeNull();
     expect([...(back?.state.sessions.values() ?? [])].flatMap((e) => e.pendingApprovals)).toEqual(
       []
     );

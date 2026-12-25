@@ -172,7 +172,12 @@ test("a cold start draws the last launch's rows before any connection, then the 
   await eventually("the live rows", () => screen(store).needsYou === 1);
 
   expect(places(store)).toEqual(before);
-  expect(screen(store)).toMatchObject({ working: 1, updating: false, attention: null });
+  expect(screen(store)).toMatchObject({
+    working: 1,
+    updating: false,
+    confirmed: true,
+    attention: null,
+  });
   expect(screen(store).sections.needsYou[0]?.approval?.id).toBeDefined();
 });
 
@@ -187,6 +192,7 @@ test("a Host whose first attempt fails is named over the rows it left", async ()
   expect(screen(store)).toMatchObject({
     attention: "vega-studio reconnecting",
     updating: false,
+    confirmed: false,
     empty: null,
   });
 });

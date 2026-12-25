@@ -18,7 +18,7 @@ its unlink cut short by the app quitting, while a write of its rows is on its wa
 
 - **One file per linked Host** (`src/home/cache`), written through the widgets' Expo module under
   complete data protection and out of backups. It holds only what a row draws: no request, reply,
-  error, path or Model. It is parsed with a versioned Schema; anything else reads as nothing known.
+  error, path or Model, only the kind of request a row waits on, so its card keeps its size. It is parsed with a versioned Schema; anything else reads as nothing known.
   A file is at most 200,000 characters, is written at most every 10 seconds and when the app
   leaves the front, and expires after 7 days. A Host shared by a Teammate is never kept.
 - **Forgetting wins.** An unlink ends the Host's open handles as it leaves the list, before any
@@ -38,7 +38,8 @@ its unlink cut short by the app quitting, while a write of its rows is on its wa
 
 - A Host that revoked this iPhone from its own side can't tell it so. Its rows stay, named as away,
   until the user unlinks it or 7 days pass.
-- A kept Needs You row doesn't say what it asks, so its card can grow when the request arrives.
+- A kept Needs You card holds one line for a command. One that asked something longer grows when
+  the request arrives.
 - While Updating after a resume, rows the phone has seen this launch keep their actions. One tapped
   before the link is back fails and says so.
 - An app launched while the iPhone is locked can't read the files, and shows Home loading.

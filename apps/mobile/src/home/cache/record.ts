@@ -1,9 +1,12 @@
 /**
  * One Host's Home feed as the phone keeps it between launches (ENG-1821): only what Home needs to
- * draw its rows. No reply text, error text, path or request is kept, so nothing here can be answered.
+ * draw its rows. No reply text, error text, path or request is kept (only a request's kind), so nothing here can be answered.
  */
 import {
   AgentSession,
+  ApprovalKind,
+  type ApprovalRequest,
+  attentionRequests,
   ConstellationSummary,
   HostId,
   isWorkerSession,
@@ -52,6 +55,8 @@ const KeptSession = Schema.Struct({
   pinnedAt: session.pinnedAt,
   createdAt: session.createdAt,
   updatedAt: session.updatedAt,
+  /** The kind of request it waits on, so its card keeps its size; never what it says. */
+  asked: Schema.NullOr(ApprovalKind),
 });
 
 const KeptWorkspace = Schema.Struct({
@@ -131,7 +136,8 @@ const keptConstellations = (state: HostFeedState): HostRecord["constellations"] 
 
 /** A waiting row keeps its section and place without its request: its state says it needs you. */
 const keptSession = (
-  { session: from, pendingApprovals }: SessionEntry,
+  { session: from }: SessionEntry,
+  request: ApprovalRequest | null,
   needsYou: boolean
 ): HostRecord["sessions"][number] => {
   const quiet = from.state === "needs-you" ? "working" : from.state;
@@ -148,7 +154,8 @@ const keptSession = (
     acceptedThroughIndex: from.acceptedThroughIndex,
     pinnedAt: from.pinnedAt,
     createdAt: from.createdAt,
-    updatedAt: needsYou ? (pendingApprovals[0]?.openedAt ?? from.updatedAt) : from.updatedAt,
+    updatedAt: request?.openedAt ?? from.updatedAt,
+    asked: request?.kind ?? null,
   };
 };
 
@@ -164,12 +171,14 @@ const keptSessions = (
   );
 
   const listed = [...state.sessions.values()].flatMap((entry) => {
-    const needsYou = sessionNeedsYou({ ...entry, quietLead: quiet.has(entry.session.id) });
+    const placed = { ...entry, quietLead: quiet.has(entry.session.id) };
+    const needsYou = sessionNeedsYou(placed);
+    const request = needsYou ? (attentionRequests(placed)[0] ?? null) : null;
 
     // A worker is listed only while it needs you, as on Home.
     const shown = isListed(entry.session) && (needsYou || !isWorkerSession(entry.session));
 
-    return shown ? [{ entry, needsYou }] : [];
+    return shown ? [{ entry, request, needsYou }] : [];
   });
 
   const leads = listed.filter(({ entry }) => drawn.has(entry.session.id));
@@ -183,7 +192,9 @@ const keptSessions = (
     )
     .slice(0, MAX_SESSIONS);
 
-  return [...leads, ...others].map(({ entry, needsYou }) => keptSession(entry, needsYou));
+  return [...leads, ...others].map(({ entry, request, needsYou }) =>
+    keptSession(entry, request, needsYou)
+  );
 };
 
 const keptWorkspaces = (
@@ -228,7 +239,7 @@ export const recordText = (
 };
 
 /** A row's session with nothing it doesn't draw: no path, Model, cursor or error. */
-const sessionOf = (kept: HostRecord["sessions"][number]): AgentSession =>
+const sessionOf = (kept: Omit<HostRecord["sessions"][number], "asked">): AgentSession =>
   new AgentSession({
     ...kept,
     cwd: "",
@@ -264,9 +275,9 @@ const stateOf = (hostId: string, record: HostRecord): HostFeedState => ({
   ...emptyHostFeed,
   workspaces: new Map(record.workspaces.map((kept) => [kept.id, workspaceOf(kept)])),
   sessions: new Map(
-    record.sessions.map((kept) => [
+    record.sessions.map(({ asked, ...kept }) => [
       kept.id,
-      { session: sessionOf(kept), pendingApprovals: [], replyPreview: null },
+      { session: sessionOf(kept), pendingApprovals: [], replyPreview: null, asked },
     ])
   ),
   constellations: new Map(

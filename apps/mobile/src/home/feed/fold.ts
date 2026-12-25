@@ -4,6 +4,7 @@
  */
 import {
   type AgentSession,
+  type ApprovalKind,
   type ApprovalRequest,
   type Capability,
   type ConstellationSummary,
@@ -32,6 +33,8 @@ export interface SessionEntry {
   readonly replyPreview: string | null;
   /** Unseen (ADR 0140): when its latest Turn ended, null once seen on any Client. */
   readonly unseenSince?: string | null;
+  /** On a row kept from the last launch: what its request was, never what it said (ADR 0168). */
+  readonly asked?: ApprovalKind | null;
 }
 
 /** The newest tool step on the Host, for the Live Activity (src/live): Unix seconds. */

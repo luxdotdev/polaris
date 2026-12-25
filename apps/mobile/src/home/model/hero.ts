@@ -29,10 +29,12 @@ export const heroKicker = (index: number, count: number): string =>
 export const nextUpIndex = (index: number, count: number): number | null =>
   count > 1 ? (index + 1) % count : null;
 
-const waitWord = (row: SessionRow): string =>
-  row.approval === null
+const waitWord = (row: SessionRow): string => {
+  const kind = row.approval?.kind ?? row.asked ?? null;
+
+  return kind === null
     ? "waiting"
-    : Match.value(row.approval.kind).pipe(
+    : Match.value(kind).pipe(
         Match.when("grant", () => "extra access"),
         Match.when("question", () => "asks"),
         Match.when("command", () => "command"),
@@ -44,6 +46,7 @@ const waitWord = (row: SessionRow): string =>
         Match.when("computer-use", () => "computer use"),
         Match.exhaustive
       );
+};
 
 /** "asks · 18m": what the next row waits on, and for how long. */
 export const nextUpMeta = (row: SessionRow, now: number): string =>

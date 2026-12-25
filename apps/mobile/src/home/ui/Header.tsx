@@ -116,8 +116,8 @@ const Summary = ({ home }: { readonly home: Home }) => {
   const rest: Array<string> = [];
 
   // The empty state says it when there is nothing; "0 working" would only repeat it.
-  // Nor is "0 working" true of Hosts that haven't answered yet.
-  if (home.working > 0 || (home.needsYou === 0 && home.empty === null && !home.updating))
+  // Nor is it said of kept rows, which their Host hasn't confirmed.
+  if (home.working > 0 || (home.needsYou === 0 && home.empty === null && home.confirmed))
     rest.push(`${home.working} working`);
 
   if (home.attention !== null) rest.push(home.attention);

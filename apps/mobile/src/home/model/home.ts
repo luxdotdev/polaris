@@ -3,6 +3,7 @@
  * working, recent, built from every Host's followed feed. Pure, so every state is testable.
  */
 import {
+  type ApprovalKind,
   type ApprovalRequest,
   attentionRequests,
   type ConnectionState,
@@ -62,6 +63,8 @@ export interface SessionRow {
   readonly session: Session;
   /** The approval or question shown inline; null when nothing is pending. */
   readonly approval: ApprovalRequest | null;
+  /** On a row kept from the last launch: the kind of request it had, to hold its place. */
+  readonly asked?: ApprovalKind | null;
   readonly replyPreview: string | null;
   /** When the row's age counts from (ms since epoch). */
   readonly since: number;
@@ -117,6 +120,8 @@ export interface Home {
   readonly attention: string | null;
   /** A Host is on its way: the counts are of the Hosts that have answered. */
   readonly updating: boolean;
+  /** Every Host has answered since the launch, so a count of none is true. */
+  readonly confirmed: boolean;
   readonly workspaceCount: number;
   readonly chips: ReadonlyArray<WorkspaceChip>;
   readonly sections: {
@@ -197,6 +202,7 @@ const sessionRow = ({ host, entry, workspaceName, quietLead }: Placed): SessionR
     workspaceName,
     session: entry.session,
     approval,
+    asked: entry.asked ?? null,
     replyPreview: entry.replyPreview,
     since: Date.parse(approval?.openedAt ?? entry.session.updatedAt),
     stale: isStale(host),
@@ -376,6 +382,7 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
     ).length,
     attention: attentionLine(hosts),
     updating: hosts.some((host) => host.updating === true),
+    confirmed: hosts.every((host) => host.cached !== true && host.updating !== true),
     workspaceCount: names.length,
     chips: [
       { name: null, label: "All workspaces", missing: false },
