@@ -10,6 +10,8 @@ interface Place {
   readonly cwd: string;
   /** Null when it isn't known. */
   readonly realCwd: string | null;
+  /** False while its Harness hasn't said where it was sent, so a later update may. */
+  readonly said: boolean;
   readonly ended: boolean;
 }
 
@@ -40,9 +42,14 @@ const resolved = async (cwd: string): Promise<string | null> => {
 
 const same = (a: string, b: string) => isAbsolute(a) && isAbsolute(b) && relative(a, b) === "";
 
-/** Whether `cwd` is the directory `place` was sent to, by its name then or by what it resolved to. */
+/**
+ * Whether `cwd` is the directory `place` was sent to, by its name then or by what it resolved to. A
+ * Harness may tidy the name (`./sub`), and a start with a `..` that is unclear has no `realCwd`.
+ */
 const names = (place: Place, cwd: string) =>
-  place.cwd === cwd || (place.realCwd !== null && same(place.realCwd, cwd));
+  place.cwd === cwd ||
+  (!PARENT.test(cwd) &&
+    (same(place.cwd, cwd) || (place.realCwd !== null && same(place.realCwd, cwd))));
 
 export class CommandPlaces {
   private readonly places = new Map<string, Place>();
@@ -69,7 +76,13 @@ export class CommandPlaces {
         ? await this.starting(known, item)
         : this.ending(sessionId, known, item);
 
-    const place = { cwd: item.cwd, realCwd, ended: item.status !== "running" };
+    const place = {
+      cwd: item.cwd,
+      realCwd,
+      said: item.realCwd !== null,
+      ended: item.status !== "running",
+    };
+
     keep(this.places, key, place);
 
     if (place.ended && item.processFinished === false && known?.ended !== true) {
@@ -88,7 +101,8 @@ export class CommandPlaces {
     // A driver that resolved it before the command ran, which may come after the first update.
     if (item.realCwd !== undefined) return item.realCwd;
 
-    return known?.cwd === item.cwd ? null : resolved(item.cwd);
+    // One that was said and couldn't be resolved then isn't resolved later; nor is one that ended.
+    return known?.cwd === item.cwd && (known.said || known.ended) ? null : resolved(item.cwd);
   }
 
   /** Never resolved here: a link may have been re-pointed since the command started. */

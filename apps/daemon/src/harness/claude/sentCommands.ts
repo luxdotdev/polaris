@@ -54,10 +54,29 @@ export class SentCommands {
     if (Option.isSome(input)) this.sent.set(open.id, input.value.command);
   }
 
-  /** The command call `id` was sent as, when it isn't the `reported` one; forgets the call. */
-  take(id: string, reported: string | null): string | undefined {
+  /** The command call `id` was streamed as; its block may still be open once all of it came. */
+  private streamed(id: string): string | undefined {
     const sent = this.sent.get(id);
+
+    if (sent !== undefined) return sent;
+
+    for (const open of this.open.values())
+      if (open.id === id) return Option.getOrUndefined(decodeSent(open.json))?.command;
+
+    return undefined;
+  }
+
+  /** `of`, for the call's last item. */
+  take(id: string, reported: string | null): string | undefined {
+    const sent = this.of(id, reported);
     this.sent.delete(id);
+
+    return sent;
+  }
+
+  /** The command call `id` was sent as, when it isn't the `reported` one. */
+  of(id: string, reported: string | null): string | undefined {
+    const sent = this.streamed(id);
 
     return sent === undefined || reported === null ? undefined : shortened(sent, reported);
   }

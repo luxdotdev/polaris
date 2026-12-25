@@ -397,6 +397,7 @@ export class ClaudeTranslator {
             resultText: null,
             structured: null,
             previous: tool.previous,
+            sentCommand: this.sentCommands.take(id, toolFields(tool.input).command),
           }),
         })
       );
@@ -703,17 +704,27 @@ export class ClaudeTranslator {
     return [
       ItemUpdated({
         ...scoped(scope),
-        item: toolItem({
-          id,
-          name,
-          input,
-          ...this.starts.of(id),
-          status: "running",
-          resultText: null,
-          structured: null,
-        }),
+        item: this.runningItem(id, { name, input }),
       }),
     ];
+  }
+
+  /** A call's row while it runs, with where it started and what was sent as far as is known. */
+  private runningItem(
+    id: string,
+    { name, input, previous }: Pick<OpenTool, "name" | "input" | "previous">
+  ): TurnItem {
+    return toolItem({
+      id,
+      name,
+      input,
+      ...this.starts.of(id),
+      status: "running",
+      resultText: null,
+      structured: null,
+      ...(previous !== undefined && { previous }),
+      sentCommand: this.sentCommands.of(id, toolFields(input).command),
+    });
   }
 
   /**
@@ -728,16 +739,7 @@ export class ClaudeTranslator {
     if (previous === toolFields(tool.input).content) return [];
     this.tools.set(id, { ...tool, previous });
 
-    const item = toolItem({
-      id,
-      name: tool.name,
-      input: tool.input,
-      ...this.starts.of(id),
-      status: "running",
-      resultText: null,
-      structured: null,
-      previous,
-    });
+    const item = this.runningItem(id, { ...tool, previous });
 
     return [ItemUpdated({ ...scoped(tool.scope), item })];
   }
@@ -757,17 +759,7 @@ export class ClaudeTranslator {
 
     if (tool === undefined || tool.name !== "Bash" || !this.live(tool.scope)) return [];
 
-    const item = toolItem({
-      id,
-      name: tool.name,
-      input: tool.input,
-      ...start,
-      status: "running",
-      resultText: null,
-      structured: null,
-    });
-
-    return [ItemUpdated({ ...scoped(tool.scope), item })];
+    return [ItemUpdated({ ...scoped(tool.scope), item: this.runningItem(id, tool) })];
   }
 
   /** A Bash call's working tree is being snapshotted (ADR 0117): its changes will follow. */

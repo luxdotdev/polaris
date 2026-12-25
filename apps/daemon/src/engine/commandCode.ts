@@ -4,7 +4,7 @@
  */
 import { realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { type SessionId, shellScript, TurnItem, type TurnId } from "@polaris/protocol";
+import { type SessionId, TurnItem, type TurnId } from "@polaris/protocol";
 import { Effect } from "effect";
 import { isWithin } from "../files/fs.ts";
 import {
@@ -17,7 +17,7 @@ import { isReadOnlyCommand } from "../harness/readOnlyCommand.ts";
 import { logRedactedError } from "../secrets/liveRedaction.ts";
 import type { ServiceError } from "../services.ts";
 import type { ReadModel } from "../store/model.ts";
-import { commandDirectories } from "./commandDirectories.ts";
+import { commandDirectories, sentText } from "./commandDirectories.ts";
 import type { EngineRuntime } from "./runtime.ts";
 import { ranForConstellation } from "./supervisor.worktrees.ts";
 
@@ -37,13 +37,28 @@ interface Before {
 }
 
 interface Started {
+  /** What said where it runs: an end that says otherwise leaves that unknown. */
+  readonly text: string;
+  readonly realCwd: string | null;
+  /** Where it runs, resolved as it started: `CommandExecution.ranIn`. */
+  readonly ranIn: string | null;
   /** Null when the command isn't snapshotted: elsewhere, or a background run named twice. */
   readonly root: string | null;
   /** Null when the Harness's own hooks snapshot around the command (ADR 0117). */
   readonly before: Before | null;
-  /** Its Harness hasn't said where it starts yet, so a later update may. */
-  readonly unsaid: boolean;
 }
+
+/** Two background runs of one command: the call that collects one doesn't say which. */
+const EITHER: Started = { text: "", realCwd: null, ranIn: null, root: null, before: null };
+
+const saidBy = (item: Command) => item.sentCommand ?? item.command;
+
+const startsAs = (start: Started, item: Command) =>
+  start.text === saidBy(item) && start.realCwd === (item.realCwd ?? null);
+
+/** `placeOf`, as it was when the command started. */
+const placedAt = ({ ranIn, root }: Started) =>
+  ranIn === null ? null : { root: ranIn, inside: root !== null };
 
 /** How long a completed command waits for its tree; one later than that completes again with it. */
 const COMMAND_CODE_WAIT_MS = 400;
@@ -134,11 +149,9 @@ const checkoutsOf = (
   });
 };
 
-const textOf = (item: Command) => item.sentCommand ?? shellScript(item.command) ?? item.command;
-
 /** The checkout a command stayed in, or the directory it left them for; null when unclear. */
 const placeOf = async (model: ReadModel, of: Item, item: Command) => {
-  const named = commandDirectories(textOf(item), item.realCwd ?? null);
+  const named = commandDirectories(sentText(item), item.realCwd ?? null);
 
   if (named === null) return null;
   const directories = present(await Promise.all(named.map(resolvedDirectory)));
@@ -168,6 +181,11 @@ const placeOf = async (model: ReadModel, of: Item, item: Command) => {
 const passed = (item: Command) =>
   item.status === "completed" && item.exitCode === 0 && item.processFinished !== false;
 
+const withPlace = (item: TurnItem, ranIn: string | null | undefined): TurnItem =>
+  ranIn == null || !TurnItem.guards.CommandExecution(item)
+    ? item
+    : TurnItem.cases.CommandExecution.make({ ...item, ranIn });
+
 const withCode = (item: TurnItem, ranOn: RanOn | undefined): TurnItem =>
   ranOn === undefined || !TurnItem.guards.CommandExecution(item)
     ? item
@@ -187,6 +205,8 @@ interface Completed {
 export class CommandCodes {
   private readonly started = new Map<string, Started>();
   private readonly known = new Map<string, RanOn>();
+  /** Where each ended command ran, for when it completes again; null when that isn't known. */
+  private readonly places = new Map<string, string | null>();
   /** Passes recorded without their tree, as they were last recorded. */
   private readonly waiting = new Map<string, TurnItem>();
 
@@ -197,16 +217,22 @@ export class CommandCodes {
 
   private readonly key = ({ sessionId }: Item, id: string) => `${sessionId}\0${id}`;
 
-  /** A command is running: its tree before is asked for, and nothing waits for it. */
+  /**
+   * A command is running: its tree before is asked for, and nothing waits for it. A later update
+   * may say where it runs, or say it better, but the tree before is only read once for a checkout.
+   */
   seen(model: ReadModel, of: Item): Effect.Effect<void> {
     const { item } = of;
 
+    if (!TurnItem.guards.CommandExecution(item)) return Effect.void;
+    const key = this.key(of, item.id);
+    const known = this.started.get(key);
+
     if (
-      !TurnItem.guards.CommandExecution(item) ||
       item.origin === "user" ||
       item.status !== "running" ||
       item.command === "" ||
-      this.started.get(this.key(of, item.id))?.unsaid === false ||
+      (known !== undefined && startsAs(known, item)) ||
       isReadOnlyCommand(item.command) ||
       !ranForConstellation(model, of)
     )
@@ -216,14 +242,23 @@ export class CommandCodes {
       // A text that can't be read, nested past the stack, leaves where it ran unknown.
       const place = await placeOf(model, of, item).catch(none);
       const root = place?.inside === true ? place.root : null;
-      const ours = root !== null && !this.hooked(model, of, root);
 
-      keep(this.started, this.key(of, item.id), {
+      keep(this.started, key, {
+        text: saidBy(item),
+        realCwd: item.realCwd ?? null,
+        ranIn: place?.root ?? null,
         root,
-        before: ours ? this.before(root) : null,
-        unsaid: place === null && item.realCwd === null,
+        before: root === null ? null : this.beforeIn(model, of, root, known),
       });
     });
+  }
+
+  /** Once a command was said to start somewhere, a tree first asked for later may be too late. */
+  private beforeIn(model: ReadModel, of: Item, root: string, known: Started | undefined) {
+    if (known !== undefined && (known.ranIn !== null || known.realCwd !== null))
+      return known.root === root ? known.before : { tree: null };
+
+    return this.hooked(model, of, root) ? null : this.before(root);
   }
 
   private before(root: string): Before {
@@ -249,11 +284,19 @@ export class CommandCodes {
     );
   }
 
-  private async read(model: ReadModel, of: Item, item: Command): Promise<RanOn | undefined> {
-    const start = this.take(of, item);
+  private async read(
+    model: ReadModel,
+    of: Item,
+    item: Command,
+    start: Started | undefined
+  ): Promise<RanOn | undefined> {
     // Read before anything is waited for: a tree that comes after the command ended isn't before it.
     const early = start?.before?.tree ?? null;
-    const place = await placeOf(model, of, item);
+
+    const place =
+      start !== undefined && startsAs(start, item)
+        ? placedAt(start)
+        : await placeOf(model, of, item);
 
     if (place === null) return undefined;
     const { root } = place;
@@ -296,11 +339,25 @@ export class CommandCodes {
 
     if (start === undefined) return;
     const key = this.key(of, `launched:${item.command}`);
-    keep(
-      this.started,
-      key,
-      this.started.has(key) ? { root: null, before: null, unsaid: false } : start
-    );
+    keep(this.started, key, this.started.has(key) ? EITHER : start);
+  }
+
+  /**
+   * Where an ended command ran, as its start resolved it. A Harness may set a background task's id
+   * on the launch itself, whose start is then its own.
+   */
+  private ranIn(of: Item, item: Command, redactText: Kept["redactText"]) {
+    const launched =
+      item.backgroundTaskId == null
+        ? undefined
+        : this.started.get(this.key(of, `launched:${item.command}`));
+
+    const start = launched ?? this.started.get(this.key(of, item.id));
+
+    if (start === undefined || start.ranIn === null || !startsAs(start, item)) return null;
+
+    // A directory that can't be named in the log can't be told from another one there.
+    return redactText(start.ranIn) === start.ranIn ? start.ranIn : null;
   }
 
   /**
@@ -311,18 +368,24 @@ export class CommandCodes {
   completed(
     model: ReadModel,
     of: Item,
-    { item: kept, redactText }: Kept
+    { item: said, redactText }: Kept
   ): Effect.Effect<Completed> {
     const { item } = of;
 
-    if (!TurnItem.guards.CommandExecution(item) || item.origin === "user")
-      return Effect.succeed({ item: kept, late: null });
+    if (
+      !TurnItem.guards.CommandExecution(item) ||
+      item.origin === "user" ||
+      !ranForConstellation(model, of)
+    )
+      return Effect.succeed({ item: said, late: null });
     const key = this.key(of, item.id);
+    const again = this.places.has(key);
+
+    if (!again) keep(this.places, key, this.ranIn(of, item, redactText));
+    const kept = withPlace(said, this.places.get(key));
     const known = this.known.get(key);
 
     if (known !== undefined) return Effect.succeed({ item: withCode(kept, known), late: null });
-
-    if (!ranForConstellation(model, of)) return Effect.succeed({ item: kept, late: null });
 
     if (!passed(item)) {
       if (item.processFinished === false) this.launched(of, item);
@@ -338,6 +401,10 @@ export class CommandCodes {
       return Effect.succeed({ item: kept, late: null });
     }
 
+    // Nothing more is known of where it ran than when it first completed.
+    if (again) return Effect.succeed({ item: kept, late: null });
+    const start = this.take(of, item);
+
     return Effect.promise(async () => {
       const unread = () => undefined;
 
@@ -349,7 +416,7 @@ export class CommandCodes {
         return ranOn;
       };
 
-      const settled = this.read(model, of, item).catch(unread).then(remember);
+      const settled = this.read(model, of, item, start).catch(unread).then(remember);
 
       const first = await within(settled, this.waitMs, "late" as const);
 

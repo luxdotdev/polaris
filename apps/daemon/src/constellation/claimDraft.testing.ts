@@ -142,9 +142,18 @@ export const recorded = async (events: ReadonlyArray<HarnessEvent>) => {
 
 /**
  * One Bash call as Claude Code 2.1.355 gives it to the SDK: its input streams as `sent` in small
- * chunks, its `tool_use` comes before that block stops and says `reported`.
+ * chunks, its `tool_use` comes before that block stops and says `reported`. `shell` is where its
+ * hook says the shell is, null when the hook never comes; `stopped` is a Turn interrupted there.
  */
-export const claudeRun = (id: string, sent: string, reported: string, failed = false) => {
+export const claudeRun = (
+  id: string,
+  sent: string,
+  reported: string,
+  {
+    end = "passed",
+    shell = TEST_CWD,
+  }: { readonly end?: "passed" | "failed" | "stopped"; readonly shell?: string | null } = {}
+) => {
   const turnId = TurnId.make("t1");
   const translator = new ClaudeTranslator(TEST_CWD);
   translator.beginTurn(turnId);
@@ -173,22 +182,28 @@ export const claudeRun = (id: string, sent: string, reported: string, failed = f
       message: { id: "m1", content: [{ ...tool, input: { command: reported } }] },
     },
     stream({ type: "content_block_stop", index: 0 }),
-    null,
+    "hook" as const,
     {
       type: "user",
       parent_tool_use_id: null,
       message: {
         role: "user",
-        content: [{ type: "tool_result", tool_use_id: id, content: "ok", is_error: failed }],
+        content: [
+          { type: "tool_result", tool_use_id: id, content: "ok", is_error: end === "failed" },
+        ],
       },
       tool_use_result: { stdout: "ok", stderr: "", interrupted: false },
     },
   ];
 
   return frames.flatMap((raw) => {
-    // Its PreToolUse hook, which says where the shell is.
-    if (raw === null)
-      return translator.onCommandStart(id, { cwd: TEST_CWD, realCwd: realpathSync(TEST_CWD) });
+    if (raw === "hook")
+      return shell === null
+        ? []
+        : translator.onCommandStart(id, { cwd: shell, realCwd: realpathSync(shell) });
+
+    if (raw.type === "user" && end === "stopped")
+      return translator.closeOpenTools(turnId, "declined");
 
     // SAFETY: every frame above is in the SDK's wire shape.
     const message = JSON.parse(JSON.stringify(raw)) as SDKMessage;

@@ -1,5 +1,6 @@
 /** Where a shell command ran, as far as its text says: Harnesses record only where it started. */
 import { isAbsolute, resolve } from "node:path";
+import { shellScript, type TurnItem } from "@polaris/protocol";
 import { type ShellToken, type ShellWord, shellTokens } from "./commandTokens.ts";
 
 /** Past this many a command counts as unclear: each directory is kept, and later resolved on disk. */
@@ -374,6 +375,11 @@ class Walk {
     if (this.list.pending) this.place = { ...this.place, sure: false };
   }
 }
+
+/** A command's text as the shell read it: Harnesses shorten or wrap what they report. */
+export const sentText = (
+  item: Pick<Extract<TurnItem, { readonly _tag: "CommandExecution" }>, "command" | "sentCommand">
+) => item.sentCommand ?? shellScript(item.command) ?? item.command;
 
 /**
  * The directories a command started in `cwd` worked in, in order: every one it can have run in,
