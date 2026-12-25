@@ -30,6 +30,11 @@ can outlive the Daemon that ran it, which that fence can't.
   is gone or the limit has passed.
 - **A restart finishes what was left**: every cleanup that hadn't settled runs again from the start,
   with every check.
+- **Git-ignored files go with the worktree, and the report names them.** A worktree whose only
+  extra files are ignored ones, such as `.env`, is removed. The report lists up to 10 of their
+  paths and the total, leaving out dependency folders such as `node_modules`. Uncommitted changes
+  and untracked files that aren't ignored still keep a worktree. The owner decided this in ENG-1254
+  (option B).
 
 ## Considered options
 
@@ -37,10 +42,13 @@ can outlive the Daemon that ran it, which that fence can't.
   minutes, for work the Accept doesn't depend on.
 - **Interrupt git at 3 s.** Rejected: a stopped removal leaves a half-deleted worktree.
 - **Rely on the Daemon's shutdown to end git.** Rejected: a crash runs no shutdown.
+- **Keep a worktree that holds ignored files.** Rejected by the owner (ENG-1254). Builds and checks leave
+  ignored output in most worktrees, so most would stay.
 - **Put the outcome in the Logbook.** Not needed: `status` already carries the last cleanup, and the
   Lead reads it there.
 
 ## Consequences
 
 - An Accept's result may be incomplete, and says so. A Lead that needs the outcome reads `status`.
+- An ignored file a worker wrote is gone after cleanup; one that matters is copied out before the Accept.
 - The last report is in memory, so a restart shows only the cleanups it finishes.
