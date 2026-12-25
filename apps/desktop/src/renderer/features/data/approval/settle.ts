@@ -44,13 +44,13 @@ export const settleCovered = (
   pruneGrants(perHost);
   const grants = decisionStore.getState().grants;
 
-  // One answer per request, shared with its card; one refused is left to the user. A Host
-  // that may let a late answer undo a revoke (no REVOKE_WITHDRAWS) asks the user each time.
+  // One answer per request, shared with its card; one refused is left to the user, as is every
+  // one on a Host where a revoke may lose: `decide` sends nothing there.
   for (const [hostKey, on] of asking) {
-    if (!revokeWins(hostKey)) continue;
+    const forUser = { revokeWins: revokeWins(hostKey) };
 
     for (const { sessionId, request } of coveredPending(hostKey, on, grants))
-      void decide({ hostKey, sessionId, request }, approveDecision("target"), true);
+      void decide({ hostKey, sessionId, request }, approveDecision("target"), forUser);
   }
 
   const pending = new Set([...perHost.values()].flatMap((keys) => [...keys]));

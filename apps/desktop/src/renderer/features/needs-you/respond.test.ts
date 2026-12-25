@@ -8,7 +8,7 @@ import { standInBridge } from "../bridge.ts";
 import { clearDecisions, setApprovalScope } from "../data/approval/decide.ts";
 import { fixtureDataApproval } from "../data/preview/fixtures.ts";
 import { onNeedsYouEvent } from "./bridge.ts";
-import { approve, deny } from "./respond.ts";
+import { approve, decide, deny } from "./respond.ts";
 import { drained } from "../session/drain.testing.ts";
 
 let bridge: FakeBridge;
@@ -98,6 +98,28 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
     approveFrom(live.id);
     await drained();
     expect(decisions()).toHaveLength(1);
+  });
+});
+
+describe("An answer sent for the user (V-394)", () => {
+  test.each([
+    [
+      "goes, once, to a Host where a revoke wins",
+      { revokeWins: true },
+      Decisions.Allow({ remember: false }),
+    ],
+    ["is never sent to a Host where it may not", { revokeWins: false }, null],
+  ])("%s, and only it is held back", async (_, forUser, sent) => {
+    const request = data();
+    const at = { hostKey: "local", sessionId, request };
+    const always = Decisions.Allow({ remember: true, dataScope: "target" });
+
+    expect(await decide(at, always, forUser)).toBe(sent !== null);
+    expect(decisions()).toEqual(sent === null ? [] : [sent]);
+
+    // Held back, the request is still the user's to approve; answered, it takes no second answer.
+    expect(await decide(at, always)).toBe(sent === null);
+    expect(decisions()).toEqual([sent ?? always]);
   });
 });
 

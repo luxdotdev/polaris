@@ -89,17 +89,24 @@ const unseenWrite = (key: string, request: ApprovalRequest, decision: ApprovalDe
   Predicate.isTagged(decision, "Allow") &&
   !isApprovalOnScreen(key);
 
+/** What an answer sent for the user rests on: whether a revoke beats it on this Host now. */
+export interface ForUser {
+  readonly revokeWins: boolean;
+}
+
 /**
  * Answers `request` on its own session (a Polaris Subagent's, when its parent shows it),
  * recording a Data Source Approval's decision for every view of it. Sends nothing, and is false,
  * while that request's answer is in flight or taken, or for a write's Allow while its card isn't
- * seen; `auto` is an answer sent for the user, once.
+ * seen. `forUser` marks an answer sent for the user, once, and only where a revoke wins (V-394).
  */
 export const decide = async (
   { hostKey, request }: ApprovalTarget,
   asked: ApprovalDecision,
-  auto = false
+  forUser: ForUser | null = null
 ) => {
+  if (forUser?.revokeWins === false) return false;
+  const auto = forUser !== null;
   const key = hostApprovalKey(hostKey, request);
   const decision = auto ? forOnce(asked) : asked;
 

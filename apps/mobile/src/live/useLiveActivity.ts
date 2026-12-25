@@ -12,7 +12,12 @@ import { PolarisLiveActivity } from "../../modules/polaris-live-activity/index.t
 import { PolarisPush } from "../../modules/polaris-push/index.ts";
 import { type FollowedHostState, useFollowedHosts } from "../home/feed/useFollowedHosts.ts";
 import { ANSWER_WAIT_MS, answerHost, deliverAnswer, unsentNotice } from "../push/deliver.ts";
-import type { PushLinkedHost } from "../push/usePush.ts";
+import { pushKeys, usePushKey } from "../push/pushKey.ts";
+import {
+  type DeviceRegistration,
+  type PushLinkedHost,
+  useHostRegistrations,
+} from "../push/useHostRegistrations.ts";
 import { useHosts } from "../runtime/hosts.tsx";
 import { confirmedBy, decodeLiveAnswer, type LiveAnswer, liveAnswerOf } from "./answer.ts";
 import {
@@ -95,6 +100,8 @@ const useEndOnUnlink = (linkedNow: boolean, running: { current: boolean }) => {
 
 const useDriver = (hosts: ReadonlyArray<LiveHost>, linkedNow: boolean) => {
   const foreground = useForeground();
+  // The activity is sealed to it: a new one draws the slices again.
+  const pushKey = usePushKey();
   const content = useMemo(() => liveContent(hosts), [hosts]);
   // One may be showing from before this launch: update and end find it, or do nothing.
   const running = useRef(true);
@@ -133,7 +140,7 @@ const useDriver = (hosts: ReadonlyArray<LiveHost>, linkedNow: boolean) => {
 
       if (recheck !== null) clearTimeout(recheck);
     };
-  }, [content, foreground, linkedNow, hosts.length, tick]);
+  }, [content, foreground, linkedNow, hosts.length, tick, pushKey]);
 };
 
 const useRegistrations = (
@@ -141,27 +148,18 @@ const useRegistrations = (
   linked: ReadonlyArray<PushLinkedHost>
 ) => {
   const connections = useHosts();
-  const [device, setDevice] = useState<LiveDevice | null>(null);
-  // Per Host, the connection epoch, token and push key it was registered with: a change registers again.
-  const registered = useRef(new Map<string, string>());
+  const pushKey = usePushKey();
+  const [device, setDevice] = useState<Omit<LiveDevice, "pushKey"> | null>(null);
 
   useEffect(() => {
-    if (native === null || identity === null) {
-      registered.current.clear();
-      setDevice(null);
-
-      return;
-    }
+    if (native === null || identity === null) return setDevice(null);
 
     const adopt = (token: string) =>
-      void PolarisPush.pushKey().then((pushKey) =>
-        setDevice({
-          token: token.toLowerCase(),
-          environment: PolarisPush.apnsEnvironment(),
-          pushKey,
-          identity,
-        })
-      );
+      setDevice({
+        token: token.toLowerCase(),
+        environment: PolarisPush.apnsEnvironment(),
+        identity,
+      });
 
     const subscription = native.addListener("pushToken", ({ token }) => adopt(token));
     const known = native.pushToken();
@@ -171,32 +169,20 @@ const useRegistrations = (
     return () => subscription.remove();
   }, [identity]);
 
-  useEffect(() => {
-    if (device === null) return;
+  const registration = useMemo(
+    (): DeviceRegistration | null =>
+      device === null || pushKey === null
+        ? null
+        : {
+            pushKey,
+            as: device.token,
+            send: (host, hostAddress) =>
+              registerLiveActivity(host, { ...device, pushKey }, hostAddress),
+          },
+    [device, pushKey]
+  );
 
-    const sync = () => {
-      for (const { hostId, hostAddress } of linked) {
-        const host = connections.find((h) => h.hostId === hostId);
-        const live = host?.live() ?? null;
-
-        if (host === undefined || live === null) continue;
-        const key = `${live.epoch}:${device.token}:${device.pushKey}`;
-
-        if (registered.current.get(hostId) === key) continue;
-        registered.current.set(hostId, key);
-        void registerLiveActivity(host, device, hostAddress).catch(() =>
-          registered.current.delete(hostId)
-        );
-      }
-    };
-
-    sync();
-    const unsubscribes = connections.map((host) => host.subscribe(sync));
-
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  }, [device, connections, linked]);
+  useHostRegistrations(connections, linked, registration, pushKeys);
 };
 
 /** Answers from the takeover's Approve, Always here and Deny, as a notification's are sent. */
