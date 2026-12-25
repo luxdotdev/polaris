@@ -17,6 +17,8 @@ const LIMITS = {
   workspaceLessons: 3,
   workspaceGuards: 12,
   workspaceRequests: 8,
+  // As wide as the Workspace's, so that share is the one a run reaches.
+  sessionRequests: 8,
 };
 
 const guard: MemoryWriteGuard = (write) => write(() => {});

@@ -1,17 +1,22 @@
 import type { Database } from "bun:sqlite";
-import type { WorkspaceId } from "@polaris/protocol";
+import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { Schema } from "effect";
 import { memoryError } from "./errors.ts";
 import { scopeToken } from "./lessons.ts";
+import { sessionToken } from "./requests.ts";
 
 const hostBudget = { lessons: 1_024, revision: 128, guards: 16_384, requests: 16_384 };
 
-/** One Workspace's agents can use up to a quarter of the Host's budget, so the others can write. */
+/**
+ * One Workspace's agents can use up to a quarter of the Host's budget, so the others can write. One Agent Session can use up to a quarter of its
+ * Workspace's request rows.
+ */
 const withShares = (host: typeof hostBudget) => ({
   ...host,
   workspaceLessons: Math.ceil(host.lessons / 4),
   workspaceGuards: Math.ceil(host.guards / 4),
   workspaceRequests: Math.ceil(host.requests / 4),
+  sessionRequests: Math.ceil(host.requests / 16),
 });
 
 const pilotBudget = withShares(hostBudget);
@@ -26,6 +31,7 @@ const Budget = Schema.Struct({
   workspaceLessons: upTo(pilotBudget.workspaceLessons),
   workspaceGuards: upTo(pilotBudget.workspaceGuards),
   workspaceRequests: upTo(pilotBudget.workspaceRequests),
+  sessionRequests: upTo(pilotBudget.sessionRequests),
 });
 
 export type StoreBudget = typeof Budget.Type;
@@ -36,10 +42,24 @@ const decodeBudget = Schema.decodeUnknownSync(Budget);
 export const storeBudget = (limits?: Partial<StoreBudget>) =>
   decodeBudget({ ...withShares({ ...hostBudget, ...limits }), ...limits });
 
-export type MutationStore = { readonly db: Database; readonly budget: StoreBudget };
+export type MutationStore = {
+  readonly db: Database;
+  readonly budget: StoreBudget;
+  /** When this write began, in epoch milliseconds. */
+  readonly now: number;
+};
 
 export const checkRevisionSlot = ({ budget }: MutationStore, revision: number) => {
   if (revision >= budget.revision) throw memoryError("capacity");
+};
+
+/** Run inside BEGIN IMMEDIATE, including the row the current write added. */
+export const checkSessionShare = ({ db, budget }: MutationStore, sessionId: SessionId) => {
+  const over = db
+    .query("SELECT 1 FROM requests WHERE session = ? LIMIT 1 OFFSET ?")
+    .get(sessionToken(sessionId), budget.sessionRequests);
+
+  if (over !== null) throw memoryError("capacity");
 };
 
 /**

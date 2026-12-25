@@ -1,6 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { ForgottenLesson, Lesson, type RequestId, type WorkspaceId } from "@polaris/protocol";
+import {
+  ForgottenLesson,
+  Lesson,
+  type RequestId,
+  type SessionId,
+  type WorkspaceId,
+} from "@polaris/protocol";
 import { Schema } from "effect";
 import type {
   MemoryActor,
@@ -10,6 +16,10 @@ import type {
 } from "../service.ts";
 import { memoryError } from "./errors.ts";
 import { scopeToken } from "./lessons.ts";
+import type { MutationStore } from "./quota.ts";
+
+/** How long a request is remembered, so that its retry gets the first answer (ADR 0160). */
+export const REQUEST_WINDOW_MS = 24 * 60 * 60_000;
 
 type DigestPart = string | number | null;
 
@@ -27,7 +37,23 @@ const decodeRow = Schema.decodeUnknownSync(requestRow);
 
 type Operation = MemoryApprovalChange["kind"];
 
-export type Request = { readonly key: string; readonly input: string };
+export type Request = {
+  readonly key: string;
+  readonly input: string;
+  /** The Agent Session that asked, as a digest; null for the owner. */
+  readonly session: string | null;
+};
+
+export const sessionToken = (sessionId: SessionId) => digest(["session", sessionId]);
+
+/**
+ * Run first inside a write's BEGIN IMMEDIATE. A row with no time (from before v4), or one from a
+ * clock since set back, starts its window now.
+ */
+export const pruneRequests = ({ db, now }: Pick<MutationStore, "db" | "now">) => {
+  db.query("UPDATE requests SET saved_at = ?1 WHERE saved_at IS NULL OR saved_at > ?1").run(now);
+  db.query("DELETE FROM requests WHERE saved_at <= ?").run(now - REQUEST_WINDOW_MS);
+};
 
 const requestKey = (actor: MemoryActor, operation: Operation, requestId: RequestId) =>
   digest([
@@ -46,7 +72,11 @@ export const mutationRequest = (
 ): Request | null =>
   requestId === undefined
     ? null
-    : { key: requestKey(actor, operation, requestId), input: digest(input) };
+    : {
+        key: requestKey(actor, operation, requestId),
+        input: digest(input),
+        session: actor.kind === "agent" ? sessionToken(actor.context.sessionId) : null,
+      };
 
 const readRequest = (db: Database, key: string) => {
   const row = db
@@ -112,7 +142,7 @@ export const approvalFingerprint = (): ApprovalFingerprint => {
 };
 
 export const reserveApproval = (
-  db: Database,
+  { db, now }: MutationStore,
   request: Request | null,
   actor: MemoryAgent,
   change: MemoryApprovalChange,
@@ -124,7 +154,8 @@ export const reserveApproval = (
 
   const result = db
     .query(`
-      INSERT INTO requests(key, input, pending, approval_turn, workspace) VALUES (?, ?, ?, ?, ?)
+      INSERT INTO requests(key, input, pending, approval_turn, workspace, session, saved_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(approval_turn) WHERE approval_turn IS NOT NULL DO NOTHING
     `)
     .run(
@@ -132,27 +163,32 @@ export const reserveApproval = (
       request.input,
       fingerprint(actor, changeDigest(change)),
       digest([turn.sessionId, turn.turnId]),
-      scopeToken(actor.context.workspaceId)
+      scopeToken(actor.context.workspaceId),
+      request.session,
+      now
     );
 
   if (result.changes !== 1) throw memoryError("conflict");
 };
 
 export const saveReceipt = (
-  db: Database,
+  { db, now }: MutationStore,
   request: Request | null,
   receipt: MemoryMutationReceipt,
   chargedTo: WorkspaceId | null
 ) => {
   if (request === null) return;
   db.query(
-    "INSERT INTO requests(key, input, lesson_id, revision, workspace) VALUES (?, ?, ?, ?, ?)"
+    `INSERT INTO requests(key, input, lesson_id, revision, workspace, session, saved_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).run(
     request.key,
     request.input,
     receipt.id,
     receipt.revision,
-    chargedTo === null ? null : scopeToken(chargedTo)
+    chargedTo === null ? null : scopeToken(chargedTo),
+    request.session,
+    now
   );
 };
 
@@ -191,17 +227,17 @@ export const reservedApproval = (
 };
 
 export const completeApproval = (
-  db: Database,
+  { db, now }: MutationStore,
   reservation: LiveReservation,
   receipt: MemoryMutationReceipt
 ) => {
   // Replace the live-only fingerprint with the stable digest for receipt replay after restart.
   const result = db
     .query(`
-      UPDATE requests SET pending = ?, lesson_id = ?, revision = ?, approval_turn = NULL
+      UPDATE requests SET pending = ?, lesson_id = ?, revision = ?, approval_turn = NULL, saved_at = ?
       WHERE key = ? AND lesson_id IS NULL
     `)
-    .run(reservation.snapshot, receipt.id, receipt.revision, reservation.key);
+    .run(reservation.snapshot, receipt.id, receipt.revision, now, reservation.key);
 
   if (result.changes !== 1) throw memoryError("conflict");
 };

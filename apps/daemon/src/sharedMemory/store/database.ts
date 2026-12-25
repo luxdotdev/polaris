@@ -62,6 +62,15 @@ const addRequestWorkspace = `
   PRAGMA user_version = 3;
 `;
 
+/** When each row was saved, so it can go once no retry is due, and the Agent Session that asked, as a digest. */
+const addRequestAge = `
+  ALTER TABLE requests ADD COLUMN saved_at INTEGER;
+  ALTER TABLE requests ADD COLUMN session TEXT;
+  CREATE INDEX requests_saved_at ON requests(saved_at);
+  CREATE INDEX requests_session ON requests(session) WHERE session IS NOT NULL;
+  PRAGMA user_version = 4;
+`;
+
 const privateDirectory = (directory: string) => {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
@@ -109,13 +118,15 @@ const verifyIndex = (db: Database) => {
 const migrate = (db: Database) => {
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
 
-  if (version === undefined || version > 3) throw new Error("Unsupported lesson store version");
+  if (version === undefined || version > 4) throw new Error("Unsupported lesson store version");
 
   if (version === 0) db.exec(schema);
 
   if (version < 2) db.exec(addApprovalTurn);
 
   if (version < 3) db.exec(addRequestWorkspace);
+
+  if (version < 4) db.exec(addRequestAge);
 
   verifyIndex(db);
 };

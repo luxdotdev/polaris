@@ -25,7 +25,7 @@ import { memoryError } from "./errors.ts";
 import { readLesson, renderBrief, searchLessons, workspaceOf } from "./lessons.ts";
 import { applyApproved, create, forget, revise } from "./mutations.ts";
 import { type MutationStore, type StoreBudget, storeBudget } from "./quota.ts";
-import { approvalFingerprint } from "./requests.ts";
+import { approvalFingerprint, pruneRequests } from "./requests.ts";
 
 const lazyDatabase = (root: string) => {
   let database: Database | undefined;
@@ -109,19 +109,23 @@ export const sharedMemoryLayer = (root: string, limits?: Partial<StoreBudget>) =
 
       const write = <A>(guard: MemoryWriteGuard, operation: (store: MutationStore) => A) =>
         guard((verify) =>
-          storageEffect(() => {
-            const db = database.get(true);
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            storageEffect(() => {
+              const db = database.get(true);
 
-            if (!db) throw memoryError("storage");
+              if (!db) throw memoryError("storage");
+              const store = { db, budget, now };
 
-            return db
-              .transaction(() => {
-                verify();
+              return db
+                .transaction(() => {
+                  verify();
+                  pruneRequests(store);
 
-                return operation({ db, budget });
-              })
-              .immediate();
-          })
+                  return operation(store);
+                })
+                .immediate();
+            })
+          )
         );
 
       const createLesson = Effect.fnUntraced(function* (
