@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TurnItem } from "@polaris/protocol";
 import { Effect, identity, Redacted } from "effect";
@@ -10,6 +10,7 @@ import {
   commandItem,
   HeldTree,
   passedItem,
+  remoteLeadModel,
   treeId,
   TURN,
   WORKER,
@@ -181,6 +182,34 @@ test("a pass in another directory is recorded with that directory and no tree", 
   const { item } = await codes.completed(passedItem(cwd, fields));
 
   expect(ranOn(item)).toEqual({ root: elsewhere, tree: null });
+});
+
+test("a Lead's pass elsewhere names its directory while every Attempt runs on another Host", async () => {
+  const codes = codesOf(60_000, remoteLeadModel(cwd));
+  await codes.seen(commandItem(cwd));
+  const { item } = await codes.completed(passedItem(cwd));
+
+  expect(ranOn(item)).toEqual({ root: cwd, tree: null });
+});
+
+test("a pass that started elsewhere and went on into a checkout isn't said to be elsewhere", async () => {
+  const codes = codesOf();
+  const fields = { command: `bun lint && cd ${cwd} && bun test` };
+  await codes.seen(commandItem(dir, fields));
+  const { item } = await codes.completed(passedItem(dir, fields));
+
+  expect(ranOn(item)).toBeUndefined();
+});
+
+test("a cd to a file leaves the command where it was, so where it ran isn't known", async () => {
+  writeFileSync(join(cwd, "file"), "");
+  const codes = codesOf();
+  const fields = { command: "cd file; bun test" };
+  await codes.seen(commandItem(cwd, fields));
+  await tree.settle();
+  const { item } = await codes.completed(passedItem(cwd, fields));
+
+  expect(ranOn(item)).toBeUndefined();
 });
 
 test("a command nested too deep to read is recorded without its code", async () => {

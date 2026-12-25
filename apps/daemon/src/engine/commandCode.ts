@@ -2,7 +2,7 @@
  * The code a Constellation's commands ran on (ADR 0011): the working tree's git tree as a command
  * starts and as it passes. Only a worker's worktree and a Lead's merge target and Claims are read.
  */
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { type SessionId, shellScript, TurnItem, type TurnId } from "@polaris/protocol";
 import { Effect } from "effect";
@@ -81,6 +81,13 @@ const resolved = (path: string) => realpath(path).catch(none);
 const present = <A>(values: ReadonlyArray<A | null>) =>
   values.flatMap((value) => (value === null ? [] : [value]));
 
+/** `path` resolved, null unless it is a directory: a `cd` to anything else stays where it was. */
+const resolvedDirectory = async (path: string) => {
+  const real = await resolved(path);
+
+  return real !== null && (await stat(real)).isDirectory() ? real : null;
+};
+
 /** `<repo>.worktrees/<id>/integration`, wherever the repository is. */
 const integrationIn = (directory: string, id: string) => {
   const place = join(sep, id, "integration");
@@ -89,21 +96,32 @@ const integrationIn = (directory: string, id: string) => {
   return at === -1 ? [] : [directory.slice(0, at + place.length)];
 };
 
-/** The checkouts whose code a session's checks can be about; none outside a Constellation. */
-const checkoutsOf = (model: ReadModel, { sessionId, turnId }: Item, directory: string) => {
+/**
+ * The checkouts whose code a session's checks can be about, null outside a Constellation. A Lead
+ * has none when its Attempts run on other Hosts and no directory is in the integration checkout.
+ */
+const checkoutsOf = (
+  model: ReadModel,
+  { sessionId, turnId }: Item,
+  directories: ReadonlyArray<string>
+) => {
   const record = model.sessions.get(sessionId);
 
-  if (record === undefined) return [];
+  if (record === undefined) return null;
 
   if (record.turns.find((turn) => turn.id === turnId)?.workerAttemptId != null)
     return [record.session.cwd];
 
-  return [...model.constellations.values()].flatMap(({ graph }) => {
-    if (graph.leadSessionId !== sessionId) return [];
+  const led = [...model.constellations.values()].filter(
+    ({ graph }) => graph.leadSessionId === sessionId
+  );
 
+  if (led.length === 0) return null;
+
+  return led.flatMap(({ graph }) => {
     const target =
       graph.leadBranch === integrationBranch(graph.id)
-        ? integrationIn(directory, graph.id)
+        ? directories.flatMap((directory) => integrationIn(directory, graph.id))
         : [graph.leadCheckout ?? record.session.cwd];
 
     const claimed = graph.attempts.filter(
@@ -121,19 +139,24 @@ const placeOf = async (model: ReadModel, of: Item, item: Command) => {
   const named = commandDirectories(textOf(item), item.realCwd ?? "");
 
   if (named === null) return null;
-  const directories = present(await Promise.all(named.map(resolved)));
+  const directories = present(await Promise.all(named.map(resolvedDirectory)));
   const first = directories[0];
 
   if (first === undefined || directories.length < named.length) return null;
-  const checkouts = checkoutsOf(model, of, first);
+  const checkouts = checkoutsOf(model, of, directories);
 
-  if (checkouts.length === 0) return null;
+  if (checkouts === null) return null;
+  const roots = present(await Promise.all(checkouts.map(resolved)));
 
-  const root = present(await Promise.all(checkouts.map(resolved)))
+  const root = roots
     .toSorted((a, b) => b.length - a.length)
     .find((checkout) => isWithin(checkout, first));
 
-  if (root === undefined) return { root: first, inside: false };
+  // Started elsewhere: it ran there, unless it went on into a checkout.
+  if (root === undefined)
+    return directories.some((directory) => roots.some((checkout) => isWithin(checkout, directory)))
+      ? null
+      : { root: first, inside: false };
 
   return directories.every((directory) => isWithin(root, directory))
     ? { root, inside: true }

@@ -1,6 +1,17 @@
 /** A worker's session on a worktree whose tree and snapshots a test moves by hand. */
-import { type AgentSession, AttemptId, Turn, TurnId, TurnItem, SessionId } from "@polaris/protocol";
+import {
+  type AgentSession,
+  AttemptId,
+  HostId,
+  Turn,
+  TurnId,
+  TurnItem,
+  SessionId,
+} from "@polaris/protocol";
 import { Struct } from "effect";
+import { integrationBranch } from "../constellation/leadCheckout.ts";
+import { initialRecord } from "../constellation/initialRecord.ts";
+import { mergeFixture } from "../constellation/merge.testing.ts";
 import { CommandSnapshots } from "../git/commandSnapshots.ts";
 import { session } from "../store/worktreeFence.testing.ts";
 import { emptyModel, type ReadModel } from "../store/model.ts";
@@ -62,6 +73,22 @@ export const workerModel = (
         },
       ],
     ]),
+  };
+};
+
+/** The session leads a Constellation in `cwd`, whose only Attempt runs on another Host. */
+export const remoteLeadModel = (cwd: string): ReadModel => {
+  const { graph, attempt } = mergeFixture("a".repeat(40));
+
+  const led = Struct.assign(graph, {
+    leadSessionId: WORKER,
+    leadBranch: integrationBranch(graph.id),
+    attempts: [Struct.assign(attempt, { hostId: HostId.make("another") })],
+  });
+
+  return {
+    ...workerModel(cwd, "codex", null),
+    constellations: new Map([[graph.id, initialRecord(led)]]),
   };
 };
 
