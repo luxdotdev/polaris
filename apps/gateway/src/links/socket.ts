@@ -77,10 +77,11 @@ const REPLACED = 4409;
 
 /** Proves the link's key and, with a gateway key, the gateway's (apps/relay README: Gateways). */
 const authenticate = async (ws: WebSocket, options: DialOptions, nonce: Uint8Array) => {
-  const proof = Option.getOrNull(proveToRelay(options.identity, nonce, "device", options.url));
-
-  if (proof === null) return ws.close();
-  const auth = { t: "auth" as const, role: "device" as const, ...proof };
+  const auth = {
+    t: "auth" as const,
+    role: "device" as const,
+    ...proveToRelay(options.identity, nonce, "device", options.url),
+  };
 
   const { gatewayKey } = options;
 

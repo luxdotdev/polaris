@@ -12,7 +12,6 @@ import {
   crypto_sign_SECRETKEYBYTES,
   crypto_sign_seed_keypair,
 } from "sodium-universal";
-import { Option } from "effect";
 import {
   asksForBoundProof,
   authMessage,
@@ -29,8 +28,6 @@ import {
   relayOrigin,
   type RelayRole,
   toBase64Url,
-  UNBOUND_PROOFS,
-  type UnboundProofs,
 } from "../wire.ts";
 
 export interface RelayIdentity {
@@ -80,29 +77,25 @@ export interface RelayKeyProof {
 /**
  * Proves `identity` to the relay dialled at `url`, for its challenge `nonce` (`decodeNonce`).
  * A nonce made by a relay that takes bound proofs is only ever signed bound to `url`'s origin,
- * whoever passed it on, so no other relay can use the answer (ADR 0154). Any other nonce is
- * signed unbound, or under `unbound: "refuse"` not at all: the party then closes the socket.
+ * whoever passed it on, so no other relay can use the answer (ADR 0154).
  */
 export const proveToRelay = (
   identity: RelayIdentity,
   nonce: Uint8Array,
   role: RelayRole,
-  url: string,
-  unbound: UnboundProofs = UNBOUND_PROOFS
-): Option.Option<RelayKeyProof> => {
+  url: string
+): RelayKeyProof => {
   const key = toBase64Url(identity.publicKey);
 
   if (!asksForBoundProof(nonce))
-    return unbound === "refuse"
-      ? Option.none()
-      : Option.some({ key, sig: toBase64Url(proveRelayKey(identity, nonce, role)) });
+    return { key, sig: toBase64Url(proveRelayKey(identity, nonce, role)) };
   const relay = relayOrigin(url);
 
-  return Option.some({
+  return {
     key,
     sig: toBase64Url(signEd25519(identity, boundAuthMessage(nonce, role, relay))),
     relay,
-  });
+  };
 };
 
 /**

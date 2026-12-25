@@ -30,12 +30,9 @@ must be negotiated. The attacker is the relay, so it is the one that would remov
 - **Unbound proofs are still taken** without `auth.relay`, for released apps, until the relay's
   operator refuses them (`POLARIS_RELAY_UNBOUND_PROOFS=refuse`). `relay.connection` says whether
   each proof was bound, so the operator can see who would be closed.
-- **A party signs an unbound proof only for a nonce without the prefix**, and only while its
-  setting says `sign` (`UNBOUND_PROOFS`, one constant for every party). Told to `refuse`, it
-  closes the socket and signs nothing.
 - **A party signs only 32-byte nonces**, whatever the relay.
 - **Every party signs this way**: devices, the Web App, Hosts, the Gateway's links and the load
-  generator. None has a second code path that signs unbound on request.
+  generator.
 - The Polaris Gateway's Host links prove themselves the same way. Its gateway proof stays as it is:
   it covers the address that the same `auth` proves, so it is no use without that proof.
 
@@ -43,11 +40,11 @@ must be negotiated. The attacker is the relay, so it is the one that would remov
 
 The attack needs a party that signs a nonce unbound and a relay that takes the answer.
 
-| Party | Relay the nonce came from | Replay | Closed by |
-|---|---|---|---|
-| New | New, origins set | Refused, even when the malicious relay hides or rewrites everything it can | |
-| New | Old, or origins not set | **Still works** | That relay setting its origins, or the party refusing unbound proofs |
-| Old | New or old | **Still works** | That relay refusing unbound proofs, or the party updating |
+| Party | Relay the nonce came from | Replay |
+|---|---|---|
+| New | New, origins set | Refused, even when the malicious relay hides or rewrites everything it can |
+| New | Old, or origins not set | **Still works** |
+| Old | New or old | **Still works** |
 
 - **Nothing changes in production until the relay is deployed with `POLARIS_RELAY_ORIGINS`.**
   Until then every party signs unbound, to `relay.polaris.lux.dev` too.
@@ -56,14 +53,9 @@ The attack needs a party that signs a nonce unbound and a relay that takes the a
 - A new party can't be talked down on a new relay's nonce. It does sign an old relay's nonce
   unbound, and it can't warn, since an honest old relay looks the same.
 - A self-hosted relay is covered only when its operator updates it and sets its origins.
-- **The window is the unbound proof, and it has two switches.** The relay's closes the third row
-  for that relay and locks out every older app, so it waits until few connect. The party's closes
-  the second row at every relay and locks the party out of relays that haven't set their origins,
-  so it waits until ours has, and needs a way for the user to allow an older relay by name. The
-  relay README has the order. When both are thrown everywhere, the unbound form can be deleted.
-- **No downgrade is left to the relay in the middle.** It can send a nonce without the prefix and
-  get an unbound answer, but only for that nonce, and a relay with origins never makes one. What
-  it gains is what the table already gives it at relays that haven't set their origins.
+- The last two rows close when a relay refuses unbound proofs
+  (`POLARIS_RELAY_UNBOUND_PROOFS=refuse`, which needs its origins set). That locks out every
+  older app, so it is a later step, once few connect; the relay README has the order.
 - An origin is a name, not a key. Whoever controls the relay's DNS name and a certificate for it is
   that relay, as before.
 
@@ -80,8 +72,8 @@ The attack needs a party that signs a nonce unbound and a relay that takes the a
 - **One relay identity per relay.** An answer for one relay would then be no use at another,
   with no help from either relay. But a Host lists a device by its one address, so every link
   made so far would have to be made again.
-- **Refuse unbound proofs in parties now.** No released relay asks for bound ones, ours included,
-  so every updated party would stop connecting.
+- **A setting that makes a party refuse to sign unbound proofs.** Nothing would set it, and a
+  relay that refuses unbound proofs already makes a replayed one worthless there.
 - **Send bound and unbound proofs together.** The unbound one is what gets replayed.
 - **A new path or wire version for bound proofs only.** The old path must stay for released apps,
   and an attacker takes the challenge from there. A new party would sign it unless its nonce were

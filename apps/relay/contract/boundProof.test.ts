@@ -32,7 +32,7 @@ type Answer = (
   url: string
 ) => Pick<AuthMessage, "key" | "sig" | "relay">;
 
-const newParty: Answer = (...challenge) => Option.getOrThrow(proveToRelay(...challenge));
+const newParty: Answer = proveToRelay;
 
 /** What released apps send: they sign any nonce, for no relay in particular. */
 const oldParty: Answer = (identity, nonce, role) => ({
@@ -173,20 +173,6 @@ describe("a relay that refuses unbound proofs", () => {
     expect((await signIn(oldParty, "host", refusing.url)).outcome).toBe(
       "the relay closed the socket: 4401 unbound-proof"
     );
-  });
-});
-
-describe("a party that refuses unbound proofs", () => {
-  test.each([
-    ["an older relay's", [], false],
-    ["a new relay's", [RELAY], true],
-  ] as const)("answers %s challenge: %p", async (_name, origins, answers) => {
-    const party = await TestParty.open(startRelay(origins).url, generateRelayIdentity());
-    const nonce = Option.getOrThrow(decodeNonce((await party.control("challenge")).nonce));
-    const proof = proveToRelay(party.identity, nonce, "device", `${RELAY}/v1`, "refuse");
-    await party.close();
-
-    expect(Option.isSome(proof)).toBe(answers);
   });
 });
 

@@ -15,7 +15,6 @@ import {
   type RelayAddress,
   type RelayLimits,
   RelayOp,
-  type UnboundProofs,
 } from "@polaris/protocol/relay";
 import { proveToRelay, type RelayIdentity } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
@@ -58,8 +57,6 @@ export interface RelaySocketOptions {
   readonly identity: RelayIdentity;
   /** Reconnect after a drop; a linking socket dials once. */
   readonly reconnect: boolean;
-  /** What to do with a nonce that asks for no bound proof; the protocol's default when absent. */
-  readonly unboundProofs?: UnboundProofs | undefined;
   /** For tests: a fixed backoff instead of the jittered one. */
   readonly backoff?: ((attempt: number) => number) | undefined;
   /** For tests: a shorter wait for the relay's answer to a probe. */
@@ -316,23 +313,22 @@ export class RelaySocket {
   }
 
   private authenticate(ws: WebSocket, nonce: string, limits: RelayLimits): void {
-    const { identity, unboundProofs } = this.options;
-    const url = this.url;
+    const bytes = Option.getOrNull(decodeNonce(nonce));
 
-    const proof = Option.getOrNull(
-      Option.flatMap(decodeNonce(nonce), (bytes) =>
-        url === null ? Option.none() : proveToRelay(identity, bytes, "device", url, unboundProofs)
-      )
-    );
-
-    if (proof === null) {
+    if (bytes === null || this.url === null) {
       ws.close();
 
       return;
     }
 
     this.pacer = new Pacer(limits);
-    ws.send(encodeControl({ t: "auth", role: "device", ...proof }));
+    ws.send(
+      encodeControl({
+        t: "auth",
+        role: "device",
+        ...proveToRelay(this.options.identity, bytes, "device", this.url),
+      })
+    );
   }
 
   private data(bytes: Uint8Array): void {
