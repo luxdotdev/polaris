@@ -57,7 +57,7 @@ const invalid = { ok: false, error: { code: "InvalidInput", message: "Invalid la
 export const registerLanguageIpc = (
   ipc: LanguageIpcRegistrar,
   api: LanguageApi,
-  trusted: (url: string) => boolean
+  trusted: (url: string, sender: LanguageSender) => boolean
 ) => {
   const windows = new Map<number, Map<number, () => void>>();
   const pages = new Map<number, LanguagePage>();
@@ -105,7 +105,7 @@ export const registerLanguageIpc = (
   };
 
   const allowed = (event: LanguageIpcEvent) =>
-    event.senderFrame !== null && trusted(event.senderFrame.url);
+    event.senderFrame !== null && trusted(event.senderFrame.url, event.sender);
 
   ipc.handle(LANGUAGE_CHANNELS.request, async (event, value) => {
     if (!allowed(event))

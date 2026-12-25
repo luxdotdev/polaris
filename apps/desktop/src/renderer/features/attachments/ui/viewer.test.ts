@@ -1,7 +1,8 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
 import type { PreviewState } from "../previews.ts";
-import { FullImage, opens, thumbnailOf, ThumbnailView, viewerOf, ViewerView } from "./viewer.ts";
+import { StagedRead } from "../viewing.ts";
+import { opens, thumbnailOf, ThumbnailView, viewerOf, ViewerView } from "./viewer.ts";
 
 /** Each thumbnail state, with what its thumbnail shows. */
 const THUMB_VIEWS: ReadonlyArray<readonly [PreviewState, ThumbnailView]> = [
@@ -20,32 +21,51 @@ test("a thumbnail shows its own state: the stand-in while loading, the preview o
   for (const [thumb, view] of THUMB_VIEWS) expect(thumbnailOf(thumb)).toEqual(view);
 });
 
-const FULLS = [FullImage.Reading(), FullImage.Read({ url: "blob:full" }), FullImage.Unreadable()];
-
 test("a thumbnail opens the viewer exactly when it hasn't already failed to read", () => {
   forEveryCombination({ thumb: THUMBS }, ({ thumb }) => {
     expect(opens(thumbnailOf(thumb))).toBe(thumb.kind !== "failed");
   });
 });
 
-test("the viewer: loading only while nothing is read, and an unreadable image is always said", () => {
-  forEveryCombination({ full: FULLS, thumb: THUMBS }, ({ full, thumb }) => {
-    const view = viewerOf(full, thumb);
+const READS: ReadonlyArray<StagedRead> = [
+  StagedRead.Reading(),
+  StagedRead.Image({ url: "blob:full" }),
+  StagedRead.Text({ text: "hello", cut: false }),
+  StagedRead.Streamed({ status: { size: 9, mimeType: "application/pdf" } }),
+  StagedRead.NoPreview(),
+  StagedRead.Unreadable(),
+];
 
-    // Loading exactly when the full read is under way and no thumbnail can stand in.
-    const reading = FullImage.$is("Reading")(full);
-    const read = FullImage.$is("Read")(full);
+/** What each read shows while its Host answers, and whether it still needs that Host. */
+const SHOWN = {
+  Reading: { tag: "Loading", needsHost: true },
+  Image: { tag: "Full", needsHost: false },
+  Text: { tag: "Text", needsHost: false },
+  Streamed: { tag: "Streamed", needsHost: true },
+  NoPreview: { tag: "NoPreview", needsHost: false },
+  Unreadable: { tag: "Unreadable", needsHost: true },
+} as const;
 
-    expect(ViewerView.$is("Loading")(view)).toBe(reading && thumb.kind !== "ready");
-    // An unreadable full image is never shown as loading, nor as a plain picture.
-    expect(ViewerView.$is("Unreadable")(view)).toBe(FullImage.$is("Unreadable")(full));
+test("the viewer: what was read stays up without its host, and anything else says it's away", () => {
+  forEveryCombination(
+    {
+      read: READS,
+      thumb: [null, ...THUMBS],
+      connection: [undefined, "connected", "reconnecting", "offline", "needs-attention"],
+    },
+    ({ read, thumb, connection }) => {
+      const view = viewerOf(read, thumb, connection);
+      const { tag, needsHost } = SHOWN[read._tag];
+      const away = connection !== undefined && connection !== "connected";
+      const ready = thumb?.kind === "ready";
 
-    // The thumbnail is shown exactly when it's ready and the full image isn't.
-    const showsThumb =
-      (ViewerView.$is("Preview")(view) && view.url === "blob:thumb") ||
-      (ViewerView.$is("Unreadable")(view) && view.preview === "blob:thumb");
+      expect(view._tag).toBe(
+        away && needsHost ? "Away" : tag === "Loading" && ready ? "Preview" : tag
+      );
 
-    expect(showsThumb).toBe(!read && thumb.kind === "ready");
-    expect(ViewerView.$is("Full")(view)).toBe(read);
-  });
+      // The thumbnail stands in wherever the image itself can't show.
+      if (ViewerView.$is("Unreadable")(view) || ViewerView.$is("Away")(view))
+        expect(view.preview).toBe(ready ? "blob:thumb" : null);
+    }
+  );
 });

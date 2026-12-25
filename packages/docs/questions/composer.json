@@ -55,14 +55,16 @@
     ]
   },
   "attach-files-and-images": {
-    "hash": "d275fa660daa8c81",
+    "hash": "9ad888558e160a15",
     "questions": [
       "paste a screenshot to the agent",
       "drag and drop a file into chat",
       "attach image when host is remote",
       "copy dropped file into my project instead",
       "how long are attachments kept",
-      "send part of a web page to the agent"
+      "send part of a web page to the agent",
+      "look at a file i added before sending it",
+      "take a file back out of my message"
     ]
   },
   "accept-a-suggested-reply": {

@@ -3,8 +3,8 @@
  * changed. "Save and quit" has the renderers save; "Quit" keeps the edits as
  * drafts on this Mac, so they come back next launch; "Cancel" stays.
  */
-import { BrowserWindow, dialog } from "electron";
-import { type AppEvent, CHANNELS } from "../shared/api.ts";
+import { dialog } from "electron";
+import { appWindow, broadcast } from "./appWindows.ts";
 import { allDirty, onSavedAll, quitMessage } from "./editorDirty.ts";
 
 let released = false;
@@ -16,7 +16,6 @@ export const holdsQuit = () => !released && allDirty().length > 0;
 
 const saveEverywhere = () =>
   new Promise<boolean>((resolve) => {
-    const event: AppEvent = { kind: "editor-save-all" };
     const timer = setTimeout(() => resolve(false), 15_000);
 
     onSavedAll((ok) => {
@@ -24,7 +23,7 @@ const saveEverywhere = () =>
       resolve(ok);
     });
 
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
+    broadcast({ kind: "editor-save-all" });
   });
 
 /** Asks, and says whether to go on quitting. */
@@ -32,7 +31,7 @@ export const askToQuit = async (): Promise<boolean> => {
   if (asking) return false;
   asking = true;
   const files = allDirty();
-  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  const parent = appWindow();
 
   const options: Electron.MessageBoxOptions = {
     type: "warning",
@@ -45,7 +44,7 @@ export const askToQuit = async (): Promise<boolean> => {
 
   try {
     const { response } =
-      parent === undefined
+      parent === null
         ? await dialog.showMessageBox(options)
         : await dialog.showMessageBox(parent, options);
 

@@ -20,7 +20,7 @@ const openWithPdfJs: OpenPdf = (file, failed) => {
   };
 };
 
-export default function Viewer({ file, onClose }: ViewerProps) {
+export default function Viewer({ file, onClose, closeLabel }: ViewerProps) {
   const { view, submit, tryAgain } = usePdfOpening(file, openWithPdfJs);
 
   if (OpeningView.$is("Open")(view)) return <Document key={file.path} pdf={view.pdf} />;
@@ -32,6 +32,7 @@ export default function Viewer({ file, onClose }: ViewerProps) {
       onSubmit={submit}
       onTryAgain={tryAgain}
       onClose={onClose}
+      closeLabel={closeLabel}
     />
   );
 }

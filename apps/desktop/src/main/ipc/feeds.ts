@@ -37,7 +37,8 @@ import { browserOpeners } from "../browser/ipc.ts";
 import { simulatorOpeners } from "../simulator/ipc.ts";
 import { vulnerabilitiesOpeners } from "./vulnerabilities.ts";
 import { exposureOpeners } from "./exposure.ts";
-import type { Registry as Browsers } from "../browser/registry.ts";
+import type { Browsers } from "../browser/index.ts";
+import type { BrowserAt } from "../../shared/browserContract.ts";
 
 export type Feed<K extends SubscriptionKind> = Stream.Stream<
   SubscriptionItem<K>,
@@ -161,9 +162,13 @@ const openers: Openers = {
 export const isSubscriptionKind = (kind: string): kind is SubscriptionKind =>
   Object.hasOwn(SubscriptionInputs, kind);
 
-const predictionOpeners = (prediction?: PredictionBridge, browser?: Browsers): Openers => ({
+const predictionOpeners = (
+  prediction?: PredictionBridge,
+  browser?: Browsers,
+  window?: BrowserAt | null
+): Openers => ({
   ...openers,
-  ...browserOpeners(browser),
+  ...browserOpeners(browser, window),
   "prediction.edit": (value) => prediction?.edit(value) ?? openers["prediction.edit"](value),
   "prediction.complete": (value) =>
     prediction?.complete(value) ?? openers["prediction.complete"](value),
@@ -175,11 +180,12 @@ const predictionOpeners = (prediction?: PredictionBridge, browser?: Browsers): O
 export const feedOpener = <K extends SubscriptionKind>(
   kind: K,
   prediction?: PredictionBridge,
-  browser?: Browsers
+  browser?: Browsers,
+  window?: BrowserAt | null
 ) =>
   flow(
     Schema.decodeUnknownEffect(SubscriptionInputs[kind]),
     Effect.mapError((error): IpcError => ({ code: "InvalidInput", message: error.message })),
-    Effect.map((input): Feed<K> => predictionOpeners(prediction, browser)[kind](input)),
+    Effect.map((input): Feed<K> => predictionOpeners(prediction, browser, window)[kind](input)),
     Stream.unwrap
   );

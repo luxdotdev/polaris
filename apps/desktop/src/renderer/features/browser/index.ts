@@ -14,4 +14,8 @@ export { BrowserForget } from "./forget.tsx";
 
 export { BrowserWorking } from "./working.tsx";
 
+export { BrowserPopouts } from "./popouts.tsx";
+
+export { attachPick } from "./pick.ts";
+
 export { browserUi, clearBrowserDot, markBrowserActivity, useBrowserUi } from "./state.ts";

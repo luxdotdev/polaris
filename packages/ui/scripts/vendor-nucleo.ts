@@ -83,6 +83,8 @@ const UI_BROWSER: ReadonlyArray<readonly [string, string]> = [
   ["RotateLeftIcon", "RotateObjAnticlockwiseOutline18"],
   ["CameraIcon", "CameraOutline18"],
   ["PowerIcon", "PowerOffOutline18"],
+  ["PopOutIcon", "OpenInNewWindowOutline18"],
+  ["BringBackIcon", "MinimizeWindowOutline18"],
 ];
 
 /** Polaris name → Nucleo pixel outline 24px component. Polaris-owned concepts only. */

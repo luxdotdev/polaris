@@ -12,10 +12,13 @@ export const TITLE_BAR_HEIGHT = 52;
 export const CAPTION_BUTTONS_WIDTH = 138;
 
 /** Windows' caption buttons in the title bar's own tokens (Moonlit's `ground`, `text-default`). */
-export const titleBarOverlay = (dark: boolean): TitleBarOverlayOptions => ({
+export const titleBarOverlay = (
+  dark: boolean,
+  height = TITLE_BAR_HEIGHT
+): TitleBarOverlayOptions => ({
   color: dark ? "#151618" : "#F1F2F5",
   symbolColor: dark ? "#E3E4E8" : "#333438",
-  height: TITLE_BAR_HEIGHT,
+  height,
 });
 
 export const chromeOptions = (
@@ -29,6 +32,21 @@ export const chromeOptions = (
         // Centred on the 52px title bar (Paper X-D).
         trafficLightPosition: { x: 16, y: 19 },
       };
+
+/** A popped-out Browser's tab strip (features/browser/window, `h-11`), which is its title bar. */
+export const BROWSER_BAR_HEIGHT = 44;
+
+/** The same for a popped-out Browser (ADR 0170); on Linux the desktop draws the frame. */
+export const browserChromeOptions = (
+  platform: ClientPlatform,
+  dark: boolean
+): BrowserWindowConstructorOptions => {
+  if (platform === "linux") return { autoHideMenuBar: true };
+
+  return platform === "win32"
+    ? { titleBarStyle: "hidden", titleBarOverlay: titleBarOverlay(dark, BROWSER_BAR_HEIGHT) }
+    : { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 15 } };
+};
 
 /** Where the app menu drops from on Windows: under the lockup (Paper W1). */
 export const APP_MENU_ORIGIN = { x: 12, y: TITLE_BAR_HEIGHT } as const;

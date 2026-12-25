@@ -126,9 +126,9 @@ export type PreviewState =
 
 /**
  * A thumbnail for a sent image. While it loads, the composer's own small
- * thumbnail stands in when this window staged it.
+ * thumbnail stands in when this window staged it. With `read` off nothing is asked of the Host.
  */
-export const usePreview = (t: PreviewTarget): PreviewState => {
+export const usePreview = (t: PreviewTarget, read = true): PreviewState => {
   const known = urls.get(cacheKey(t, THUMB_EDGE));
 
   const [state, setState] = useState<PreviewState>(() =>
@@ -140,6 +140,7 @@ export const usePreview = (t: PreviewTarget): PreviewState => {
   const { hostKey, id, hostPath, mimeType } = t;
 
   useEffect(() => {
+    if (!read) return undefined;
     let live = true;
 
     void previewUrl({ hostKey, id, hostPath, mimeType }).then((url) => {
@@ -149,7 +150,7 @@ export const usePreview = (t: PreviewTarget): PreviewState => {
     return () => {
       live = false;
     };
-  }, [hostKey, id, hostPath, mimeType]);
+  }, [hostKey, id, hostPath, mimeType, read]);
 
   return state;
 };

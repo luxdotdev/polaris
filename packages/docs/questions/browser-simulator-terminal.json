@@ -40,6 +40,19 @@
       "pick element tool"
     ]
   },
+  "give-the-browser-its-own-window": {
+    "hash": "798db8317553c4aa",
+    "questions": [
+      "web preview is too narrow, make it bigger",
+      "can i put the page on my second monitor",
+      "detach browser from the side panel",
+      "will i lose what i typed in a form if i undock the page",
+      "how to put the separate browser window back in polaris",
+      "does closing the detached window close my tabs",
+      "can the ai keep clicking around while the page is in a separate window",
+      "separate browser window gone after restarting the app"
+    ]
+  },
   "which-browser-tools-an-agent-can-use": {
     "hash": "238d7079cce67769",
     "questions": [

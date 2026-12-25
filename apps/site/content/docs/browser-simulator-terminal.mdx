@@ -32,6 +32,17 @@ In the figure, the agent session runs on a Linux host called devbox. Choose an a
   <Step title="Send your message">Write what to change, then send the message.</Step>
 </Steps>
 
+### Give the browser its own window
+
+To see a page at full width, choose <Ui>Pop out</Ui> in the browser toolbar. The browser of the agent session moves to its own window, with all its tabs. The page does not load again, so the text in a form and the scroll position stay. Agents can continue to use the tabs.
+
+While the browser is out, the browser tab of the output pane shows two choices:
+
+- <Ui>Show window</Ui> brings the window to the front.
+- <Ui>Bring back</Ui> returns the browser to the output pane.
+
+You can also close the window, for example with <Kbd>⌘W</Kbd>, to bring the browser back. Its tabs stay open. Each agent session can have its own browser window. After you restart Polaris, all browsers are in the output pane.
+
 ### Which browser tools an agent can use
 
 The `polaris_browser` server gives the agent these tools for the current agent session. Each name below starts with `agent_browser_`. For example, `console` is `agent_browser_console`.

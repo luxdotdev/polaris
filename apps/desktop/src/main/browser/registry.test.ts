@@ -1,61 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { Predicate } from "effect";
-import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import {
   type BrowserBounds,
   type BrowserTabEvent,
   type BrowserTabId,
   BrowserTabOpener,
 } from "../../shared/browserContract.ts";
-import { BrowserRefused, createRegistry, type ViewHost } from "./registry.ts";
+import { BrowserRefused } from "./registry.ts";
+import { fakeScreen, sid, wid } from "./screen.testing.ts";
 import { type KeptSession, MAX_TABS } from "./tabs.ts";
-
-// SAFETY: test ids; the brands only mark where they came from.
-const sid = (id: string) => id as SessionId;
-
-// SAFETY: test ids.
-const wid = (id: string) => id as WorkspaceId;
 
 const USER = BrowserTabOpener.cases.User.make({});
 
 const AGENT = BrowserTabOpener.cases.Agent.make({});
 
 const AT: BrowserBounds = { x: 10, y: 20, width: 400, height: 300 };
-
-const fakeViews = () => {
-  const live = new Set<string>();
-  const log: Array<string> = [];
-  let onScreen: string | null = null;
-
-  const views: ViewHost = {
-    create: (tab, place) => {
-      live.add(tab.tabId);
-      log.push(`create ${tab.url} in ${place.hostKey}/${place.workspaceId}`);
-    },
-    load: () => {},
-    back: () => {},
-    forward: () => {},
-    reload: () => {},
-    devtools: () => {},
-    pick: (tabId) => {
-      log.push(`pick ${tabId}`);
-
-      return Promise.resolve(null);
-    },
-    cancelPick: () => {},
-    show: (tabId, bounds) => {
-      onScreen = bounds.width === 0 ? null : tabId;
-    },
-    hideAll: () => {
-      onScreen = null;
-    },
-    destroy: (tabId) => {
-      live.delete(tabId);
-    },
-  };
-
-  return { views, live, log, onScreen: () => onScreen };
-};
 
 /** The sessions the fake Host knows, and their Workspaces. */
 const ON_HOST = new Map([
@@ -65,27 +24,31 @@ const ON_HOST = new Map([
 ]);
 
 const setup = (kept: ReadonlyArray<KeptSession> = []) => {
-  const fake = fakeViews();
   const claims: Array<string> = [];
+  const log: Array<string> = [];
   let saved: ReadonlyArray<KeptSession> = kept;
-  let next = 0;
 
-  const registry = createRegistry({
-    views: fake.views,
-    hosting: {
-      claim: (host, session) => claims.push(`claim ${host}/${session}`),
-      release: (host, session) => claims.push(`release ${host}/${session}`),
-    },
+  const screen = fakeScreen({
     kept,
     save: (sessions) => {
       saved = sessions;
     },
-    // SAFETY: test ids.
-    nextId: () => `tab-${++next}` as BrowserTabId,
+    onCreate: (url, place) => log.push(`create ${url} in ${place.hostKey}/${place.workspaceId}`),
+    onPick: (tabId) => log.push(`pick ${tabId}`),
+    hosting: {
+      claim: (host, session) => claims.push(`claim ${host}/${session}`),
+      release: (host, session) => claims.push(`release ${host}/${session}`),
+    },
     workspaceOf: async (host, session) => (host === "mac" ? (ON_HOST.get(session) ?? null) : null),
   });
 
-  return { registry, fake, claims, saved: () => saved };
+  const fake = {
+    log,
+    live: screen.views,
+    onScreen: () => screen.drawn(screen.main)[0] ?? null,
+  };
+
+  return { registry: screen.registry, screen, fake, claims, saved: () => saved };
 };
 
 /** The refusal's message, or null when `attempt` didn't fail with one. */
