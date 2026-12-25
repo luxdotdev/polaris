@@ -19,6 +19,11 @@
         "from": "apps/daemon/src/engine/sessionBoundary.ts",
         "to": "apps/daemon/src/engine/pausedInput.ts",
         "why": "Each input decision reads it synchronously; it is loaded only once this Host has or mirrors a Constellation, whose services are loaded by then."
+      },
+      {
+        "from": "apps/daemon/src/secrets/liveRedaction.ts",
+        "to": "apps/daemon/src/secrets/heldItem.ts",
+        "why": "A running item is published synchronously; it is loaded for the first one while a Secret Request value is live."
       }
     ]
   }

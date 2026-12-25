@@ -84,6 +84,10 @@ New agent sessions start in **Auto**. Not every harness has every mode. For exam
   In Full access, the agent runs every command without asking you. If a command deletes files or changes a remote system, Polaris cannot stop the command first.
 </Callout>
 
+<Callout kind="caution" title="fx workers can use your signed-in MCP servers">
+  When fx runs as a worker in a constellation, it can call the MCP servers that you are signed in to in fx, with your access. In Auto, fx decides which calls to make. In Full access, nothing checks them. Polaris does not ask you first in either mode. To be asked, run the worker in Supervised. To keep a server out of reach, sign out of it in fx.
+</Callout>
+
 ## Let agents start and steer other agent sessions
 
 An agent can start other agent sessions, send turns to them, or change settings. Each of these actions needs a grant. A new agent session's agents can only read and comment.

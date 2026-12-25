@@ -176,7 +176,12 @@ test("owner RPC can still edit, forget and replay once the budget is spent", () 
     Effect.scoped(
       Effect.gen(function* () {
         const { owner, memory } = yield* setup((root) =>
-          sharedMemoryLayer(root, { guards: 2, requests: 2 })
+          sharedMemoryLayer(root, {
+            guards: 2,
+            requests: 2,
+            workspaceGuards: 2,
+            workspaceRequests: 2,
+          })
         );
 
         yield* settingsWrite(owner);

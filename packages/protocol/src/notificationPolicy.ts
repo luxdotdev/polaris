@@ -1,7 +1,7 @@
 import { Match } from "effect";
 import { type ConstellationSummary, constellationSummaryOf } from "./constellation/domain.ts";
 import { DomainEvent } from "./events.ts";
-import type { AgentSession, ApprovalKind, ApprovalRequest } from "./domain.ts";
+import type { AgentSession, ApprovalRequest } from "./domain.ts";
 import { finalWatchTriggered, type TurnTrigger, watchTriggered } from "./turnTrigger.ts";
 
 type Listing = { readonly [K in keyof ConstellationSummary]: ConstellationSummary[K] };
@@ -92,8 +92,11 @@ export const isAttachedNavigator = (
   return false;
 };
 
-export const requestNotifies = (quietLead: boolean, kind: ApprovalKind) =>
-  !quietLead || kind !== "question";
+/** A quiet Lead's question is its Navigator's, until Polaris hands it to the user (`forUser`). */
+export const requestNotifies = (
+  quietLead: boolean,
+  request: Pick<ApprovalRequest, "kind" | "forUser">
+) => !quietLead || request.kind !== "question" || request.forUser === true;
 
 /** A Watch speaks through message_user, or through explicit notify on its standalone final Turn. */
 export const turnNotifies = (quietLead: boolean, watch: boolean) => !quietLead && !watch;
@@ -110,7 +113,7 @@ export interface SessionAttention {
 export const attentionRequests = (entry: SessionAttention): ReadonlyArray<ApprovalRequest> =>
   entry.quietLead === true
     ? entry.pendingApprovals.filter(
-        (request) => request.subagent !== undefined || requestNotifies(true, request.kind)
+        (request) => request.subagent !== undefined || requestNotifies(true, request)
       )
     : entry.pendingApprovals;
 

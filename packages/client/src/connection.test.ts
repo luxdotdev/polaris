@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConnectionState } from "@polaris/protocol";
 import {
+  appPaths,
   CONNECTION_STEPS,
   type ConnectionModel,
   connectionPaths,
@@ -197,6 +198,56 @@ describe("Connection State machine", () => {
     expect(failWith(start, FAILURES.timeout, 599_999).value).toBe("reconnecting");
     const offline = failWith(start, FAILURES.timeout, 600_000);
     expect([offline.value, offline.context.delay]).toEqual(["offline", 600_000]);
+  });
+
+  test("coming back to the front tries every Host but one only the user can fix", () => {
+    const kept: Array<string> = [];
+
+    for (const steps of appPaths().states) {
+      const model = steps.reduce(stepConnection, initialConnectionModel());
+
+      if (model.phase === "live") continue;
+      const resumed = stepConnection(model, { type: "resume" });
+
+      if (resumed.phase === "attempting") {
+        expect(resumed.machine.value).toBe("reconnecting");
+      } else {
+        expect(resumed.machine.context.delay).toBeNull();
+        kept.push(`${model.machine.value}: ${model.machine.context.failure?.reason}`);
+      }
+    }
+
+    expect([...new Set(kept)]).toEqual(["needs-attention: auth-failed"]);
+  });
+
+  test("after any suspension, a failed attempt reads Reconnecting, and Offline takes 10 minutes more", () => {
+    const back = 86_400_000;
+
+    for (const model of reachedModels()) {
+      if (model.phase === "live") continue;
+      const { machine } = stepConnection({ ...model, clock: back }, { type: "resume" });
+
+      const { policy } = machine.context;
+      // A Host only the user can fix is tried once they ask: the Offline clock is fresh there too.
+      const [tried] = connectionMachine.transition(machine, { type: "retry" });
+      const first = failWith(tried, FAILURES.timeout, back + 1_000);
+      expect(first.value).toBe("reconnecting");
+
+      if (machine.value === "reconnecting")
+        expect([first.context.attempt, first.context.delay]).toEqual([1, policy.initialDelayMs]);
+      const last = back + policy.offlineAfterMs;
+      expect(failWith(first, FAILURES.timeout, last - 1).value).toBe("reconnecting");
+      expect(failWith(first, FAILURES.timeout, last).value).toBe("offline");
+    }
+  });
+
+  test("a failure in the background doesn't count towards Offline", () => {
+    const start = initialConnection(DEFAULT_POLICY, 0);
+    const failure = FAILURES.timeout;
+    const event = { type: "failed", failure, now: 3_600_000, jitter: 0.5 } as const;
+    const [away] = connectionMachine.transition(start, { ...event, away: true });
+    expect(away.value).toBe("reconnecting");
+    expect(connectionMachine.transition(start, event)[0].value).toBe("offline");
   });
 
   test("graph path counts", () => {

@@ -4,13 +4,11 @@
  */
 import {
   type Actor,
-  Actor as Actors,
   BOOK_REFUSALS,
   checkFix,
   Dismissal,
   DismissalProposal,
   DomainEvent,
-  LeadDismissal,
   reopensFixed,
   type SessionId,
   standingFixes,
@@ -22,10 +20,9 @@ import {
   VulnerabilityId,
   VulnerabilityLink,
   VulnerabilityRefused,
-  type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { closedUnfinished, type PairedSweeps } from "../constellation/sweeps/index.ts";
+import { closedUnfinished } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
   listed,
@@ -33,11 +30,12 @@ import {
   checkoutFields,
   resolveVulnerability,
   sameChainField,
-  type SweepCheckout,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
-import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { isLeadCommand, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { type Deciding, mustBeOpen, refuse, stillSweeping, visibleBook } from "./deciding.ts";
 import { linkedFindingEvents } from "./findingLinks.ts";
+import { dismissed, leadAgree, leadDismiss } from "./leadDecider.ts";
 import { decideImport } from "./import/decide.ts";
 import {
   FINISH_OVER_BUDGET_FIX,
@@ -48,32 +46,10 @@ import {
   START_OVER_BUDGET_FIX,
 } from "./listSize.ts";
 import { evidenceBy, linksBy, overShare } from "./sessionShare.ts";
-import type { PairBook } from "./pairBook.ts";
 import { pairStartRefusal } from "./pairStart.ts";
-import {
-  anotherPairsAlone,
-  runningReviews,
-  samePair,
-  seatFor,
-  sharedAcrossSeats,
-  storedGate,
-} from "./storedGate.ts";
+import { anotherPairsAlone, runningReviews, samePair, storedGate } from "./storedGate.ts";
 
-/** What a decision is made against: the book as the commit lock holds it, and when. */
-export interface Deciding extends SweepCheckout {
-  readonly book: VulnerabilityBook;
-  readonly projection?: PairBook | undefined;
-  readonly loopOrigin?: Sweep["loopOrigin"];
-  readonly workspaceId: WorkspaceId;
-  readonly numbers?: { readonly sweep: number; readonly vulnerability: number };
-  readonly preExisting?: ((locations: Vulnerability["locations"]) => boolean) | undefined;
-  readonly caller: VulnerabilityCaller;
-  readonly at: string;
-  /** The caller's place in paired Sweeps, from the graphs the same lock holds (ENG-1102). */
-  readonly paired: PairedSweeps;
-  /** Whether two sessions act for one another, so neither confirms the other's fix (`sameChain`). */
-  readonly sameChain: (fixer: SessionId, sweeper: SessionId) => boolean;
-}
+export type { Deciding } from "./deciding.ts";
 
 type Decision = Effect.Effect<ReadonlyArray<DomainEvent>, VulnerabilityRefused>;
 
@@ -83,9 +59,6 @@ type Of<T extends VulnerabilityCommand["_tag"]> = Extract<
   VulnerabilityCommand,
   { readonly _tag: T }
 >;
-
-const refuse = (code: string, message: string, fix: string) =>
-  Effect.fail(new VulnerabilityRefused({ code, message, fix }));
 
 const events = DomainEvent.cases;
 
@@ -114,9 +87,6 @@ export const runningSweep = (book: VulnerabilityBook, sessionId: Agent["sessionI
   [...book.sweeps.values()].findLast(
     (sweep) => sweep.sessionId === sessionId && sweep.endedAt === null
   );
-
-/** The book the caller may see: its projection when a running Round hides anything, else `d.book`. */
-const visibleBook = (d: Deciding) => d.projection?.book ?? d.book;
 
 /** The session's running Sweep, unless it was started for a pair the session no longer works. */
 const sweepOf = (d: Deciding, agent: Agent) => {
@@ -151,14 +121,6 @@ const unknown = (id: VulnerabilityId) =>
     "Call vulnerabilities to list the ones recorded here."
   );
 
-/** A Lead decides across the Workspace's checkouts, so its unknown id points at all of them. */
-const leadUnknown = (id: VulnerabilityId) =>
-  refuse(
-    "E-UNKNOWN",
-    `${id} is not a Vulnerability of this Workspace that you can see`,
-    'Call vulnerabilities { checkout: "all" } to list every checkout\'s records, then dismiss one by its id.'
-  );
-
 /**
  * The record `id` names, following a merge; a refusal when the Workspace has none. One only
  * the caller's sibling pairs found is not there for it either.
@@ -168,19 +130,6 @@ const existing = (d: Deciding, id: VulnerabilityId) => {
 
   return found === undefined ? unknown(id) : Effect.succeed(found);
 };
-
-const statusName = (v: Vulnerability) => v.status[0]?.toUpperCase() + v.status.slice(1);
-
-const mustBeOpen = (v: Vulnerability, doing: string) =>
-  v.status === "open"
-    ? Effect.void
-    : refuse(
-        "E-NOT-OPEN",
-        `${v.id} is ${statusName(v)}; ${doing} needs an Open Vulnerability`,
-        v.status === "fixed"
-          ? "A Fixed Vulnerability reopens when a later Sweep finds it again: record it in a Sweep."
-          : "A Dismissed Vulnerability stays Dismissed until the user reopens it."
-      );
 
 // ── Sweeps ──────────────────────────────────────────────────────────────────
 
@@ -398,17 +347,6 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     return [events.VulnerabilityRecorded.make({ vulnerability, observationVerified })];
   });
 
-/** What an agent may not do to a record a running review Task's pairs are still finding. */
-const stillSweeping = (d: Deciding, v: Vulnerability, rule: string, book: VulnerabilityBook) => {
-  const reviews = runningReviews(d, v, book).join(", ");
-
-  return refuse(
-    "E-SWEEP-INDEPENDENT",
-    `${v.id} was found by ${reviews}'s paired Sweeps, which are still running; ${rule} until ${reviews} settles`,
-    `Leave ${v.id} as it is and say what you would change; the user, or anyone once ${reviews} settles, can do it.`
-  );
-};
-
 const addsSomething = (c: Of<"Update">) =>
   c.evidence !== null || c.suggestedFix !== null || c.fix !== null || c.links.length > 0;
 
@@ -491,95 +429,6 @@ const update = (d: Deciding, command: Of<"Update">): Decision =>
 const PROPOSE =
   "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the user decides.";
 
-const dismissed = (d: Deciding, target: Vulnerability, dismissal: Dismissal) => [
-  events.VulnerabilityDismissed.make({
-    workspaceId: d.workspaceId,
-    vulnerabilityId: target.id,
-    dismissal,
-  }),
-];
-
-const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dismissed.";
-
-/**
- * A Lead's own dismissal (ADR 0146): only a record its Constellation's Sweeps first found, Open,
- * and never one the user reopened. Its seats were bound in the commit, never taken from input.
- */
-const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"Dismiss">) =>
-  Effect.gen(function* () {
-    // Decided on what the Lead may see: a running Round's finds, proposals and merges are not there.
-    const visible = visibleBook(d);
-    const seen = resolveVulnerability(visible, command.vulnerabilityId);
-
-    if (seen === undefined || anotherPairsAlone(d, seen, visible))
-      return yield* leadUnknown(command.vulnerabilityId);
-    const seat = seatFor(seats, seen, visible);
-
-    if (seat === undefined)
-      return yield* sharedAcrossSeats(seats, seen, visible)
-        ? refuse(
-            BOOK_REFUSALS.leadScope,
-            `${seen.id} is credited to more than one open Constellation you lead; a dismissal can only be stamped with one`,
-            `Only the user can dismiss a record shared across multiple open Constellations you lead. ${LEAVE_OPEN}`
-          )
-        : refuse(
-            BOOK_REFUSALS.leadScope,
-            `${seen.id} was not first found by a Sweep of the Constellation you lead`,
-            `A Lead dismisses only records its own Constellation's Sweeps first found; ${seen.id} is the user's. ${LEAVE_OPEN}`
-          );
-
-    if (seen.reopenedByUser === true)
-      return yield* refuse(
-        BOOK_REFUSALS.userReopened,
-        `The user reopened ${seen.id}; only the user dismisses it now`,
-        LEAVE_OPEN
-      );
-
-    yield* mustBeOpen(seen, "dismissing");
-
-    if (runningReviews(d, seen, visible).length > 0)
-      return yield* stillSweeping(d, seen, "a Lead does not dismiss it", visible);
-    const note = command.note?.trim() ?? "";
-
-    if (note === "")
-      return yield* refuse(
-        "E-NOTE-REQUIRED",
-        `A Lead's dismissal of ${seen.id} needs a note`,
-        "Say what you checked in the record and the code, then call it again."
-      );
-
-    // Consult stored rows only through the shared gate, naming nothing hidden on conflict.
-    yield* storedGate(d, [
-      {
-        seen,
-        requireSameId: true,
-        requireSameStatus: true,
-        requireNoHiddenMerge: true,
-        requireNoRunningReviews: true,
-        requireNotUserReopened: true,
-        requireSeat: seat,
-      },
-    ]);
-
-    // Every book holding it is measured in the commit (`checkHoldingBookBudgets`), the Lead's own too.
-    return dismissed(
-      d,
-      seen,
-      new Dismissal({
-        reason: command.reason,
-        note,
-        // A stand-in for older Clients: `lead` says who dismissed it (`dismissedBy`).
-        by: Actors.cases.Client.make({}),
-        at: d.at,
-        imported: null,
-        lead: new LeadDismissal({
-          lead: seat.lead,
-          proposedBy: seen.proposedDismissal?.sessionId ?? null,
-        }),
-      })
-    );
-  });
-
 const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
   Effect.gen(function* () {
     if (VulnerabilityCaller.$is("Lead")(d.caller))
@@ -601,6 +450,15 @@ const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
       })
     );
   });
+
+const agreePreExisting = (d: Deciding, command: Of<"AgreePreExisting">): Decision =>
+  VulnerabilityCaller.$is("Lead")(d.caller)
+    ? leadAgree(d, d.caller.seats, command)
+    : refuse(
+        BOOK_REFUSALS.leadOnly,
+        "Only the Lead of an open Constellation agrees that a record is pre-existing",
+        "Record it in your own Sweep if you find it too: another session's find in the same Round agrees."
+      );
 
 const reopen = (d: Deciding, command: Of<"Reopen">): Decision =>
   Effect.gen(function* () {
@@ -834,6 +692,7 @@ const decideAny = (d: Deciding, command: VulnerabilityCommand): Decision =>
     FinishSweep: (c) =>
       isBareFinish(c) ? finishSweep(d, c) : bounded(d, finishSweep(d, c), FINISH_OVER_BUDGET_FIX),
     Dismiss: (c) => dismiss(d, c),
+    AgreePreExisting: (c) => agreePreExisting(d, c),
     Reopen: (c) => reopen(d, c),
     Merge: (c) =>
       VulnerabilityCaller.$is("Daemon")(d.caller)
@@ -849,10 +708,10 @@ const decideAny = (d: Deciding, command: VulnerabilityCommand): Decision =>
 
 /** Decide one command. Pure: the same book, caller and command give the same events. */
 export const decide = (d: Deciding, command: VulnerabilityCommand): Decision =>
-  VulnerabilityCaller.$is("Lead")(d.caller) && !VulnerabilityCommand.$is("Dismiss")(command)
+  VulnerabilityCaller.$is("Lead")(d.caller) && !isLeadCommand(command)
     ? refuse(
         BOOK_REFUSALS.leadOnly,
-        "A Lead's own authority covers dismissing only",
+        "A Lead's own authority covers dismissing and agreeing that a record is pre-existing only",
         "Use your agent tools for anything else."
       )
     : Effect.map(decideAny(d, command), (decided) => [

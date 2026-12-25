@@ -19,7 +19,14 @@ import { CrossBookAccess } from "../constellation/sweeps/index.ts";
 import type { ReadModel } from "../store/model.ts";
 import { emptyBook, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import type { AgentView } from "./agentView.ts";
-import { bookKeyOfScope, crossBookWrite, holdingBooks, homeOf, selectBooks } from "./books.ts";
+import {
+  bookKeyOfScope,
+  crossBookWrite,
+  holdingBooks,
+  homeOf,
+  scopeOfBookKey,
+  selectBooks,
+} from "./books.ts";
 import { VulnerabilityCommand } from "./commands.ts";
 import {
   FINISH_OVER_BUDGET_FIX,
@@ -29,15 +36,6 @@ import {
 } from "./listSize.ts";
 import { checkoutBook, type CheckoutScope, relatedSweeps, sessionCheckout } from "./scope.ts";
 import type { VulnerabilityRequest } from "./service.ts";
-
-export const scopeOfBookKey = (key: VulnerabilityBookKey): CheckoutScope =>
-  VulnerabilityBookKey.match(key, {
-    Workspace: () => ({}),
-    Worktree: ({ worktreeId, generation, identity }) =>
-      identity === null
-        ? { worktreeId, checkoutGeneration: generation }
-        : { worktreeId, checkoutGeneration: generation, checkoutIdentity: identity },
-  });
 
 const withFixOrigin = (
   fix: VulnerabilityFix,

@@ -58,14 +58,15 @@
     ]
   },
   "choose-how-often-an-agent-asks-permission-modes": {
-    "hash": "420ec30b4923e54f",
+    "hash": "90800d9895361043",
     "questions": [
       "stop the agent asking so often",
       "let agent run without asking",
       "difference between auto and full access",
       "make agent ask before every edit",
       "default permission mode for new sessions",
-      "supervised mode missing for cursor"
+      "supervised mode missing for cursor",
+      "can fx workers use my mcp servers without asking me"
     ]
   },
   "let-agents-start-and-steer-other-agent-sessions": {

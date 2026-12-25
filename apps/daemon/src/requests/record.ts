@@ -9,7 +9,7 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { byteLists, byteListTails, byteText } from "../secrets/byteLists.ts";
+import { byteListRanges, byteListTails, byteText } from "../secrets/byteLists.ts";
 import { heldTail, redactDeep, textForms, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
@@ -95,7 +95,7 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
           views,
           compact,
           MASK,
-          byteLists
+          byteListRanges
         );
 
   const text = (value: string) => (live === null ? own(value) : live.text(own(value)));

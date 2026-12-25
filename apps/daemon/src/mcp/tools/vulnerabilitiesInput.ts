@@ -14,6 +14,7 @@ import {
 } from "@polaris/protocol";
 import type { ConstellationRejected } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
+import { type LeadCommand, VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import { rejection } from "./shared.ts";
 
 const LIMIT = VULNERABILITY_LIMITS;
@@ -116,13 +117,24 @@ export const CheckoutInput = Schema.String.check(
     'Another checkout\'s records instead of your own: "all" for every checkout of this workspace with the books that hold them, "workspace" for the workspace directory, or a book as "all" lists it ("S-12"). Leave it out for your own checkout.',
 });
 
-/** What a Lead's `vulnerability_dismiss` takes (ADR 0146); the Lead itself is never input. */
+/**
+ * What a Lead's `vulnerability_dismiss` takes (ADR 0146): `reason` dismisses, `agreePreExisting`
+ * agrees with the label (ADR 0129), never both. The Lead itself is never input.
+ */
 export const LeadDismissInput = Schema.Struct({
-  id: VulnerabilityId.annotate({ description: "The Open Vulnerability to dismiss (V-12)." }),
-  reason: DismissalReason.annotate({
-    description:
-      "false-positive (not a flaw), mitigated (something else stops it), used-in-tests (only test code reaches it) or wont-fix (a flaw the user accepts).",
-  }),
+  id: VulnerabilityId.annotate({ description: "The Open Vulnerability to decide on (V-12)." }),
+  reason: Schema.optionalKey(
+    DismissalReason.annotate({
+      description:
+        "To dismiss it: false-positive (not a flaw), mitigated (something else stops it), used-in-tests (only test code reaches it) or wont-fix (a flaw the user accepts).",
+    })
+  ),
+  agreePreExisting: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description:
+        "Instead of reason: you agree with its pre-existing label. It stays Open and leaves your Loop's count.",
+    })
+  ),
   note: Text.annotate({
     description:
       "Why, from what you verified yourself: the user reads it beside the record and in the Loop's exit report.",
@@ -151,6 +163,22 @@ export const FinishInput = Schema.Struct({
 type Parsed<A> = Effect.Effect<A, ConstellationRejected>;
 
 const bad = (message: string, fix: string) => Effect.fail(rejection("E-INPUT", message, fix));
+
+/** What the Lead asked for: exactly one of a dismissal's reason and an agreement. */
+export const leadCommandOf = (input: typeof LeadDismissInput.Type): Parsed<LeadCommand> => {
+  const { id: vulnerabilityId, reason, agreePreExisting, note } = input;
+
+  if (reason !== undefined && agreePreExisting === undefined)
+    return Effect.succeed(VulnerabilityCommand.Dismiss({ vulnerabilityId, reason, note }));
+
+  if (reason === undefined && agreePreExisting !== undefined)
+    return Effect.succeed(VulnerabilityCommand.AgreePreExisting({ vulnerabilityId, note }));
+
+  return bad(
+    "Give reason or agreePreExisting, one of them",
+    "Use { id, reason, note } to dismiss it, or { id, agreePreExisting: true, note } to agree it is pre-existing and leave it Open."
+  );
+};
 
 const linesOf = (
   input: typeof LocationInput.Type

@@ -16,7 +16,7 @@ import {
 } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
 import { openSession, type RelayPeer } from "./session.ts";
-import { type PeerListener, RelaySocket } from "./socket.ts";
+import { type PeerListener, RelaySocket, STALE_DIAL_MS, STANDBY_AFTER_MS } from "./socket.ts";
 
 const LIMITS = {
   maxMessageBytes: 1 << 20,
@@ -29,9 +29,20 @@ const LIMITS = {
 
 const NONCE = toBase64Url(new Uint8Array(32).fill(7));
 
-const PROBE_TIMEOUT_MS = 120;
+const PROBE_TIMEOUT_MS = 600;
 
 const HIGH_BUFFER = 2 * 1024 * 1024;
+
+/** The relay's answer to anything it is sent. */
+const ROUND_TRIP_MS = 30;
+
+/** From dialling a socket to the relay's challenge on it. */
+const DIAL_MS = 90;
+
+const BACKOFF_MS = 5_000;
+
+/** Once the app is at the front, the longest the relay takes to be ready again. */
+const READY_WITHIN_MS = STANDBY_AFTER_MS + DIAL_MS + ROUND_TRIP_MS;
 
 type Act =
   | { readonly op: "handshake" }
@@ -40,20 +51,28 @@ type Act =
   | { readonly op: "deliver" }
   | { readonly op: "unreachable" }
   | { readonly op: "drop" }
+  | { readonly op: "die" }
+  | { readonly op: "front" }
   | { readonly op: "backpressure"; readonly on: boolean }
   | { readonly op: "suspect" }
-  | { readonly op: "answer-probe" }
   | { readonly op: "advance"; readonly ms: number };
 
 interface Snap {
   readonly ready: boolean;
+  /** The socket the relay knows this device by is up, whether or not its path died. */
   readonly hasSocket: boolean;
   readonly backpressure: boolean;
   readonly liveListeners: number;
   readonly missedRecords: number;
   readonly maxUnlistenCalls: number;
-  readonly probesInFlight: number;
   readonly maxProbesInFlight: number;
+  /** Live sockets the Client or its own newer socket ended. */
+  readonly healthyEnded: number;
+  /** Sockets dialled while a live one was up. */
+  readonly needlessDials: number;
+  readonly dialling: number;
+  /** At the front, and past the time the relay had to be ready by. */
+  readonly late: boolean;
 }
 
 interface ListenerRecord {
@@ -73,18 +92,32 @@ class FakeWebSocket {
   readonly CLOSING = 2;
   readonly CLOSED = 3;
 
-  readyState = FakeWebSocket.OPEN;
+  readyState = FakeWebSocket.CONNECTING;
   binaryType = "arraybuffer";
   bufferedAmount = 0;
   onmessage: ((event: { data: string | ArrayBuffer }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: ((event: { code: number; reason: string }) => void) | null = null;
 
+  /** Its path died without a close: nothing gets through either way. */
+  dead = false;
+  /** The device proved its key on it. */
+  proven = false;
+  /** The relay ended it. */
+  dropped = false;
+  readonly dialledAt = Date.now();
+  /** Probes sent on it and not answered. */
+  probes = 0;
+
   constructor(
     readonly url: string,
     private readonly onSend: (ws: FakeWebSocket, data: string | Uint8Array) => void,
     private readonly onClose: (ws: FakeWebSocket) => void
   ) {}
+
+  get up(): boolean {
+    return this.readyState !== FakeWebSocket.CLOSED;
+  }
 
   send(data: string | Uint8Array): void {
     if (this.readyState !== FakeWebSocket.OPEN) return;
@@ -99,7 +132,7 @@ class FakeWebSocket {
   }
 
   receive(data: string | ArrayBuffer): void {
-    if (this.readyState !== FakeWebSocket.OPEN) return;
+    if (this.readyState !== FakeWebSocket.OPEN || this.dead) return;
     this.onmessage?.({ data });
   }
 }
@@ -109,13 +142,18 @@ interface RelayState {
   backpressure: boolean;
   readonly listeners: Array<ListenerRecord>;
   maxUnlistenCalls: number;
-  probeDeadlines: Array<number>;
+  readonly sockets: Array<FakeWebSocket>;
   maxProbesInFlight: number;
+  healthyEnded: number;
+  needlessDials: number;
+  /** When the relay must be ready by, since the app came to the front; null when nothing is due. */
+  readyBy: number | null;
   deliveredSeq: number;
   pendingHandshakes: number;
 }
 
-interface RelayHarness extends RelayState {
+interface RelayHarness {
+  readonly state: RelayState;
   readonly socket: RelaySocket;
   readonly hostPeer: RelayPeer;
   readonly clientNoise: StaticKeyPair;
@@ -154,47 +192,69 @@ const createHarness = async (): Promise<RelayHarness> => {
     backpressure: false,
     listeners: [],
     maxUnlistenCalls: 0,
-    probeDeadlines: [],
+    sockets: [],
     maxProbesInFlight: 0,
+    healthyEnded: 0,
+    needlessDials: 0,
+    readyBy: null,
     deliveredSeq: 0,
     pendingHandshakes: 0,
   };
 
+  /** The relay keeps one socket per key: a newer proof ends the older one (4409). */
+  const prove = (ws: FakeWebSocket) => {
+    const older = state.activeWs;
+    ws.proven = true;
+    state.activeWs = ws;
+
+    if (older !== null && !older.dead) older.close(4409, "replaced");
+    ws.receive(encodeControl({ t: "ready", address: deviceAddress }));
+    ws.receive(encodeControl({ t: "presence", peer: hostPeer.address, online: true }));
+  };
+
+  const answerProbe = (ws: FakeWebSocket) => {
+    if (ws.dead) return;
+    ws.probes--;
+    ws.receive(encodeControl({ t: "unreachable", peer: deviceAddress }));
+  };
+
   const handleSend = (ws: FakeWebSocket, data: string | Uint8Array) => {
     if (Predicate.isString(data)) {
-      ws.receive(encodeControl({ t: "ready", address: deviceAddress }));
-      ws.receive(encodeControl({ t: "presence", peer: hostPeer.address, online: true }));
+      setTimeout(() => {
+        if (ws.up && !ws.dead) prove(ws);
+      }, ROUND_TRIP_MS);
 
       return;
     }
 
     const frame = Option.getOrNull(decodeDataFrame(data));
 
-    if (frame !== null && frame.peer === deviceAddress) {
-      const now = Date.now();
-      state.probeDeadlines = state.probeDeadlines.filter((due) => due > now);
-      state.probeDeadlines.push(now + PROBE_TIMEOUT_MS);
-
-      if (state.probeDeadlines.length > state.maxProbesInFlight)
-        state.maxProbesInFlight = state.probeDeadlines.length;
-    }
+    // The Host refuses every handshake, in silence.
+    if (frame?.peer !== deviceAddress) return;
+    ws.probes++;
+    state.maxProbesInFlight = Math.max(state.maxProbesInFlight, ws.probes);
+    setTimeout(() => answerProbe(ws), ROUND_TRIP_MS);
   };
 
   const handleClose = (ws: FakeWebSocket) => {
-    if (state.activeWs === ws) {
-      state.activeWs = null;
-      state.probeDeadlines = [];
-    }
+    if (ws.proven && !ws.dead && !ws.dropped) state.healthyEnded++;
+
+    if (state.activeWs === ws) state.activeWs = null;
   };
 
   class TrialWebSocket extends FakeWebSocket {
     constructor(url: string) {
       super(url, handleSend, handleClose);
-      state.activeWs = this;
+      const live = state.activeWs;
+
+      if (live !== null && !live.dead) state.needlessDials++;
+      state.sockets.push(this);
       this.bufferedAmount = state.backpressure ? HIGH_BUFFER : 0;
-      queueMicrotask(() => {
+      setTimeout(() => {
+        if (!this.up) return;
+        this.readyState = FakeWebSocket.OPEN;
         this.receive(encodeControl({ t: "challenge", v: 1, nonce: NONCE, limits: LIMITS }));
-      });
+      }, DIAL_MS);
     }
   }
 
@@ -205,10 +265,10 @@ const createHarness = async (): Promise<RelayHarness> => {
   });
 
   const socket = new RelaySocket({
-    url: "ws://fake.relay.test",
+    url: "wss://fake.relay.test/v1",
     identity: device,
     reconnect: true,
-    backoff: () => 40,
+    backoff: () => BACKOFF_MS,
     probeTimeoutMs: PROBE_TIMEOUT_MS,
   });
 
@@ -227,6 +287,7 @@ const createHarness = async (): Promise<RelayHarness> => {
   };
 
   const harness: RelayHarness = {
+    state,
     socket,
     hostPeer,
     clientNoise,
@@ -238,49 +299,6 @@ const createHarness = async (): Promise<RelayHarness> => {
         writable: true,
       });
     },
-    get activeWs() {
-      return state.activeWs;
-    },
-    set activeWs(ws) {
-      state.activeWs = ws;
-    },
-    get backpressure() {
-      return state.backpressure;
-    },
-    set backpressure(on) {
-      state.backpressure = on;
-    },
-    listeners: state.listeners,
-    get maxUnlistenCalls() {
-      return state.maxUnlistenCalls;
-    },
-    set maxUnlistenCalls(n) {
-      state.maxUnlistenCalls = n;
-    },
-    get probeDeadlines() {
-      return state.probeDeadlines;
-    },
-    set probeDeadlines(d) {
-      state.probeDeadlines = d;
-    },
-    get maxProbesInFlight() {
-      return state.maxProbesInFlight;
-    },
-    set maxProbesInFlight(n) {
-      state.maxProbesInFlight = n;
-    },
-    get deliveredSeq() {
-      return state.deliveredSeq;
-    },
-    set deliveredSeq(n) {
-      state.deliveredSeq = n;
-    },
-    get pendingHandshakes() {
-      return state.pendingHandshakes;
-    },
-    set pendingHandshakes(n) {
-      state.pendingHandshakes = n;
-    },
   };
 
   socket.start();
@@ -289,26 +307,60 @@ const createHarness = async (): Promise<RelayHarness> => {
   return harness;
 };
 
-const snapshotOf = (h: RelayHarness): Snap => {
+const snapshotOf = ({ socket, state }: RelayHarness): Snap => {
   let missedRecords = 0;
 
-  for (const listener of h.listeners)
+  for (const listener of state.listeners)
     if (listener.received < listener.expected)
       missedRecords += listener.expected - listener.received;
 
-  const now = Date.now();
-  const probesInFlight = h.probeDeadlines.filter((due) => due > now).length;
+  if (socket.isReady && state.activeWs?.dead === false) state.readyBy = null;
 
   return {
-    ready: h.socket.isReady,
-    hasSocket: h.activeWs !== null,
-    backpressure: h.backpressure,
-    liveListeners: h.listeners.length,
+    ready: socket.isReady,
+    hasSocket: state.activeWs !== null,
+    backpressure: state.backpressure,
+    liveListeners: state.listeners.length,
     missedRecords,
-    maxUnlistenCalls: h.maxUnlistenCalls,
-    probesInFlight,
-    maxProbesInFlight: h.maxProbesInFlight,
+    maxUnlistenCalls: state.maxUnlistenCalls,
+    maxProbesInFlight: state.maxProbesInFlight,
+    healthyEnded: state.healthyEnded,
+    needlessDials: state.needlessDials,
+    dialling: state.sockets.filter((ws) => ws.up && !ws.proven).length,
+    late: state.readyBy !== null && Date.now() > state.readyBy,
   };
+};
+
+/** The app comes to the front: from then on the relay has `READY_WITHIN_MS` to be ready. */
+const comeToFront = ({ socket, state }: RelayHarness) => {
+  const now = Date.now();
+  // A dial that hangs is only given up once it is old: until then nothing is due.
+
+  const hanging = state.sockets.some(
+    (ws) => ws.up && !ws.proven && ws.dead && now - ws.dialledAt < STALE_DIAL_MS
+  );
+
+  if (!hanging) state.readyBy ??= now + READY_WITHIN_MS;
+  // Each of three Hosts on the relay says so.
+
+  for (let host = 0; host < 3; host++) socket.cameToFront();
+};
+
+/** The relay ends the socket, as when it restarts. */
+const dropSocket = (state: RelayState) => {
+  const ws = state.activeWs;
+  state.readyBy = null;
+
+  if (ws === null) return;
+  ws.dropped = true;
+  ws.close(1006, "dropped");
+};
+
+/** The path dies under every socket, and none closes. */
+const killSockets = (state: RelayState) => {
+  state.readyBy = null;
+
+  for (const ws of state.sockets) if (ws.up) ws.dead = true;
 };
 
 const perform = async (
@@ -318,11 +370,11 @@ const perform = async (
 ): Promise<Snap> => {
   switch (a.op) {
     case "handshake": {
-      h.pendingHandshakes++;
+      h.state.pendingHandshakes++;
       void openSession(h.socket, h.hostPeer, h.clientNoise, undefined, 100)
         .catch(() => undefined)
         .finally(() => {
-          h.pendingHandshakes--;
+          h.state.pendingHandshakes--;
         });
       break;
     }
@@ -338,59 +390,60 @@ const perform = async (
       });
 
       rec.unlisten = unlisten;
-      h.listeners.push(rec);
+      h.state.listeners.push(rec);
       break;
     }
 
     case "unlisten": {
-      const rec = h.listeners.pop();
+      const rec = h.state.listeners.pop();
       rec?.unlisten();
       break;
     }
 
     case "deliver": {
-      if (h.activeWs !== null && h.socket.isReady) {
-        h.deliveredSeq++;
-        const payload = new Uint8Array([h.deliveredSeq & 0xff]);
+      if (h.state.activeWs?.dead === false && h.socket.isReady) {
+        h.state.deliveredSeq++;
+        const payload = new Uint8Array([h.state.deliveredSeq & 0xff]);
         const frame = encodeDataFrame(RelayOp.Forward, h.hostPeer.address, payload);
 
-        for (const listener of h.listeners) listener.expected++;
+        for (const listener of h.state.listeners) listener.expected++;
         const copy = new ArrayBuffer(frame.byteLength);
         new Uint8Array(copy).set(frame);
-        h.activeWs.receive(copy);
+        h.state.activeWs.receive(copy);
       }
 
       break;
     }
 
     case "unreachable": {
-      h.activeWs?.receive(encodeControl({ t: "unreachable", peer: h.hostPeer.address }));
+      h.state.activeWs?.receive(encodeControl({ t: "unreachable", peer: h.hostPeer.address }));
       break;
     }
 
     case "drop": {
-      h.activeWs?.close(1006, "dropped");
+      dropSocket(h.state);
+      break;
+    }
+
+    case "die": {
+      killSockets(h.state);
+      break;
+    }
+
+    case "front": {
+      comeToFront(h);
       break;
     }
 
     case "backpressure": {
-      h.backpressure = a.on;
+      h.state.backpressure = a.on;
 
-      if (h.activeWs !== null) h.activeWs.bufferedAmount = a.on ? HIGH_BUFFER : 0;
+      if (h.state.activeWs !== null) h.state.activeWs.bufferedAmount = a.on ? HIGH_BUFFER : 0;
       break;
     }
 
     case "suspect": {
       h.socket.suspect("silent");
-      break;
-    }
-
-    case "answer-probe": {
-      if (h.activeWs !== null && h.probeDeadlines.length > 0) {
-        h.probeDeadlines = [];
-        h.activeWs.receive(encodeControl({ t: "unreachable", peer: h.deviceAddress }));
-      }
-
       break;
     }
 
@@ -425,7 +478,10 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
       choice<Act>({ op: "handshake" }, 3),
       choice<Act>({ op: "listen" }, 2),
       choice<Act>({ op: "backpressure", on: !s.backpressure }, 2),
-      choice<Act>({ op: "advance", ms: 60 }, 2),
+      choice<Act>({ op: "advance", ms: 60 }, 3),
+      choice<Act>({ op: "advance", ms: READY_WITHIN_MS + 1 }, 4),
+      choice<Act>({ op: "advance", ms: STALE_DIAL_MS }, 1),
+      choice<Act>({ op: "front" }, 4),
       choice<Act>({ op: "suspect" }, 1),
     ];
 
@@ -440,7 +496,7 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
       list.push(choice<Act>({ op: "drop" }, 2));
     }
 
-    if (s.probesInFlight > 0) list.push(choice<Act>({ op: "answer-probe" }, 2));
+    if (s.hasSocket || s.dialling > 0) list.push(choice<Act>({ op: "die" }, 2));
 
     return list;
   },
@@ -449,11 +505,25 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
   },
   check(w) {
     const s = w.snapshots.relay;
+    // One for a session that suspects the socket, one for the app coming to the front.
     assert(
-      s.maxProbesInFlight <= 1,
-      "at-most-one-probe-in-flight",
+      s.maxProbesInFlight <= 2,
+      "probes-do-not-pile-up",
       `${s.maxProbesInFlight} probes in flight`
     );
+    // ADR 0118: the Host refuses every handshake, which must not cost the others their sessions.
+    assert(
+      s.healthyEnded === 0,
+      "a-live-socket-is-kept",
+      `${s.healthyEnded} live sockets were ended`
+    );
+    assert(
+      s.needlessDials === 0,
+      "a-live-socket-gets-no-stand-by",
+      `${s.needlessDials} dials beside a live socket`
+    );
+    assert(s.dialling <= 1, "one-dial-at-a-time", `${s.dialling} dials at once`);
+    assert(!s.late, "ready-soon-after-coming-to-the-front", "the relay is still not ready");
 
     assert(
       s.maxUnlistenCalls <= 1,

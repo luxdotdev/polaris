@@ -69,11 +69,26 @@ has a Navigator attached and started with Navigator enabled, its current Lead's 
 its own `notify` are quiet. A Harness question still exists in the Lead transcript, but does not
 raise a banner, push, Live Activity alert or Needs You badge. Since it also ends no Turn, the
 Navigator is told of it as a Lead message with its options, once per request (ENG-1375), and
-sends the user to the Lead's transcript, the only place it can be answered. If the Navigator is
-away (Dormant, Failed, Limited or archived) when it is told, Polaris also notifies the user, once
-per request, as a typed question falls back to them (ENG-1778); the Navigator still hears of it
-when it returns. Like a typed question, one told to a live Navigator stays with it if it then goes
-away. Once the question is
+sends the user to the Lead's transcript, the only place it can be answered.
+
+**A Harness question always reaches someone (ENG-1806).** It wakes the Navigator at once, without
+the batching delay, because the Lead can do nothing until it is answered. It becomes the user's in
+two cases:
+
+- The Navigator is away (Dormant, Failed, Limited or archived) while the question is open: at
+  once, whether or not it was told before.
+- The Navigator is live, but no Watch has carried the question 60 seconds after it was told.
+
+A question a Watch has carried stays with the Navigator unless it goes away. Handing over goes
+through the Session machine (`approval.handToUser`), which records the pending request again with
+`forUser: true`. The question then counts like any other: the Lead shows in Needs You, with the
+badge, banner, push and Live Activity, until it is answered or withdrawn. This replaces the single
+notification of ENG-1778, which left nothing in Needs You and missed a Navigator that was busy or
+went away later. The deadline is read from the recorded signal, so a restart keeps it. A Client
+that doesn't know `forUser` keeps the question quiet, as before. The Navigator is still told, and
+told that the user has it too.
+
+Once the question is
 answered or withdrawn, no later Watch carries it. The Lead's text in a Watch passes the same
 Shared Memory admission as a worker's: text from a Lead that read private memory is withheld from
 a Navigator that may not see it, which is told only that the text is private. A typed question routed to the user

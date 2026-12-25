@@ -6,11 +6,13 @@ import {
   endOf,
   isQuote,
   lineEnd,
+  opaqueCredential,
   pemEnd,
   quotedEnd,
   type Range,
   recent,
   spacedCredential,
+  type Span,
   spaces,
   valueEnd,
 } from "./scan.ts";
@@ -120,7 +122,10 @@ const passwordFlag = (
   if (context === undefined) return;
   const before = recent(text, index);
 
-  if (!(attached ? context.attached : context.separate)?.test(before)) return;
+  if (!(attached ? context.attached : context.separate)?.test(before)) {
+    // Another tool's `-p<value>`: only a value no port or name looks like.
+    return attached && name === "-p" ? opaqueCredential(text, start) : undefined;
+  }
 
   return credential(text, start, valueEnd(text, start, "word"));
 };
@@ -262,6 +267,93 @@ export const configSetCredential = (text: string, offset: number): Range | undef
     afterFlag = isFlag && word !== "--";
     at = end;
   }
+};
+
+/** `htpasswd -b file user x` and `rclone config create remote type pass x`: a value by its place. */
+export const positional =
+  /\b(?:htpasswd|rclone[^\S\r\n]+config[^\S\r\n]+(?:create|update|password))(?=[^\S\r\n])/;
+
+// A whole shell word without code or an escape in it.
+const plainWord = String.raw`("(?:[^"\\$\`\r\n]|\$(?![({]))*"|'[^'\r\n]*'|(?:[^\s"'\`;|&()<>\\$]|\$(?![({'"])){1,256})(?=[\s;|&)<>"'\`]|$)`;
+
+const argument = new RegExp(String.raw`[^\S\r\n]*${plainWord}`, "y");
+
+// `2>&1` and `>file` may stand between arguments, and are none.
+const redirection = new RegExp(
+  String.raw`[^\S\r\n]*(?:\d{0,3}|&)(?:>>|>\||[<>]&|<>|<<<|<<-?|[<>])[^\S\r\n]*${plainWord}`,
+  "y"
+);
+
+// `$PASSWORD` is where the value is.
+const shellVariable = /^"?\$\w+"?$/;
+
+const MAX_ARGUMENTS = 32;
+
+type Argument = Span & { readonly word: string };
+
+const argumentsAt = (text: string, offset: number): ReadonlyArray<Argument> => {
+  const words: Argument[] = [];
+
+  for (let at = offset, read = 0; read < MAX_ARGUMENTS; read++) {
+    const past = endOf(redirection, text, at);
+
+    if (past > at) {
+      at = past;
+      continue;
+    }
+
+    argument.lastIndex = at;
+    const word = argument.exec(text)?.[1];
+
+    if (word === undefined) break;
+    at = argument.lastIndex;
+    words.push({ start: at - word.length, end: at, word });
+  }
+
+  return words;
+};
+
+// `-b` takes the password as an argument: after the file, unless `-n` prints it, and the user.
+const htpasswdValue = (words: ReadonlyArray<Argument>): ReadonlyArray<Argument> => {
+  const hasFlag = (letter: string) =>
+    words.some(({ word }) => /^-[A-Za-z]/.test(word) && word.includes(letter));
+
+  if (!hasFlag("b")) return [];
+
+  const cost = words.findIndex(({ word }) => /^-[A-Za-z]*[Cr]$/.test(word));
+
+  const plain = words.filter(
+    ({ word }, at) => !word.startsWith("-") && (cost < 0 || at !== cost + 1)
+  );
+
+  const place = hasFlag("n") ? 1 : 2;
+
+  return plain.slice(place, place + 1);
+};
+
+// The first word names the remote, whatever it says.
+const rcloneValues = (words: ReadonlyArray<Argument>): ReadonlyArray<Argument> =>
+  words.filter((_, at) => {
+    const name = words[at - 1]?.word ?? "";
+
+    return at > 1 && /^[\w-]+$/.test(name) && sensitive(name);
+  });
+
+export const positionalCredentials = (
+  text: string,
+  command: string,
+  offset: number
+): ReadonlyArray<Range> => {
+  const words = argumentsAt(text, offset);
+  const found = /^htpasswd$/i.test(command) ? htpasswdValue(words) : rcloneValues(words);
+
+  return found.flatMap(({ start, end, word }) => {
+    if (shellVariable.test(word)) return [];
+
+    const range = credential(text, start, end);
+
+    return range === undefined ? [] : [{ ...range, guessed: true }];
+  });
 };
 
 const netUseWord = /[^\S\r\n]*([^\s]+)/y;

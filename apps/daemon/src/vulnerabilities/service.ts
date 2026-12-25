@@ -25,6 +25,7 @@ import { Context, Effect, Layer, type Stream } from "effect";
 import type { ServiceError } from "../services.ts";
 import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import type { FullBookListing, SelectedBooks } from "./books.ts";
+import type { EarlierBook } from "./earlierBooks.ts";
 import type { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
 export interface VulnerabilityRequest {
@@ -114,6 +115,11 @@ export class Vulnerabilities extends Context.Service<
       sessionId: SessionId,
       workspaceId: WorkspaceId
     ) => Effect.Effect<VulnerabilityBook, Failure>;
+    /** ADR 0129: earlier books at the session's path that may be this Worktree's, as it may see them. */
+    readonly earlierHere: (
+      sessionId: SessionId,
+      workspaceId: WorkspaceId
+    ) => Effect.Effect<ReadonlyArray<EarlierBook>, Failure>;
     /** ADR 0146: the Workspace's books and Loops, paged by `cursor`, for a Client. */
     readonly books: (
       workspaceId: WorkspaceId,

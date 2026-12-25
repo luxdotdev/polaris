@@ -42,6 +42,42 @@ test("the credential inside a connection URL is redacted when used alone (V-282)
     }
 });
 
+test("a URL's credential is found whatever the URL is wrapped in (V-282)", () => {
+  const url = "postgres://app:EnvPw-123456@db.example.test/app";
+
+  for (const [secret, part] of [
+    ["jdbc:mysql://app:JdbcPw-12345@db.example.test:3306/app", "JdbcPw-12345"],
+    ["jdbc:postgresql://db.example.test/app?user=app&password=JdbcPw-12345", "JdbcPw-12345"],
+    ["jdbc:sqlserver://db.example.test:1433;user=app;password=JdbcPw-12345", "JdbcPw-12345"],
+    ["jdbc:aws-wrapper:mysql://app:JdbcPw-12345@db.example.test/app", "JdbcPw-12345"],
+    [`"jdbc:mysql://db.example.test/app?password=JdbcPw-12345"`, "JdbcPw-12345"],
+    [`"${url}"`, "EnvPw-123456"],
+    [`'${url}'`, "EnvPw-123456"],
+    [`<${url}?token=tk-9fQ2xLmT>`, "tk-9fQ2xLmT"],
+    [`DATABASE_URL=${url}`, "EnvPw-123456"],
+    [`export DATABASE_URL="${url}?sslpassword=tk-9fQ2xLmT";`, "tk-9fQ2xLmT"],
+    [`A=redis://:first-pw-1@a.test\nB=redis://:other-pw-2@b.test`, "other-pw-2"],
+    [`DATABASE_URL="${url}"`, url],
+    ["HOOK='https://hooks.example/T01/B02/x9fQ2'", "https://hooks.example/T01/B02/x9fQ2"],
+  ] as const)
+    for (const redact of both(secret)) {
+      const redacted = redact(`use ${part} on db.example.test as app`);
+
+      expect(redacted, secret).not.toContain(part);
+      expect(redacted, secret).toEndWith(" on db.example.test as app");
+    }
+
+  // The bare URL's limits hold: a short password, or one that repeats a name, is an ordinary word.
+  for (const secret of [
+    '"mysql://root:test@localhost/app"',
+    "X=postgres://postgres:postgres@h/app",
+  ])
+    for (const redact of both(secret))
+      expect(redact("postgres listens; root logs in to test")).toBe(
+        "postgres listens; root logs in to test"
+      );
+});
+
 test("the keys inside a JSON credential are redacted, escaped or not (V-282)", () => {
   const file = JSON.stringify({
     type: "service_account",

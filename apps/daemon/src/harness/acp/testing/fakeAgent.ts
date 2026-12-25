@@ -4,7 +4,16 @@
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
  * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
 import { orderedOutput } from "./orderedOutput.ts";
@@ -51,6 +60,17 @@ export const Scenario = Schema.Struct({
   oneSessionPerConnection: Schema.optional(Schema.Boolean),
   /** A file the agent deletes before it answers `method`: a change made while a client waits. */
   removeOn: Schema.optional(Schema.Struct({ method: Schema.String, file: Schema.String })),
+  /** What another process does to the workspace while the agent handles `method`. */
+  meanwhile: Schema.optional(
+    Schema.Struct({
+      method: Schema.String,
+      write: Schema.optional(Schema.String),
+      remove: Schema.optional(Schema.Boolean),
+      relink: Schema.optional(Schema.Struct({ link: Schema.String, to: Schema.String })),
+      /** Never answer: only the change can end the wait. */
+      hang: Schema.optional(Schema.Boolean),
+    })
+  ),
   /** A file the test creates to let the agent answer session/resume. */
   resumeGate: Schema.optional(Schema.String),
   /** A file the test creates to let the agent answer session/new. */
@@ -453,6 +473,22 @@ const handlers = {
 
 const isHandled = (method: string): method is keyof typeof handlers => method in handlers;
 
+/** Whether the agent then leaves the request unanswered. */
+const meddle = ({ write, remove, relink, hang }: NonNullable<Scenario["meanwhile"]>) => {
+  if (write !== undefined) {
+    writeFileSync(write, "{}");
+
+    if (remove === true) rmSync(write);
+  }
+
+  if (relink !== undefined) {
+    unlinkSync(relink.link);
+    symlinkSync(relink.to, relink.link, "dir");
+  }
+
+  return hang === true;
+};
+
 const onMessage = (message: Received) => {
   if (message.method === undefined) {
     if (message.id !== undefined) waiting.get(message.id)?.();
@@ -461,6 +497,8 @@ const onMessage = (message: Received) => {
   }
 
   if (message.method === scenario.removeOn?.method) rmSync(scenario.removeOn.file, { force: true });
+
+  if (message.method === scenario.meanwhile?.method && meddle(scenario.meanwhile)) return;
 
   if (isHandled(message.method)) handlers[message.method](message);
 };

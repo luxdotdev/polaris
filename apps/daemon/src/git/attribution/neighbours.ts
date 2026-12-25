@@ -2,7 +2,7 @@
  * The other Agent Sessions that worked in a checkout while a run of Turns did (ADR 0153), found in
  * the read model. Loaded with the Daemon: a session alone in its checkout costs only this.
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
@@ -113,6 +113,48 @@ export const checkoutRoot = (cwd: string): string => {
 export const spellings = (path: string): ReadonlyArray<string> =>
   sep === "/" ? [path] : [path, path.replaceAll(sep, "/")];
 
+const swapCase = (text: string) =>
+  text.replace(/[a-z]/gi, (letter) =>
+    letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase()
+  );
+
+const idOf = (path: string) => {
+  const found = statSync(path, { bigint: true, throwIfNoEntry: false });
+
+  return found === undefined ? null : `${found.dev}:${found.ino}`;
+};
+
+/** Whether the volume `path` is on takes its name in any case, as macOS's and Windows's usually do. */
+export const foldsCase = (path: string): boolean => {
+  if (process.platform === "win32") return true;
+  const parent = dirname(path);
+
+  if (parent === path) return false;
+  const name = basename(path);
+  const other = swapCase(name);
+
+  if (other === name) return foldsCase(parent);
+  const id = idOf(path);
+
+  // One removed since was on the volume its folder is on.
+  return id === null ? foldsCase(parent) : id === idOf(join(parent, other));
+};
+
+/**
+ * Reads text that may name `root` as its volume does: every spelling of one path (`//`, `/./`,
+ * another case where it takes any, an accent composed or not) comes out the same.
+ */
+export const spellingOn = (root: string) => {
+  const folds = foldsCase(root);
+
+  return (text: string): string => {
+    const slashed = sep === "/" ? text : text.replaceAll(sep, "/");
+    const one = slashed.normalize("NFC").replace(/\/(?:\.?\/)+/g, "/");
+
+    return folds ? one.toLowerCase() : one;
+  };
+};
+
 /** How a command may write the checkout of a session at `cwd`: its root, or `cwd` as it was given. */
 export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
   // A checkout's root is a real path, and the home folder may be a symlink to one.
@@ -123,7 +165,12 @@ export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
 
     return home === undefined
       ? [path]
-      : [path, ...["~", "$HOME", "${HOME}"].map((name) => join(name, relative(home, path)))];
+      : [
+          path,
+          ...["~", "$HOME", "${HOME}", '"$HOME"', '"${HOME}"'].map((name) =>
+            join(name, relative(home, path))
+          ),
+        ];
   });
 
   return names.flatMap(spellings);

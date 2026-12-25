@@ -117,9 +117,10 @@ interface Step {
 
 /**
  * `nobody`: the unseen writer has no session. `session`: it is one whose shell commands leave no
- * record of what they wrote, only of when they ran.
+ * record of what they wrote, only of when they ran. `running`: its first command hasn't ended, so
+ * nothing of it is recorded but that its Turn is open.
  */
-type Unseen = "nobody" | "session";
+type Unseen = "nobody" | "session" | "running";
 
 /** Plays the steps, answering the trees, the evidence and who really wrote each line there is. */
 const play = (script: ReadonlyArray<Step>, unseen: Unseen = "nobody") => {
@@ -200,6 +201,9 @@ const play = (script: ReadonlyArray<Step>, unseen: Unseen = "nobody") => {
   if (claims.them.size > 0) others.set(other, writer(claims.them));
 
   if (unseen === "session" && unseenAt.size > 0) others.set(blind, writer(new Map(), unseenAt));
+
+  if (unseen === "running" && unseenAt.size > 0)
+    others.set(blind, { ...writer(new Map()), unsettledFrom: Math.min(...unseenAt) });
   const evidence: Evidence = { mine: writer(claims.me), others };
 
   const diffsOf = (paths: ReadonlyArray<string>): Diffs =>
@@ -394,12 +398,14 @@ propTest(
     .cover("Others", 5)
 );
 
+const recorded = gen.constantFrom<Unseen>("session", "running");
+
 propTest(
   "what only a command here saw change is marked when another may have written it meanwhile",
-  property(steps, (script, trial) => {
+  property(gen.record({ script: steps, unseen: recorded }), ({ script, unseen }, trial) => {
     const played = play(
       script.filter(({ who }) => who !== "unseen"),
-      "session"
+      unseen
     );
 
     for (const { path, verdict, shown } of shownBy(played)) {
@@ -414,4 +420,22 @@ propTest(
   })
     .cover("Own", 1)
     .cover("Shared", 5)
+);
+
+propTest(
+  "a session with file-tool edits on record and a command still running is named too",
+  property(steps, (script) => {
+    const { changed, diffs, evidence } = play(script.filter(({ who }) => who !== "unseen"));
+    const theirs = evidence.others.get(other);
+
+    if (theirs === undefined) return;
+    const others = new Map([[other, { ...theirs, unsettledFrom: 0 }]]);
+
+    for (const [path, verdict] of verdicts(changed, { ...evidence, others }, diffs)) {
+      const claims = evidence.mine.claims.get(path) ?? [];
+
+      if (claims.length > 0 && claims.every(({ how }) => how === "command"))
+        expect(["Shared", "Others"]).toContain(verdict._tag);
+    }
+  })
 );

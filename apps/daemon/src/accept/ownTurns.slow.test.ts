@@ -292,3 +292,21 @@ test(
   },
   HEAVY_GIT_MS
 );
+
+test(
+  "so is one another session's running command may have written, in the plan and the commit",
+  async () => {
+    const { checkout, mine } = await two();
+    await mine.command(() => checkout.write("plums.ts", "plum\n"));
+    await mine.end();
+
+    for (const run of [plan, commit]) {
+      const reason = await refusal(run(mine));
+      expect(reason).toContain("plums.ts");
+      expect(reason).toContain("Water the plums");
+    }
+
+    expect(await status(checkout)).toContain("plums.ts");
+  },
+  HEAVY_GIT_MS
+);

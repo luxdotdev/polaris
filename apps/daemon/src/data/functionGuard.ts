@@ -87,6 +87,7 @@ export const unreadableCatalog = (error: Error): never => {
 };
 
 interface Proc {
+  id: string;
   name: string;
   schema: string;
   unsafe: boolean;
@@ -100,6 +101,7 @@ interface Proc {
 export interface OutsideCalls {
   readonly any: boolean;
   readonly written: boolean;
+  readonly ids: ReadonlyArray<string>;
 }
 
 /** Volatile built-ins a write may also call; setval is refused since a dry run can't undo it. */
@@ -108,7 +110,7 @@ export const WRITE_VOLATILE = [...READ_VOLATILE, "nextval"];
 /** unsafe: flagged for a direct call; attribute: callable as `(arg).name` with one argument. */
 const postgresProcs = (tx: SQL, names: string[], builtinsOnly: boolean) =>
   tx<Proc[]>`
-    SELECT p.proname AS name, n.nspname AS schema,
+    SELECT p.oid::pg_catalog.text AS id, p.proname AS name, n.nspname AS schema,
       p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
       (n.nspname = 'information_schema' OR (n.nspname = 'pg_catalog'
@@ -223,5 +225,9 @@ export async function guardFunctions(
 
   const outside = procs.filter((fn) => fn.schema !== "pg_catalog" && (called(fn) || attribute(fn)));
 
-  return { any: outside.length > 0, written: outside.some((fn) => fn.written) };
+  return {
+    any: outside.length > 0,
+    written: outside.some((fn) => fn.written),
+    ids: outside.map((fn) => fn.id),
+  };
 }

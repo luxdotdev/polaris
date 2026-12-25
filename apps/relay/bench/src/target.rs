@@ -79,6 +79,8 @@ impl Target {
             .args(args)
             .env("PORT", port.to_string())
             .env("POLARIS_RELAY_HOSTNAME", "127.0.0.1")
+            // As a deployed relay is set: the parties then sign proofs bound to this origin.
+            .env("POLARIS_RELAY_ORIGINS", format!("ws://127.0.0.1:{port}"))
             .envs(OPEN_GATE)
             .envs(env.iter().copied())
             .stdin(Stdio::null())

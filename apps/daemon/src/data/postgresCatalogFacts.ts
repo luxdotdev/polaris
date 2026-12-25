@@ -513,8 +513,8 @@ export async function postgresLocksReadable(tx: TransactionSQL) {
 }
 
 /** The relations this transaction has locked. The function behind `pg_locks` doesn't lock the view. */
-function heldLocks(tx: TransactionSQL) {
-  return tx
+export async function heldLocks(tx: TransactionSQL) {
+  const held = await tx
     .savepoint(async function snapshotLocks(inner) {
       const rows = await inner<Array<{ id: string }>>`
       SELECT relation::pg_catalog.text AS id FROM pg_catalog.pg_lock_status()
@@ -525,6 +525,17 @@ function heldLocks(tx: TransactionSQL) {
     .catch(function unreadableLocks() {
       return undefined;
     });
+
+  if (held === undefined) throw locksUnreadable();
+
+  return held;
+}
+
+/** What a statement projected: its SQL, the catalogs, and what some of those views read inside a function. */
+export interface CatalogPlan {
+  readonly sql: string;
+  readonly ids: ReadonlyArray<string>;
+  readonly reads: ReadonlyArray<string>;
 }
 
 const locksUnreadable = () =>
@@ -574,16 +585,9 @@ export async function checkPostgresCatalogLocks(
   tx: TransactionSQL,
   sql: string,
   mode: ReadMode,
-  plan: {
-    readonly sql: string;
-    readonly ids: ReadonlyArray<string>;
-    readonly reads: ReadonlyArray<string>;
-  }
+  plan: CatalogPlan,
+  held: ReadonlyArray<string>
 ) {
-  const held = await heldLocks(tx);
-
-  if (held === undefined) throw locksUnreadable();
-
   if (held.length === 0) return;
 
   const [found] = await tx<Array<{ blocked: boolean; mixed: boolean }>>`
@@ -596,7 +600,7 @@ export async function checkPostgresCatalogLocks(
         r.ev_action::pg_catalog.text, ':relid ([0-9]+)[[:space:]]', 'g') AS reference(parts))
     SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.oid::pg_catalog.text = ANY(${held}::pg_catalog.text[])
+      WHERE c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
         AND c.relkind IN ('r', 'v', 'm', 'f', 'p')
         AND (n.nspname IN ('pg_catalog', 'information_schema', 'pg_toast')
           OR n.nspname LIKE 'pg_toast_temp_%'
@@ -605,7 +609,8 @@ export async function checkPostgresCatalogLocks(
         AND NOT EXISTS (SELECT 1 FROM approved a WHERE a.oid = c.oid)) AS blocked,
     ${plan.ids.length > 0} AND ${mixedCode(tx, { sql, projected: plan.sql, mode, held, reviewed: reviewedPostgresFunctions() })} AS mixed`;
 
-  if (found?.blocked !== false) throw catalogReadRefused();
+  // The mixed answer first: a failed statement can only be told that one (`postgresReadWatch.ts`).
+  if (found?.mixed !== false) throw mixedRead();
 
-  if (found.mixed !== false) throw mixedRead();
+  if (found.blocked !== false) throw catalogReadRefused();
 }

@@ -11,6 +11,8 @@ export interface ConnectionEvent {
   readonly authenticated: boolean;
   /** Counted under a gateway key it proved (README: Gateways). */
   readonly gateway: boolean;
+  /** Signed in with a proof that names this relay (README: Bound proofs). */
+  readonly bound: boolean;
   readonly durationMs: number;
   readonly framesIn: number;
   readonly bytesIn: number;

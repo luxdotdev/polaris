@@ -26,6 +26,7 @@ import {
   childQuestionRequested,
   commandApproval,
   event,
+  questionHandedToUser,
   SESSION_ID,
   session,
 } from "./push.testing.ts";
@@ -328,6 +329,14 @@ test.each(["snapshot", "live"])(
     });
   }
 );
+
+test("Live Activity shows a navigated Lead's question once it is handed to the user", () => {
+  const quiet = fold([snapshotWith([approval("q", "question")], [graph])]);
+  const handed = sliceItem(quiet, questionHandedToUser("q"));
+
+  expect(renderSlice(quiet, host).needs).toBe(0);
+  expect(renderSlice(handed, host)).toMatchObject({ needs: 1, need: { requestId: "q" } });
+});
 
 test("Live Activity skips the navigated Lead's question alert but keeps its approval", () => {
   const attached = fold([snapshotWith([approval("q", "question")], [graph])]);

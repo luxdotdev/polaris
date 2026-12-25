@@ -225,6 +225,16 @@ credential to it. Statements over tables without credential columns are unaffect
   such a type. The error says to read them in two statements. C code is trusted here, as below.
   Built-ins that open a catalog through the system cache, such as `pg_get_functiondef` and
   `pg_get_indexdef`, release their locks at once, so this check can't see them inside a routine or view.
+- A refusal comes before the statement runs, so neither its rows nor its errors depend on what a catalog
+  holds (V-560). PostgreSQL locks what a statement's text and views name when the cursor is declared, so
+  the locks are checked there, before the first FETCH, and again at the end. A function locks only as it
+  runs, so the text of each SQL and PL/pgSQL function the statement could start is read first, with what
+  it calls. Text that can't tell (dynamic SQL, another language, an unreviewed extension) doesn't refuse
+  ordinary functions: the statement runs, and if it fails, it answers the same refusal a finished one
+  would get. An error in the statement's own wording is still shown. The cost: such a function's ordinary
+  failures read as a catalog refusal, and a local read takes about 3 ms more, one that calls a written
+  function about 12 ms. MySQL shows no locks, so the views and routines behind a statement are listed
+  first; a routine that reads a system schema is now refused, where only its result was hidden.
 - A PostgreSQL login may be unable to read `pg_locks`, so nothing shows which catalogs a statement
   reached (ENG-1643). An agent's read is then refused before it runs, and the error names the grant.
   One exception keeps plain table reads working for such a login: the statement names no catalog,

@@ -53,17 +53,36 @@ test("a host whose id hashes like another's never reads or forgets its draft (V-
 });
 
 test.each(["Fix the relay", "[]"])(
-  "legacy text goes to the first place that reads it: %s",
+  "text kept without its ids is shown to no place and dropped on read: %s",
   async (text) => {
-    const { kept, store } = phone();
+    for (const place of [MINE, THEIRS]) {
+      const { kept, store } = phone();
 
-    kept.set(keyOf(MINE), text);
+      kept.set(keyOf(MINE), text);
 
-    expect(await store.load(MINE)).toBe(text);
-    expect(await store.load(THEIRS)).toBeNull();
-    expect(await store.load(MINE)).toBe(text);
+      expect(await store.load(place)).toBeNull();
+      expect(kept.size).toBe(0);
+    }
   }
 );
+
+test("saving over text kept without its ids keeps only the new draft", async () => {
+  const { kept, store } = phone();
+
+  kept.set(keyOf(MINE), "Old text");
+  await store.save(THEIRS, "Theirs");
+
+  expect(await store.load(MINE)).toBeNull();
+  expect(kept.get(keyOf(MINE))).not.toContain("Old text");
+});
+
+test("a tagged record from an earlier app still loads", async () => {
+  const { kept, store } = phone();
+
+  kept.set(keyOf(MINE), JSON.stringify({ ...MINE, text: "Mine" }));
+
+  expect(await store.load(MINE)).toBe("Mine");
+});
 
 test("an emptied draft is forgotten, an earlier app's too", async () => {
   const { kept, store } = phone();

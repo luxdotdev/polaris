@@ -31,7 +31,17 @@ import { gitText } from "../git/git.ts";
 import { commitAll, HEAVY_GIT_MS, write } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { v } from "./decider.testing.ts";
-import { atMedium, CODE, commit, count, found, placed, registered, repo } from "./label.testing.ts";
+import {
+  atMedium,
+  CODE,
+  commit,
+  count,
+  found,
+  leadAgrees,
+  placed,
+  registered,
+  repo,
+} from "./label.testing.ts";
 import { fixtureSession, layerAt, start } from "./service.testing.ts";
 
 const world = loopRunnerLayer.pipe(
@@ -128,6 +138,7 @@ const prepare = Effect.fnUntraced(function* (
   const report = yield* found(worker.sessionId, "values.ts", 1);
 
   expect(report.vulnerabilities.get(v(1))?.preExisting).toBe(true);
+  yield* leadAgrees(1);
   expect((yield* count)?.count).toBe(0);
 
   return worker;
@@ -301,6 +312,9 @@ const followed = Effect.fnUntraced(function* (
   yield* start(worker.sessionId);
   yield* found(worker.sessionId, "values.ts", 17);
   const report = yield* found(worker.sessionId, "README.md", 1);
+
+  // Only a verified label has one to agree with: the changed value's keeps counting.
+  yield* leadAgrees(2);
 
   return {
     labels: [1, 2].map((id) => report.vulnerabilities.get(v(id))?.preExisting === true),

@@ -96,13 +96,54 @@ export const readingText = (reading: LoopReading, previous?: LoopReading | null)
     },
   });
 
+type CountReading = Extract<LoopReading, { _tag: "Count" }>;
+
+type RemainingEntry = CountReading["remaining"][number];
+
+/** Whether the Loop counts it at its Severity: a label nobody agreed with leaves nothing out. */
+const awaitsAgreement = (
+  reading: CountReading,
+  { agreedBy, preExisting, severity }: RemainingEntry
+) => preExisting && agreedBy === null && reading.breakdown.some((b) => b.severity === severity);
+
+/** Why a listed record counts or doesn't (ADR 0129); older readings say only "pre-existing". */
+const labelText = (reading: CountReading, entry: RemainingEntry) => {
+  if (!entry.preExisting) return "";
+
+  return Match.value(entry.agreedBy).pipe(
+    Match.when(undefined, () => ", pre-existing"),
+    Match.when("session", () => ", pre-existing, another session agreed: not counted"),
+    Match.when("lead", () => ", pre-existing, the Lead agreed: not counted"),
+    Match.when(null, () =>
+      awaitsAgreement(reading, entry)
+        ? ", pre-existing, nobody agreed: counted"
+        : ", pre-existing, nobody agreed"
+    ),
+    Match.exhaustive
+  );
+};
+
+/** How a counted pre-existing record leaves the count; "" when none waits on it. */
+const agreementText = (reading: LoopReading | null | undefined) => {
+  if (reading == null || !LoopReading.guards.Count(reading)) return "";
+  const waiting = reading.remaining.filter((entry) => awaitsAgreement(reading, entry));
+
+  return waiting.length === 0
+    ? ""
+    : ` ${waiting.length === 1 ? "1 counted record is" : `${waiting.length} counted records are`} labelled pre-existing with no second party's agreement (${waiting
+        .slice(0, DISMISSALS_SHOWN)
+        .map(({ id }) => id)
+        .join(
+          ", "
+        )}${waiting.length > DISMISSALS_SHOWN ? ", …" : ""}): each leaves the count once another session finds it in the Round it was recorded in, or the Lead agrees with vulnerability_dismiss { id, agreePreExisting: true, note }.`;
+};
+
 const remainingText = (reading: LoopReading | null | undefined) => {
   if (reading == null || !LoopReading.guards.Count(reading) || reading.remaining.length === 0)
     return "";
 
   const rows = reading.remaining.map(
-    ({ id, severity, preExisting }) =>
-      `${id} (${title(severity)}${preExisting ? ", pre-existing" : ""})`
+    (entry) => `${entry.id} (${title(entry.severity)}${labelText(reading, entry)})`
   );
 
   const more = (reading.remainingTotal ?? rows.length) - rows.length;
@@ -310,7 +351,7 @@ export const loopStatusLines = (
 
   if (last !== undefined)
     lines.push(
-      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}`,
+      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}${agreementText(last.reading)}`,
       ...leadDismissedLines(last.reading, "    ", names)
     );
 
@@ -344,7 +385,7 @@ export const loopNotificationLine = (
     Match.when(
       "round",
       () =>
-        `${item.taskId}: round ${item.round} of ${loop.cap} started (${conditionText(loop.until)}).${read(item.round - 1)} Its Tasks are ready again: map this round's fix Tasks under ${item.taskId} and dispatch.`
+        `${item.taskId}: round ${item.round} of ${loop.cap} started (${conditionText(loop.until)}).${read(item.round - 1)}${agreementText(roundOf(loop, item.round - 1)?.reading)} Its Tasks are ready again: map this round's fix Tasks under ${item.taskId} and dispatch.`
     ),
     Match.when("exited", () =>
       [
@@ -355,7 +396,7 @@ export const loopNotificationLine = (
     Match.when(
       "capped",
       () =>
-        `${item.taskId}: cap reached. Stopped after round ${item.round} of ${loop.cap}.${read(item.round)} Raise its cap or end it with loop; hand it up if the user should decide.`
+        `${item.taskId}: cap reached. Stopped after round ${item.round} of ${loop.cap}.${read(item.round)}${agreementText(roundOf(loop, item.round)?.reading)} Raise its cap or end it with loop; hand it up if the user should decide.`
     ),
     Match.when(
       "unchecked",

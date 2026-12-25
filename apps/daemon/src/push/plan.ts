@@ -87,6 +87,7 @@ export interface Need {
   readonly requestId: string | null;
   /** A session waiting on Continue: handled once it leaves Needs You (`restoredNeeds`). */
   readonly continues?: boolean;
+  /** A question a quiet Lead's Navigator would take, so not one already handed to the user. */
   readonly question?: boolean;
 }
 
@@ -295,14 +296,14 @@ const applyEvent = (
           send:
             session === undefined ||
             !state.synchronized ||
-            !requestNotifies(state.quietLeads.has(request.sessionId), request.kind)
+            !requestNotifies(state.quietLeads.has(request.sessionId), request)
               ? []
               : [
                   {
                     ...push(needsYou(session, request, context), {
                       sessionId: request.sessionId,
                       requestId: request.id,
-                      question: request.kind === "question",
+                      question: request.kind === "question" && request.forUser !== true,
                     }),
                     ownerOnly: approvalSessionId !== undefined || request.kind === "secret",
                   },
@@ -483,4 +484,4 @@ export const nextSettle = (state: PlanState): number | null => {
 /** A held question's owning session may have become a quiet Lead. */
 export const pushStillNotifies = (state: PlanState, push: Push) =>
   push.need.question !== true ||
-  requestNotifies(state.quietLeads.has(push.need.sessionId), "question");
+  requestNotifies(state.quietLeads.has(push.need.sessionId), { kind: "question" });

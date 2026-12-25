@@ -25,6 +25,7 @@ import {
   PubSub,
   Queue,
   Schema,
+  type Scope,
   Stream,
   SubscriptionRef,
 } from "effect";
@@ -79,6 +80,8 @@ export interface UsageIndexOptions {
   readonly codexBarSetting?: Effect.Effect<boolean | null | undefined>;
   /** Queues a background refresh after a watch takes its snapshot. */
   readonly refreshLimitSources?: Effect.Effect<void>;
+  /** Keeps a Harness's own CLI source polled while the watch lives and `wanted` says so. */
+  readonly holdLimitSources?: (wanted: () => boolean) => Effect.Effect<void, never, Scope.Scope>;
   /** How the log roots are watched (`watchRoot`'s policy); tests pass a platform and record the watches. */
   readonly watch?: Pick<NonNullable<Parameters<typeof watchRoot>[2]>, "platform" | "open">;
 }
@@ -452,7 +455,10 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
           ),
         ];
 
-        if (active && userAccess?.() === true) yield* options.refreshLimitSources ?? Effect.void;
+        if (active && userAccess?.() === true) {
+          yield* options.refreshLimitSources ?? Effect.void;
+          yield* options.holdLimitSources?.(() => userAccess()) ?? Effect.void;
+        }
 
         // Catch up in the background, once the index is in use.
         if (active && used && hasAccess()) yield* request(HARNESSES);

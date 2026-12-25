@@ -62,6 +62,7 @@ export {
   runningRounds,
   SEES_EVERYTHING,
   sameChain,
+  samePrincipal,
   sessionChain,
   type SessionRecords,
   unidentifiedVisibility,

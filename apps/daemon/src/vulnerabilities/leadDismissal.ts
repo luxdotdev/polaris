@@ -20,8 +20,18 @@ import {
 import { Effect } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
-import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import {
+  firstSweepOf,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../store/vulnerabilities.ts";
+import { samePrincipal } from "../constellation/sweeps/index.ts";
+import {
+  isLeadCommand,
+  type LeadSeat,
+  VulnerabilityCaller,
+  type VulnerabilityCommand,
+} from "./commands.ts";
 import { pairBook } from "./pairBook.ts";
 import { runningRoundVisibility } from "./seenBooks.ts";
 
@@ -143,7 +153,7 @@ export const leadOutsideCommit = () =>
   });
 
 /**
- * An agent's `Dismiss`, as the commit decides it: the caller becomes the Lead seats the
+ * An agent's Lead command (`isLeadCommand`), as the commit decides it: the caller becomes the Lead seats the
  * session holds now, decided against the whole Workspace's book. Undefined for anything else.
  */
 export const asLead = (
@@ -153,7 +163,7 @@ export const asLead = (
   command: VulnerabilityCommand,
   book: VulnerabilityBook
 ) =>
-  VulnerabilityCaller.$is("Agent")(caller) && VulnerabilityCommand.$is("Dismiss")(command)
+  VulnerabilityCaller.$is("Agent")(caller) && isLeadCommand(command)
     ? Effect.map(leadOf(model, caller.sessionId, workspaceId, book), (seats) => ({
         caller: VulnerabilityCaller.Lead({ seats }),
         book,
@@ -181,8 +191,8 @@ export const leadProjection = Effect.fnUntraced(function* (
 });
 
 /**
- * What a command answers once committed. Only the Lead's own dismissal reaches past the caller's
- * checkout, and then only by the record it dismissed: never the rest of the Workspace.
+ * What a command answers once committed. Only the Lead's own decision reaches past the caller's
+ * checkout, and then only by the record it decided: never the rest of the Workspace.
  */
 export const answerOf = (
   caller: VulnerabilityCaller,
@@ -190,14 +200,14 @@ export const answerOf = (
   all: VulnerabilityBook,
   scoped: VulnerabilityBook
 ): VulnerabilityBook => {
-  if (!VulnerabilityCaller.$is("Agent")(caller) || !VulnerabilityCommand.$is("Dismiss")(command))
-    return scoped;
+  if (!VulnerabilityCaller.$is("Agent")(caller) || !isLeadCommand(command)) return scoped;
   const id: VulnerabilityId = command.vulnerabilityId;
   const record = resolveVulnerability(all, id);
 
   const byThisLead =
     record?.dismissal?.lead?.lead.sessionId === caller.sessionId ||
-    record?.lastLeadDismissal?.dismissal.lead.sessionId === caller.sessionId;
+    record?.lastLeadDismissal?.dismissal.lead.sessionId === caller.sessionId ||
+    record?.labelAgreement?.lead.sessionId === caller.sessionId;
 
   if (record === undefined || !byThisLead) return scoped;
   const named = all.vulnerabilities.get(id);
@@ -244,3 +254,54 @@ export const countedByAnotherLoop = (id: VulnerabilityId) =>
     message: `${id} is also counted by a Loop of another open Constellation`,
     fix: `Only the user dismisses a record another Constellation's Loop counts. Leave ${id} Open, fix it, or tell the user why it should be dismissed.`,
   });
+
+/** The Lead agreements among `events`: the Constellation each is stamped with, and its record. */
+const leadAgreementOf = (events: ReadonlyArray<DomainEvent>) =>
+  events.flatMap((event) =>
+    DomainEvent.guards.VulnerabilityUpdated(event) && event.labelAgreement !== undefined
+      ? [
+          {
+            constellationId: event.labelAgreement.lead.constellationId,
+            id: event.vulnerabilityId,
+          },
+        ]
+      : []
+  );
+
+/**
+ * ADR 0129: the refusal of a Lead that would agree with its own label, one recorded by a session
+ * that is or was the Lead, or by its Fork or Subagent. Null when a second party recorded it.
+ */
+export const ownLabelRefusal = (
+  model: ReadModel,
+  book: VulnerabilityBook,
+  events: ReadonlyArray<DomainEvent>
+): VulnerabilityRefused | null => {
+  for (const { constellationId, id } of leadAgreementOf(events)) {
+    const seat = model.constellations.get(constellationId);
+    const record = book.vulnerabilities.get(id);
+    const leads = seat === undefined ? [] : [...leadSessionsOf(seat.graph, seat.handovers)];
+
+    const recorders = [id, ...(record?.merged ?? [])].map((member) => {
+      const v = book.vulnerabilities.get(member);
+      const first = v === undefined ? undefined : firstSweepOf(v);
+
+      return first === undefined ? null : (book.sweeps.get(first)?.sessionId ?? null);
+    });
+
+    const second =
+      leads.length > 0 &&
+      recorders.every(
+        (by) => by !== null && !leads.some((lead) => samePrincipal(model.sessions, lead, by))
+      );
+
+    if (!second)
+      return new VulnerabilityRefused({
+        code: BOOK_REFUSALS.leadScope,
+        message: `${id} was recorded by the Lead's own Subagent or Fork, so the Lead is no second party to its label`,
+        fix: "It counts until another session finds it in the Round it was recorded in. Fix it, or tell the user why it should be dismissed.",
+      });
+  }
+
+  return null;
+};

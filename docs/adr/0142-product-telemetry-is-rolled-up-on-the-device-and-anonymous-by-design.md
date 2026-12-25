@@ -85,7 +85,7 @@ own route, which drops the IP address.**
 - Patient operators of fake installs can still lift a small group above the public floor: anonymous
   Installation IDs can qualify over time but do not prove distinct people or Hosts.
 - The registry defaults to 250,000 active pins. At or above capacity it evicts one pin: the oldest never-confirmed pin first, then the least recently renewed pin without confirmed live Reports on three of the last 30 UTC days, then the least recently renewed protected pin. Capacity alone never refuses admission. Evicted senders re-register with the same Installation ID and retry queued Reports. The compact Redis namespace landed before activation and needed no migration.
-- Sybil attacks on registration are an accepted residual risk: proof-of-work and rate limits bound registration abuse, and the `/stats` eligibility gate and floor keep unqualified or below-floor activity from appearing on its own. No further registration hardening is planned.
+- Sybil attacks on registration are an accepted residual risk: proof-of-work and rate limits bound registration abuse, and the `/stats` eligibility gate and floor keep unqualified or below-floor activity from appearing on its own. No further registration hardening is planned. The daily registration share belongs to a network (an IPv4 /24 or IPv6 /48), not to an install, so on a shared one registrations may wait until the next UTC day. That is accepted: Product Telemetry is optional, and no other Polaris feature on a Host or Client waits for registration.
 
 ## Amendment, 2026-12-24: what a crash frame can still carry, and resumable proof-of-work (ENG-1643)
 

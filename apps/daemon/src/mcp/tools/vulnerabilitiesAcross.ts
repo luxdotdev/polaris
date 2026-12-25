@@ -24,6 +24,7 @@ import {
   resolveVulnerability,
   type VulnerabilityBook,
 } from "../../store/vulnerabilities.ts";
+import type { EarlierBook } from "../../vulnerabilities/earlierBooks.ts";
 import { locationKey } from "../../vulnerabilities/fingerprint.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { text } from "./session.ts";
@@ -41,7 +42,7 @@ import {
   unknownSweep,
 } from "./vulnerabilitiesBooks.ts";
 import type { UpdateInput } from "./vulnerabilitiesInput.ts";
-import { detail, listing, sweepDetail, sweepLine } from "./vulnerabilitiesFormat.ts";
+import { detail, earlierLines, listing, sweepDetail, sweepLine } from "./vulnerabilitiesFormat.ts";
 import {
   clipped,
   detailFields,
@@ -132,7 +133,12 @@ const bookRows = (books: ReadonlyArray<VulnerabilityBookSummary>, limit: number)
   ];
 };
 
-export const overview = (book: VulnerabilityBook, input: Query, placed?: Placed) => {
+export const overview = (
+  book: VulnerabilityBook,
+  input: Query,
+  placed?: Placed,
+  earlier: ReadonlyArray<EarlierBook> = []
+) => {
   const found = matching(book, input);
   const status = input.status ?? "open";
   const limit = input.limit ?? DEFAULT_LIMIT;
@@ -156,6 +162,7 @@ export const overview = (book: VulnerabilityBook, input: Query, placed?: Placed)
     ...(sweeps.length === 0
       ? [`No Sweep has run in ${where}.`]
       : [`Sweeps, newest first (${book.sweeps.size}):`, ...sweeps.map(sweepLine)]),
+    ...earlierLines(earlier),
     'Next: Open one with vulnerabilities { id: "V-1" }, or a Sweep with { sweep: "S-1" }.',
   ]);
 

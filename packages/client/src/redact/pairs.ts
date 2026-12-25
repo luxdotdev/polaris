@@ -1,6 +1,6 @@
 /** Credentials under a key: `key=value`, `key: value`, headers, YAML blocks and name/value pairs. */
 import { bearerValue } from "./commands.ts";
-import { sensitive, sentryOrgToken, vendorToken } from "./keys.ts";
+import { paddedToken, sensitive, vendorToken } from "./keys.ts";
 import {
   bracketEnd,
   closeOf,
@@ -18,6 +18,7 @@ import {
   lineEnd,
   marker,
   nextIndex,
+  nextLineCredential,
   opaqueCredential,
   openLength,
   pinCredential,
@@ -456,7 +457,12 @@ const partCredential = ({ text, before }: Pair, start: number): Range | undefine
   return value === close ? undefined : credential(text, value, nextIndex(partEnd, text, value));
 };
 
+// Names of a credential or of a plain number: only a value that looks random is hidden.
+const opaqueOnly = /^(?:[\w-]{0,64}[_-])?(?:seed|salt|sas)$/i;
+
 const fieldCredential = (pair: Pair, name: string, start: number): Range | undefined => {
+  if (opaqueOnly.test(name)) return opaqueCredential(pair.text, start);
+
   const part = pair.separator === "=" ? partCredential(pair, start) : undefined;
 
   if (part !== undefined) return part;
@@ -595,13 +601,11 @@ const isHarmless = ({ text, before, offset, separator }: Pair, name: string, sta
   );
 };
 
-// `=` inside a padded Sentry payload can look like a key separator.
+// `=` inside a padded token can look like a key separator.
 const vendorKey = ({ text, label, before }: Pair): Range | undefined => {
-  if (label.startsWith("sntrys_")) {
-    const whole = endOf(sentryOrgToken, text, before);
+  const whole = endOf(paddedToken, text, before);
 
-    if (whole > before) return { start: before, end: whole };
-  }
+  if (whole > before) return { start: before, end: whole };
 
   return vendorToken.test(label) ? { start: before, end: before + label.length } : undefined;
 };
@@ -636,7 +640,7 @@ export const pairCredential = (found: Pair): Range | undefined => {
   if (pathVariable.test(name) && endOf(workingDirectory, text, start) > start) return keyRange;
 
   if (isHarmless(pair, name, start)) return keyRange;
-  const value = pairValue(pair, start);
+  const value = pairValue(pair, start) ?? nextLineCredential(text, start);
 
   if (keyRange === undefined || value === undefined) return value ?? keyRange;
 

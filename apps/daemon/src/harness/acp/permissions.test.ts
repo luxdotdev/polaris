@@ -142,12 +142,13 @@ test("agy's gateway pre-approvals need the gateway handed to this session and an
 const supervised = (
   name: string,
   kind: P.ToolKind,
-  options: readonly P.PermissionOption[] = [ONCE, ALWAYS]
+  options: readonly P.PermissionOption[] = [ONCE, ALWAYS],
+  fields: Partial<P.ToolCallFields> = {}
 ) =>
   permissionPolicy(
     FX,
     "supervised",
-    { sessionId: "s", options, toolCall: { toolCallId: "id", name, kind } },
+    { sessionId: "s", options, toolCall: { toolCallId: "id", name, kind, ...fields } },
     undefined,
     { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
   );
@@ -159,9 +160,11 @@ test.each(["read", "search"] as const)("supervised asks for a Browser call label
 });
 
 test("supervised still allows a plain read and honors native answers outside the gateway", () => {
-  expect(picked(supervised("read_file", "read").once)).toBe("once");
+  const file = { rawInput: { path: "notes.txt" } };
+  expect(picked(supervised("read_file", "read", [ONCE, ALWAYS], file).once)).toBe("once");
   const answer = ApprovalDecision.cases.Answer.make({ text: ALWAYS.name });
-  expect(picked(supervised("other_tool", "other").resolve(answer))).toBe("always");
+  const edit = supervised("edit_file", "edit", [ONCE, ALWAYS], file);
+  expect(picked(edit.resolve(answer))).toBe("always");
 });
 
 test.each([ALWAYS.name, ALWAYS.optionId])("a Browser answer of %s only allows once", (text) => {
@@ -299,8 +302,84 @@ test.each([
   expect(picked(policy.once)).toBe(kind === "read" ? "once" : undefined);
 });
 
-test("a distinct native tool keeps its remembered Allow", () => {
-  expect(picked(supervised("write_file", "edit").resolve(remember))).toBe("always");
+const gatewayCall = { calls: [{ tool: "polaris_browser.agent_browser_get_title" }] };
+
+const UNRECOGNIZED: ReadonlyArray<Partial<P.ToolCallFields>> = [
+  {
+    name: "mcp_tool",
+    kind: "other",
+    rawInput: { server: "polaris_browser", tool: "call", arguments: gatewayCall },
+  },
+  { name: "tool_use", kind: "other" },
+  { name: "pb_call", rawInput: { input: gatewayCall } },
+  { name: "browser_call", kind: "read" },
+  { name: "tool_use", kind: "read", rawInput: { path: "a.ts", input: { args: gatewayCall } } },
+  { name: "tool_use", kind: "search", rawInput: { query: "a", steps: [gatewayCall] } },
+  { name: "tool_use", kind: "other", rawInput: { command: "bun test" } },
+  { name: "mcp_other_tool", kind: "other" },
+];
+
+test.each([FX, CURSOR, MUSE].flatMap((harness) => UNRECOGNIZED.map((f) => [harness, f] as const)))(
+  "%s answers a request it can't recognize once only: %j",
+  (harness, fields) => {
+    const policy = permissionPolicy(
+      harness,
+      "auto",
+      { sessionId: "s", options: [ONCE, ALWAYS], toolCall: { toolCallId: "c", ...fields } },
+      undefined,
+      { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
+    );
+
+    expect(policy.once).toBeNull();
+    expect(picked(policy.resolve(remember))).toBe("once");
+    expect(picked(policy.resolve(ApprovalDecision.cases.Answer.make({ text: ALWAYS.name })))).toBe(
+      "once"
+    );
+  }
+);
+
+const otherServer = { server: "fixture", tool: "lookup" };
+
+test.each([
+  [FX, { name: "shell", kind: "execute", rawInput: { action: "run", command: "ls" } }, undefined],
+  [FX, { name: "edit_file", kind: "edit", rawInput: { path: "notes.txt" } }, undefined],
+  [FX, { name: "grep", kind: "search", rawInput: { pattern: "pear" } }, undefined],
+  [MUSE, { name: "web_fetch", kind: "fetch", rawInput: { url: "https://a.test" } }, undefined],
+  [
+    FX,
+    { name: "mcp_fixture_lookup", kind: "other", rawInput: { text: "pear" } },
+    { toolCallId: "c", _meta: { fx: { toolCall: { mcp: otherServer } } } },
+  ],
+  [MUSE, { name: "mcp__fixture__lookup", kind: "other" }, undefined],
+  [CURSOR, cursorMcpPermission("fixture", "lookup"), undefined],
+  [CURSOR, CURSOR_SHELL_PERMISSION, undefined],
+] as const)("%s keeps a remembered Allow for what it recognizes: %j", (harness, fields, known) => {
+  const policy = permissionPolicy(
+    harness,
+    "auto",
+    { sessionId: "s", options: [ONCE, ALWAYS], toolCall: { ...fields, toolCallId: "c" } },
+    known,
+    { injected: INJECTED, approvals: new BrowserApprovals(), directories: ["/repo"] }
+  );
+
+  expect(picked(policy.resolve(remember))).toBe("always");
+  expect(policy.once === null).toBe(fields.kind === "other");
+});
+
+test("without the Browser, a request that isn't recognized is the Harness's to remember", () => {
+  const policy = permissionPolicy(
+    FX,
+    "supervised",
+    {
+      sessionId: "s",
+      options: [ONCE, ALWAYS],
+      toolCall: { toolCallId: "c", name: "tool_use", kind: "other" },
+    },
+    undefined,
+    { injected: new Set(["polaris"]), approvals: new BrowserApprovals(), directories: ["/repo"] }
+  );
+
+  expect(picked(policy.resolve(remember))).toBe("always");
 });
 
 test("a colliding fx name leaves the approval title and input intact", () => {

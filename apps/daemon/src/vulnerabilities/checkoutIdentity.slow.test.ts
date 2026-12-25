@@ -1,94 +1,17 @@
 import { expect, test } from "bun:test";
-import { chmodSync, copyFileSync, renameSync, statSync, utimesSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import {
-  DomainEvent,
-  Sweep,
-  SweepId,
-  type VulnerabilityDraft,
-  VulnerabilityEvidence,
-  VulnerabilityFeedItem,
-  VulnerabilityLocation,
-  Workspace,
-  Worktree,
-} from "@polaris/protocol";
+import { chmodSync, copyFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { DomainEvent, Sweep, SweepId, VulnerabilityFeedItem } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
 import { worktreeIdFor } from "../engine/decider.ts";
 import { gitText } from "../git/git.ts";
 import { HEAVY_GIT_MS, makeRepo, removeTempDir, tempDir } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { VulnerabilityCommand } from "./commands.ts";
-import { fingerprintsOf } from "./fingerprint.ts";
+import { observeWorktreeIdentity } from "./checkoutIdentity.ts";
+import { recordSample, seedCheckout, sweep } from "./checkoutIdentity.testing.ts";
 import { Vulnerabilities } from "./service.ts";
-import { as, AT, FINDER, finish, fixtureSession, HOME, layerAt, start } from "./service.testing.ts";
+import { FINDER, finish, HOME, layerAt, start } from "./service.testing.ts";
 import { sessionShare } from "./sessionShare.ts";
-
-const seedCheckout = (root: string, cwd: string, head: string) =>
-  EventStore.use((store) =>
-    store.commit({
-      commandId: null,
-      decide: () => {
-        const worktreeId = worktreeIdFor(cwd);
-
-        return Effect.succeed([
-          DomainEvent.cases.WorkspaceRegistered.make({
-            workspace: new Workspace({
-              id: HOME,
-              path: root,
-              name: "Repo",
-              isGitRepo: true,
-              worktreeRoot: dirname(cwd),
-              hidden: false,
-              registeredAt: AT,
-            }),
-          }),
-          DomainEvent.cases.WorktreeDetected.make({
-            worktree: new Worktree({
-              id: worktreeId,
-              workspaceId: HOME,
-              path: cwd,
-              branch: "feature",
-              head,
-              createdBySessionId: null,
-              isMain: false,
-            }),
-          }),
-          DomainEvent.cases.SessionCreated.make({
-            session: fixtureSession(FINDER, HOME, "claude", null, {
-              cwd: join(cwd, "src"),
-              worktreeId: null,
-            }),
-          }),
-        ]);
-      },
-    })
-  );
-
-const draft: VulnerabilityDraft = {
-  title: "Incorrect heading in generated sample",
-  severity: "high",
-  locations: [
-    VulnerabilityLocation.cases.Code.make({ path: "src/example.txt", lines: { start: 1, end: 1 } }),
-  ],
-  description: "The sample caption does not match its heading.",
-  attackScenario: "This fixture only contains sample text.",
-  suggestedFix: null,
-  evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
-  cwe: null,
-};
-
-const recordSample = () =>
-  as(
-    FINDER,
-    VulnerabilityCommand.Record({ draft, fingerprints: fingerprintsOf(draft, null), known: null })
-  );
-
-const sweep = Effect.gen(function* () {
-  yield* start(FINDER);
-  yield* recordSample();
-
-  return yield* finish(FINDER);
-});
 
 test(
   "a manually replaced Git Worktree at the same path, branch and HEAD starts a fresh book",
@@ -253,8 +176,13 @@ const beforeV549 = async (cwd: string) => {
   return `gitdir:${basename(admin)}:${mtimeNs}`;
 };
 
+/** The identity Sweeps were stamped with before ENG-1806: git's directory alone. */
+const beforeTree = (cwd: string) =>
+  `admin:${observeWorktreeIdentity(cwd)!.identity.split("admin:")[1]}`;
+
 test.each([
   ["without an identity", undefined],
+  ["with git's directory alone in its identity", beforeTree],
   // The .git file's device, inode and creation time, as Sweeps before ENG-1764 were stamped.
   ["with a former identity", () => "16777231:757423998:1796784016948964869"],
   ["with commondir's time in its identity", beforeV549],
@@ -326,7 +254,14 @@ test.each([
         expect([...(await show()).sweeps.keys()]).toEqual([sweepId]);
       }
 
-      await gitText(root, ["worktree", "remove", cwd]);
+      const admin = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
+      renameSync(admin, `${admin}-moved`);
+      writeFileSync(join(cwd, ".git"), `gitdir: ${admin}-moved\n`);
+
+      // Windows dates a Worktree by commondir alone, which the step above left as it was.
+      expect([...(await show()).sweeps.keys()]).toEqual([sweepId]);
+
+      await gitText(root, ["worktree", "remove", "--force", cwd]);
       await gitText(root, ["worktree", "add", cwd, "feature"]);
 
       expect([...(await show()).sweeps.keys()]).toEqual([]);
