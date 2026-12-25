@@ -18,6 +18,9 @@ test.each([
   ["WITH activity AS (SELECT 1 FROM orders) SELECT 1 FROM activity", ["orders"]],
   ["SELECT 'from pg_class' FROM orders -- from pg_type", ["orders"]],
   ["SELECT extract(year FROM placed) FROM orders", ["orders"]],
+  // A window's name hides no relation, and a variable after INTO isn't one.
+  ["SELECT 1 FROM orders WINDOW w AS (ORDER BY 1), orders AS (ORDER BY 2)", ["orders"]],
+  ["BEGIN SELECT id, total FROM orders INTO x, activity; END", ["orders"]],
 ])("the relations a function's text reads: %s", (body, expected) => {
   expect(readBy(body)).toEqual(expected);
 });

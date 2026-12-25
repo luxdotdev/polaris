@@ -274,6 +274,15 @@ credential to it. Statements over tables without credential columns are unaffect
   aliases, `*` and variables that share a column's name, and a wrong guess shows a credential. The cost is that a
   function reading only listed columns of such a table is hidden too. Functions over tables listed in full are
   unaffected. A call in a body that is neither listed nor one of MySQL's own functions refuses the read (V-560).
+- A call counts the same in every clause of a SELECT (ENG-1835). A FROM clause ends at any clause that may follow it in the
+  dialect, WINDOW, QUALIFY and INTO included; a word that a later MySQL reserves ends it only from that version, because
+  before it the word may be an alias. An index hint or a partition list is part of the FROM clause and names no table.
+  Inside a FROM clause only a name after a derived table's bracket is an alias with columns; any other is a call.
+- A name counts as one of MySQL's own only when no stored function of that name could answer the call (ENG-1835). That
+  depends on the version (MySQL 9 no longer has SHA and MD5 built in), so the connection reads the version with its SQL
+  mode, and an unknown version knows only what all of 8.0.11 to 9.7 share. For some names, such as COUNT, it also takes
+  the bracket right after the name, or IGNORE_SPACE. An opt-in test asks a real server about every listed name.
+  MariaDB isn't covered: Polaris can't read from it, as it has no `max_execution_time`.
 - Only agents' reads are redacted this way; the user's own Data reads show what the database returns.
 
 ### Errors (V-525)

@@ -46,6 +46,15 @@ export const foldMysql = (name: string) => name.toLowerCase().replaceAll("i\u030
 
 export const mysqlSystemSchema = (schema: string) => SYSTEM.has(foldMysql(schema));
 
+/** `8.0.46-0ubuntu1` as 80046, to compare. */
+export const mysqlVersion = (text: string) => {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(text);
+
+  return parts === null
+    ? undefined
+    : Number(parts[1]) * 10_000 + Number(parts[2]) * 100 + Number(parts[3]);
+};
+
 export function mysqlCatalogColumns(schema: string, table: string) {
   const name = table.toLowerCase();
 

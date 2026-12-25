@@ -181,7 +181,7 @@ enough, even to read a listed column. `information_schema.COLUMNS` leaves out a 
 without a word, so `partialTables.ts` compares it with `SHOW CREATE TABLE`, which names them all or is refused; it is
 asked once per table, only for tables a function's body reads or a view's own text leaves in doubt. A body is split
 in the SQL mode it was created in (`"vault"` is a name under ANSI_QUOTES), a CTE hides a table of its name only where
-it is in scope (`tableRefs.ts`), and a call that is neither listed nor built in (`storedCalls.ts`, MySQL 8.4's names)
+it is in scope (`tableRefs.ts`), and a call that is neither listed nor built into the server's version (`storedCalls.ts`)
 hides the result.
 
 An agent never reads a database's error as sent, since it can quote a row (V-525, ADR 0091, "Errors").
