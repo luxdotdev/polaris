@@ -262,6 +262,8 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("encoded logins in a path", (n) => `https://x/${repeated("a%3A%2F%2Fb")(n)}`),
   linearCase("JSON names in a query", (n) => `https://x/?a=${repeated("{%22name%22:%22b%22,")(n)}`),
   linearCase("escaped JSON keys in a query", (n) => `https://x/?a={${repeated("%5Cu0070")(n)}`),
+  linearCase("backslashes in a query's JSON", (n) => `https://x/?a={${repeated("%5C")(n)}`),
+  linearCase("quoted values with a URL in them", repeated(`https://h/?a='https://h/?b="c" `)),
   linearCase("commas before encoded pairs", (n) => `https://x/${repeated(",a%3Db")(n)}`),
   linearCase("schemes without slashes", repeated("ssh:redis:")),
   linearCase("passwords with colons", (n) => `connect bob:${repeated("a:")(n)}`),

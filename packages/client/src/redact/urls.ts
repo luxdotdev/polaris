@@ -29,7 +29,7 @@ const nextLogin = String.raw`[a-z][a-z0-9+.-]{0,32}:\/\/[^\s/?#@:"'<>\\,;|)]{0,2
 const urlStart = String.raw`(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/(?:${urlLogin})?`;
 
 // `?password='x'`: a quote after `=` opens a value, unless what closes a string or an attribute follows.
-const quotedPart = String.raw`(?<==)(?:'(?![\s+),;:\]}<>.\\]|$)[^'\r\n]{1,1024}'?|"(?![\s+),;:\]}<>.\\]|$)[^"\r\n]{1,1024}"?)`;
+const quotedPart = String.raw`(?<==)(?:'(?![\s+),;:\]}<>.\\]|$)[^'\r\n]+'?|"(?![\s+),;:\]}<>.\\]|$)[^"\r\n]+"?)`;
 
 // The URL up to a first quoted value, and the rest.
 const urlPattern = new RegExp(
@@ -122,7 +122,7 @@ const slashLogin = new RegExp(
 const firstSlashLogin = new RegExp(`^${slashLogin.source}`, "i");
 
 // `\u0070assword` in JSON is `password`.
-const jsonEscape = /\\+u([0-9a-f]{4})/gi;
+const jsonEscape = /(?<!\\)\\+u([0-9a-f]{4})/gi;
 
 // A key of a JSON object, before its value: `{"password":`, `{\"password\":` or `,password:`.
 const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:\s{0,16}/g;
@@ -407,6 +407,13 @@ export const withoutEmptyValue = (safe: string): string =>
 
 const BASE = "https://x/";
 
+// A quoted value under any other name: a secret by itself, or text that may hold a URL.
+const scrubOther = (quoted: string): string => {
+  const inner = quoted.slice(1, quoted.at(-1) === quoted[0] ? -1 : undefined);
+
+  return secretValue(inner) ? marker : redactUrls(quoted);
+};
+
 // The rest holds quoted values and what is between them: a value goes whole when its name is secret.
 const scrubQuoted = (_: string, url: string, rest: string): string => {
   const safe = [scrubUrl(url).replace(entityValue, "")];
@@ -422,7 +429,7 @@ const scrubQuoted = (_: string, url: string, rest: string): string => {
     const after = parts[index + 1] ?? "";
 
     if (secret) safe.push(withoutEmptyValue(safe.pop() ?? ""), marker);
-    else safe.push(parts[index] ?? "");
+    else safe.push(scrubOther(parts[index] ?? ""));
     before = BASE + after;
     safe.push(scrubUrl(before).replace(entityValue, "").slice(BASE.length));
   }

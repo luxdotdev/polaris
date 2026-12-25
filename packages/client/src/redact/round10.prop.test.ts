@@ -336,3 +336,14 @@ test("a value that another rule finds in a login, or a token that is its user, g
   expect(redactText("bob:<password>@h:22/hunter2")).not.toContain("hunter2");
   expect(redactText("sqlplus -R 3 scott/--password hunter2")).not.toContain("hunter2");
 });
+
+test.each([
+  ["https://h/?next='https://bob:hunter2@h/'&b=1", "https://h/?next=[redacted]&b=1"],
+  ["https://h/?q='https://h/?token=hunter2'", "https://h/?q=[redacted]"],
+  ["https://h/?q='see https://bob:hunter2@h/", "https://h/?q=[redacted]"],
+  [`https://h/?q='${"x".repeat(2000)} https://bob:hunter2@h/'`, "https://h/?q=[redacted]"],
+  ["https://h/?q='a b'&password='hunter2'", "https://h/?q='a b'&password=[redacted]"],
+])("redactUrls reads a quoted value under any name: %s", (text, expected) => {
+  expect(redactUrls(text)).toBe(expected);
+  expect(redactText(text)).not.toContain("hunter2");
+});
