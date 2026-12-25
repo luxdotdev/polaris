@@ -307,7 +307,7 @@ export default test<Act, undefined, { connection: typeof connectionHost }>({
     assert(
       !s.away || s.state !== "offline" || s.leftOffline,
       "a-failure-while-away-is-not-offline",
-      "went Offline in the background"
+      "gave up in the background"
     );
     assert(s.inFlight <= 1, "one-attempt-at-a-time", `${s.inFlight} attempts in flight`);
     assert(s.liveEnded === 0, "a-live-connection-is-kept", `${s.liveEnded} live ones ended`);
@@ -315,7 +315,7 @@ export default test<Act, undefined, { connection: typeof connectionHost }>({
     assert(
       s.state !== "offline" || s.frontFor >= OFFLINE_AFTER_MS,
       "time-away-is-not-failing-time",
-      `Offline ${s.frontFor} ms after coming to the front`
+      `gave up ${s.frontFor} ms after coming to the front`
     );
 
     if (s.state === "connected") return;
