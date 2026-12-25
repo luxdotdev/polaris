@@ -6,9 +6,8 @@ import { expect } from "bun:test";
 import { gen, type InferGenRecord, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { pbtRuns, pbtTimeout } from "../../verification/pbt.ts";
+import { ACTS, acts, adding, PATHS, runsCommand, toolAdds } from "./steps.testing.ts";
 import { SharedCheckout, type SharedSession, TEAMMATE } from "./testing.ts";
-
-const PATHS = ["a.md", "b.md", "c.md"] as const;
 
 const RUNS = pbtRuns(20);
 
@@ -30,7 +29,7 @@ const theirs = gen.record({
 const stepOf = {
   /** Null: the outside session does nothing in this step. */
   theirs: gen.oneOf(gen.constant(null), theirs),
-  mine: gen.constantFrom("nothing", "tool", "write", "move", "blind move", "remove"),
+  mine: gen.constantFrom(...ACTS),
   path,
   to: path,
   /** The outside session writes while this one's command runs, before it does its own part. */
@@ -44,23 +43,6 @@ const script = gen.record({
   /** Its Turn has ended, and every item is recorded, when the diff is read. */
   ended: gen.bool(),
 });
-
-/** One session's line, added below the first one of a file, or as a new file. */
-const adding = (checkout: SharedCheckout, at: string, line: string) => {
-  if (!checkout.has(at)) return line;
-  const [first = "", ...rest] = checkout.read(at).split("\n");
-
-  return `${first}\n${line}${rest.join("\n")}`;
-};
-
-const toolAdds = async (session: SharedSession, at: string, line: string) => {
-  const { checkout } = session;
-
-  if (!checkout.has(at)) return session.create(at, line);
-  const first = `${checkout.read(at).split("\n")[0]}\n`;
-
-  return session.edit(at, { from: first, to: `${first}${line}` });
-};
 
 /** One step in which the outside session makes `b.md`, and this one does `mine`. */
 const making = (how: "tool" | "command", mine: Step["mine"], during = false): Step => ({
@@ -103,29 +85,12 @@ class Play {
     this.known = true;
   }
 
-  async step({ theirs: written, mine, path: at, to, during }: Step) {
-    const { checkout } = this;
+  async step({ theirs: written, during, ...act }: Step) {
     const others = async () => (written === null ? undefined : this.write(written));
-    const inCommand = during && (mine === "write" || mine === "move" || mine === "remove");
+    const inCommand = during && runsCommand(act.mine);
 
     if (!inCommand) await others();
-    const line = `mine ${this.count++}\n`;
-    const movable = () => checkout.has(at) && at !== to;
-
-    const act = () => {
-      if (mine === "write") checkout.write(at, adding(checkout, at, line));
-      else if (mine === "remove" && checkout.has(at)) checkout.remove(at);
-      else if (mine === "move" && movable()) checkout.move(at, to);
-    };
-
-    if (mine === "tool") await toolAdds(this.mine, at, line);
-    else if (mine === "blind move")
-      await this.mine.blindCommand(() => (movable() ? checkout.move(at, to) : undefined));
-    else if (mine !== "nothing")
-      await this.mine.command(async () => {
-        if (inCommand) await others();
-        act();
-      });
+    await acts(this.mine, act, `mine ${this.count++}\n`, inCommand ? others : null);
   }
 
   async end() {

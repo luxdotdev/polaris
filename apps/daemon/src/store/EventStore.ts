@@ -69,7 +69,7 @@ import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
 import { storeRead } from "./errors.ts";
-import type { TurnsNaming, TurnsUpTo } from "./naming.ts";
+import type { LastItems, TurnsNaming, TurnsUpTo } from "./naming.ts";
 import { commandReceipts, type Receipt, reservedReceiptNamespace } from "./receipts.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import type { TurnCreditReads } from "./turnCredits.ts";
@@ -220,6 +220,8 @@ export class EventStore extends Context.Service<
     ) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
     /** The Turns with a command, or a file tool's change, that may name one of `paths`; Subagents' too. */
     readonly turnsNaming: TurnsNaming;
+    /** Where each Turn's items end, Subagents' too: what was read of them holds while it's the same. */
+    readonly lastItems: LastItems;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
     /** Loaded on first use: only a Host that has had a Share reads them. */
@@ -473,6 +475,11 @@ export class EventStore extends Context.Service<
           Effect.flatMap(
             Effect.promise(() => import("./naming.ts")),
             ({ turnsNaming }) => turnsNaming(sql, options)
+          ),
+        lastItems: (options) =>
+          Effect.flatMap(
+            Effect.promise(() => import("./naming.ts")),
+            ({ lastItems }) => lastItems(sql, options)
           ),
         review: reviewReads(sql),
         credits: Effect.promise(async () => (await import("./turnCredits.ts")).creditReads(sql)),

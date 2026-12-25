@@ -8,7 +8,9 @@ import {
   claimedByOthers,
   claimsOn,
   type Evidence,
+  isCommand,
   known,
+  meet,
   nameOnly,
   setOf,
   Verdict,
@@ -86,6 +88,22 @@ const unknownFrom = ({ others }: Evidence): number =>
     ])
   );
 
+/**
+ * What this session's commands changed while they also changed a file that another did, by name
+ * alone: one may have moved the other's text there, and put its own where that was.
+ */
+const besides = ({ mine }: Evidence, taken: ReadonlyArray<Claim>): ReadonlyArray<Claim> => {
+  const commands = taken.filter(isCommand);
+
+  return [...mine.claims.values()]
+    .flat()
+    .filter(
+      (claim) =>
+        isCommand(claim) &&
+        commands.some(({ at }) => at === undefined || claim.at === undefined || meet(at, claim.at))
+    );
+};
+
 /** The text of others' that isn't where they put it, and whether any may be missing. */
 const movedText = (evidence: Evidence, left: Left, diffs: Diffs) => {
   const gone = goneClaims(evidence, left);
@@ -96,8 +114,11 @@ const movedText = (evidence: Evidence, left: Left, diffs: Diffs) => {
     claimsOn(evidence.mine, path).filter((claim) => !isEdit(claim))
   );
 
+  const beside = besides(evidence, taken);
+
   const lines = [
     ...known(gone),
+    ...known(beside).map(({ added }): LineEdit => ({ removed: [], added })),
     ...goneLines(evidence, left, diffs),
     ...known(taken).map(({ removed }): LineEdit => ({ removed: [], added: removed })),
   ];
@@ -105,7 +126,7 @@ const movedText = (evidence: Evidence, left: Left, diffs: Diffs) => {
   return {
     lines,
     any: gone.length + lines.length + named.length > 0,
-    unread: nameOnly(gone) || nameOnly(taken),
+    unread: nameOnly(gone) || nameOnly(taken) || nameOnly(beside),
   };
 };
 

@@ -80,6 +80,21 @@ export const WRITTEN_WHERE = `CASE
   WHEN data GLOB '{"_tag":"FileChange"*' THEN data
   ELSE '' END`;
 
+/** The sequence of each Turn's latest item, a Subagent's too; a Turn with none isn't in it. */
+export const lastItems = (
+  sql: SqlClient,
+  { turnIds, upTo }: TurnsUpTo
+): Effect.Effect<ReadonlyMap<TurnId, number>, ServiceError> =>
+  Effect.gen(function* () {
+    if (turnIds.length === 0) return new Map<TurnId, number>();
+
+    const rows = yield* sql<{ turn_id: string; last: number }>`
+      SELECT turn_id, MAX(sequence) AS last FROM turn_items
+      WHERE turn_id IN ${sql.in(turnIds)} AND sequence <= ${upTo} GROUP BY turn_id`;
+
+    return new Map(rows.map((row) => [TurnId.make(row.turn_id), row.last]));
+  }).pipe(storeRead("read each Turn's latest item", "EventStore.lastItems"));
+
 /** The Turns with an item that may name one of `paths` (`EventStore.turnsNaming`). */
 export const turnsNaming = (
   sql: SqlClient,
@@ -112,3 +127,5 @@ export const turnsNaming = (
 export type TurnsNaming = (
   options: Parameters<typeof turnsNaming>[1]
 ) => ReturnType<typeof turnsNaming>;
+
+export type LastItems = (options: TurnsUpTo) => ReturnType<typeof lastItems>;
