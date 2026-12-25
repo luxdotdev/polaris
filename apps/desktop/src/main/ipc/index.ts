@@ -3,6 +3,8 @@
  * subscriptions per window. Only frames loaded from the app's own origin may
  * call in.
  */
+import { browserHandlers, limitOf } from "../browser/index.ts";
+import { mayRequest } from "../browser/limit.ts";
 import { MediaTokens, MEDIA_SCHEME } from "../media.ts";
 import { protocol } from "electron";
 import { keybindingRecording } from "./keybindingRecording.ts";
@@ -50,12 +52,26 @@ const rejected = (message: string): Result<never> => ({
 const senderTrusted = (frame: WebFrameMain | null, trusted: IpcInput["trusted"]) =>
   frame !== null && trusted(frame.url);
 
+interface Sent {
+  readonly sender: WebContents;
+  readonly senderFrame: WebFrameMain | null;
+}
+
 export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: IpcInput) => {
+  /** The main window: a popped-out Browser's reaches its own session's `browser.*` and no more. */
+  const fromMain = ({ sender, senderFrame }: Sent) =>
+    senderTrusted(senderFrame, trusted) && limitOf(sender) === null;
+
   const recording = keybindingRecording(trusted);
 
-  ipcMain.handle(CHANNELS.keybindingRecording, (event, active) => recording(event, active));
+  ipcMain.handle(
+    CHANNELS.keybindingRecording,
+    (event, active) => fromMain(event) && recording(event, active)
+  );
 
   const handlers = requestHandlers(context);
+  const popoutHandlers = { ...handlers, ...browserHandlers(context.browser, "window") };
+
   const windows = new Map<number, WindowSubscriptions>();
   const media = new MediaTokens();
   protocol.handle(MEDIA_SCHEME, (request) => media.respond(request));
@@ -129,14 +145,14 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
   };
 
   ipcMain.on(CHANNELS.predictionOutcome, (event, message) => {
-    if (!senderTrusted(event.senderFrame, trusted)) return;
+    if (!fromMain(event)) return;
     Option.map(
       Schema.decodeUnknownOption(PredictionNotifications["prediction.outcome"])(message),
       (record) => context.predictionOutcomes?.record(record)
     );
   });
   ipcMain.on(CHANNELS.predictionKeystrokes, (event, message) => {
-    if (!senderTrusted(event.senderFrame, trusted)) return;
+    if (!fromMain(event)) return;
     Option.map(
       Schema.decodeUnknownOption(PredictionNotifications["prediction.keystrokes"])(message),
       (record) => context.predictionOutcomes?.keystrokes(record)
@@ -151,6 +167,7 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
         runtime,
         prediction: context.predictionBridge,
         browser: context.browser,
+        limit: limitOf(sender),
         target: {
           isDestroyed: () => sender.isDestroyed(),
           send: (channel, entries) => sender.send(channel, entries),
@@ -172,16 +189,28 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
     return subs;
   };
 
+  /** Which handlers answer this sender's `method`; a popped-out window's are its own. */
+  const handlersFor = (sender: WebContents, method: string) => {
+    if (limitOf(sender) !== null) return popoutHandlers;
+
+    return method.startsWith("media.") ? handlersOf(sender) : handlers;
+  };
+
   ipcMain.handle(CHANNELS.request, async (event, message): Promise<Result<unknown>> => {
     if (!senderTrusted(event.senderFrame, trusted)) return rejected("untrusted sender");
 
+    const limit = limitOf(event.sender);
+
     const exit = await runtime.runPromiseExit(
       Effect.flatMap(decodeRequest(message), ({ method, input, trace }) => {
+        if (limit !== null && !mayRequest(limit, { method, input }))
+          return Effect.fail<IpcError>({
+            code: "Forbidden",
+            message: `this window can't ask for "${method}"`,
+          });
+
         const run = isRequestMethod(method)
-          ? requestRunner(
-              method.startsWith("media.") ? handlersOf(event.sender) : handlers,
-              method
-            )(input)
+          ? requestRunner(handlersFor(event.sender, method), method)(input)
           : Effect.fail<IpcError>({ code: "UnknownMethod", message: `no method "${method}"` });
 
         return selfTraces === undefined ? run : selfTraces.withRendererTrace(trace, method, run);
@@ -201,12 +230,12 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
   });
 
   ipcMain.on(CHANNELS.selfSpans, (event, message) => {
-    if (!senderTrusted(event.senderFrame, trusted)) return;
+    if (!fromMain(event)) return;
     Option.map(decodeRendererSpans(message), (spans) => selfTraces?.ingestRenderer(spans));
   });
 
   ipcMain.on(CHANNELS.crash, (event, message) => {
-    if (!senderTrusted(event.senderFrame, trusted)) return;
+    if (!fromMain(event)) return;
     Option.map(decodeRendererCrash(message), (report) => crashes?.(report));
   });
 

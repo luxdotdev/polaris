@@ -711,6 +711,8 @@ export type AppEvent =
   | { readonly kind: "proof"; readonly hostKey: string }
   /** The menu bar star or a notification: open a waiting session, or answer it. */
   | ({ readonly kind: "needs-you" } & NeedsYouAction)
+  /** An element picked in a popped-out Browser: attach it to that session's next message. */
+  | ({ readonly kind: "browser-picked" } & import("./browserContract.ts").BrowserPicked)
   /** Main decided an agent's `notify` banner: shown, held while you were in that session, or off. */
   | {
       readonly kind: "agent-banner";

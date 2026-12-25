@@ -5,7 +5,9 @@
 import { Cause, Effect, Exit, Fiber, Option, Schema, Stream } from "effect";
 import { EditPredictionInput, PredictionCompletionInput } from "../../shared/predictionContract.ts";
 import type { PredictionBridge } from "../prediction/bridge.ts";
-import type { Registry as Browsers } from "../browser/registry.ts";
+import type { BrowserAt } from "../../shared/browserContract.ts";
+import type { Browsers } from "../browser/index.ts";
+import { maySubscribe } from "../browser/limit.ts";
 import { CHANNELS, type BatchEntry, type IpcError } from "../../shared/api.ts";
 import type { ClientRuntime } from "../hosts.ts";
 import { newBatcher } from "./batcher.ts";
@@ -26,6 +28,8 @@ export interface WindowSubscriptions {
 export interface WindowSubscriptionsInput {
   readonly prediction?: PredictionBridge | undefined;
   readonly browser?: Browsers | undefined;
+  /** The session a popped-out Browser's window is limited to (ADR 0170); none for the main one. */
+  readonly limit?: BrowserAt | null;
   readonly runtime: ClientRuntime;
   readonly target: WindowTarget;
 }
@@ -43,6 +47,7 @@ const endError = (exit: Exit.Exit<void, IpcError>): IpcError | null =>
 export const windowSubscriptions = ({
   prediction,
   browser,
+  limit = null,
   runtime,
   target,
 }: WindowSubscriptionsInput): WindowSubscriptions => {
@@ -64,6 +69,12 @@ export const windowSubscriptions = ({
       return;
     }
 
+    if (limit !== null && !maySubscribe(limit, { kind, input })) {
+      batcher.end(id, { code: "Forbidden", message: `this window can't open "${kind}"` });
+
+      return;
+    }
+
     if (kind === "prediction.complete" || kind === "prediction.edit")
       Option.map(
         Schema.decodeUnknownOption(
@@ -81,7 +92,8 @@ export const windowSubscriptions = ({
       feedOpener(
         kind,
         prediction,
-        browser
+        browser,
+        limit
       )(input).pipe(Stream.runForEach((item) => Effect.sync(() => batcher.push(id, item))))
     );
 

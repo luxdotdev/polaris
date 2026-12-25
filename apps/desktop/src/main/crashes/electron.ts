@@ -1,7 +1,7 @@
 /** The crash prompt in the running app (ADR 0150, ENG-1674): its state file, consent and windows. */
-import { app, BrowserWindow } from "electron";
-import { type AppEvent, CHANNELS } from "../../shared/api.ts";
+import { app } from "electron";
 import type { RendererCrash } from "../../shared/crash.ts";
+import { broadcast } from "../appWindows.ts";
 import { LOCAL_HOST_KEY } from "../hosts.ts";
 import type { Settings } from "../settings.ts";
 import { clientConsent, clientTelemetryBuild, clientTelemetryEnv } from "../telemetry/consent.ts";
@@ -32,11 +32,7 @@ export const startCrashPrompts = (settings: () => Settings, dev: boolean): AppCr
 
       return sendsCrashReports(consent);
     },
-    show: (prompt) => {
-      const event: AppEvent = { kind: "crash-prompt", prompt };
-
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
-    },
+    show: (prompt) => broadcast({ kind: "crash-prompt", prompt }),
   });
 
   const signatures = createCrashSignatures(app.getPath("logs"));

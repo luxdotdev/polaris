@@ -335,6 +335,14 @@ Codex ran the agent parts against this Mac's Host (`--local-socket`, a branch Da
 and passed. A fresh Daemon's first session can start without Browser tools while agent-browser
 installs ("later sessions get the Browser"); start the check after it has installed.
 
+### A Browser in its own window
+
+`node apps/desktop/scripts/browserPopoutCheck.ts <out dir>` drives the built app, hidden, with two
+local pages (ENG-1840, ADR 0170): form text, scroll and an attached CDP client survive popping out
+and bringing back with no load; two sessions' Browsers show at once; the window's other requests
+are refused; closing it and crashing it bring the Browser back; and the app quits with one out. It
+prints the memory popping out costs and saves dark and light screenshots to `<out dir>`.
+
 ## Known gaps
 
 - Install progress is per step (checking, copying and checking the SHA-256), not per byte; the client reports no byte progress.

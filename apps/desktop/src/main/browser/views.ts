@@ -1,6 +1,7 @@
 /**
  * The Electron side of Browser tabs: one sandboxed WebContentsView per tab in its Workspace's
- * persistent partition, laid over the window where the renderer's Browser area is. Every
+ * persistent partition, laid over its window where the renderer's Browser area is: the main
+ * window, or the session's own once popped out (ADR 0170), moved live between them. Every
  * navigation, redirect and popup passes `allowedUrl`; a popup becomes a tab in the same session.
  */
 import type { WorkspaceId } from "@polaris/protocol";
@@ -11,15 +12,16 @@ import { tabRouting } from "./routing.ts";
 import { allowedFrameUrl, allowedUrl, isHostAddress } from "./navigation.ts";
 import { distrustInSession } from "../tls/distrust.ts";
 import { cancelPickIn, pickIn } from "./pick/index.ts";
-import type { TabChange, ViewHost } from "./registry.ts";
+import type { TabChange, ViewHome, ViewHost } from "./registry.ts";
+import type { KeyPress } from "./windowKeys.ts";
 
 /** The Workspace's partition: its logins and cookies, shared by its sessions' Browsers. */
 export const browserPartition = (hostKey: string, workspaceId: string) =>
   `persist:polaris-browser-${hostKey}-${workspaceId}`;
 
 export interface ViewsDeps {
-  /** The window the Browser shows in. */
-  readonly window: () => BrowserWindow | null;
+  /** The main window (null), or a popped-out session's; null when there is none. */
+  readonly window: (home: ViewHome) => BrowserWindow | null;
   /**
    * Sets up a partition (Host addresses through the Host); every load waits on it. Shares a
    * setup in flight or done, and retries one that failed.
@@ -32,6 +34,8 @@ export interface ViewsDeps {
   readonly onChange: (tabId: BrowserTabId, change: Partial<TabChange>) => void;
   /** The page asked for a new window at an allowed URL. */
   readonly onPopup: (from: BrowserTabId, url: string) => void;
+  /** A key pressed in the page; true when its window took it, so the page never sees it. */
+  readonly onKey: (tabId: BrowserTabId, press: KeyPress) => boolean;
 }
 
 const history = (contents: WebContents) => ({
@@ -65,6 +69,9 @@ const follow = (tabId: BrowserTabId, contents: WebContents, deps: ViewsDeps) => 
   contents.on("will-frame-navigate", (event) => {
     if (!allowedFrameUrl(event.url, event.isMainFrame)) event.preventDefault();
   });
+  contents.on("before-input-event", (event, input) => {
+    if (deps.onKey(tabId, input)) event.preventDefault();
+  });
   contents.setWindowOpenHandler(({ url }) => {
     if (allowedUrl(url)) deps.onPopup(tabId, url);
 
@@ -74,6 +81,8 @@ const follow = (tabId: BrowserTabId, contents: WebContents, deps: ViewsDeps) => 
 
 export const electronViews = (deps: ViewsDeps) => {
   const views = new Map<BrowserTabId, WebContentsView>();
+  /** The window each view is attached to, so a view is only ever in one. */
+  const attached = new Map<BrowserTabId, BrowserWindow>();
   /** Tabs in pick mode, and how to end it. */
   const picking = new Map<BrowserTabId, () => void>();
   const places = new Map<BrowserTabId, { hostKey: string; workspaceId: WorkspaceId }>();
@@ -96,10 +105,23 @@ export const electronViews = (deps: ViewsDeps) => {
     return partition;
   };
 
-  const onWindow = (view: WebContentsView) => {
-    const win = deps.window();
+  const detach = (tabId: BrowserTabId, view: WebContentsView) => {
+    const win = attached.get(tabId);
 
-    if (win !== null && !win.isDestroyed()) win.contentView.addChildView(view);
+    attached.delete(tabId);
+
+    if (win !== undefined && !win.isDestroyed()) win.contentView.removeChildView(view);
+  };
+
+  const attach = (tabId: BrowserTabId, view: WebContentsView, home: ViewHome) => {
+    const win = deps.window(home);
+
+    if (attached.get(tabId) !== win) detach(tabId, view);
+
+    if (win === null || win.isDestroyed()) return;
+    // Adding a view its window already holds raises it above the others.
+    win.contentView.addChildView(view);
+    attached.set(tabId, win);
   };
 
   const withView = (tabId: BrowserTabId, use: (view: WebContentsView) => void) => {
@@ -196,7 +218,7 @@ export const electronViews = (deps: ViewsDeps) => {
   };
 
   const host: ViewHost = {
-    create: (tab: BrowserTab, place) => {
+    create: (tab: BrowserTab, place, home) => {
       const partition = partitionOf(place.hostKey, place.workspaceId);
 
       const view = new WebContentsView({
@@ -213,7 +235,7 @@ export const electronViews = (deps: ViewsDeps) => {
       view.setVisible(false);
       views.set(tab.tabId, view);
       follow(tab.tabId, view.webContents, deps);
-      onWindow(view);
+      attach(tab.tabId, view, home);
       places.set(tab.tabId, place);
       load(tab.tabId, tab.url);
     },
@@ -245,35 +267,38 @@ export const electronViews = (deps: ViewsDeps) => {
       endPick(tabId);
       withView(tabId, (view) => cancelPickIn(view.webContents));
     },
-    show: (tabId, bounds) => {
-      for (const [id, view] of views) {
-        if (id === tabId) continue;
-
-        view.setVisible(false);
-        endPick(id);
-      }
-
+    move: (tabId, home) =>
       withView(tabId, (view) => {
-        // Re-adding raises it above anything added since.
-        onWindow(view);
-        view.setBounds(bounds);
-        view.setVisible(bounds.width > 0 && bounds.height > 0);
-      });
-    },
-    hideAll: () => {
-      for (const view of views.values()) view.setVisible(false);
+        // Hidden until its new window lays it out, or it would flash at the old one's bounds.
+        view.setVisible(false);
+        attach(tabId, view, home);
+      }),
+    show: (tabs) => {
+      for (const [tabId, view] of views) {
+        const bounds = tabs.get(tabId);
 
-      for (const end of picking.values()) end();
+        if (bounds === undefined) {
+          view.setVisible(false);
+          endPick(tabId);
+          continue;
+        }
+
+        withView(tabId, () => {
+          view.setBounds(bounds);
+          view.setVisible(bounds.width > 0 && bounds.height > 0);
+        });
+      }
     },
     destroy: (tabId) => {
       endPick(tabId);
 
       withView(tabId, (view) => {
         view.setVisible(false);
-        deps.window()?.contentView.removeChildView(view);
+        detach(tabId, view);
         view.webContents.close();
       });
       views.delete(tabId);
+      attached.delete(tabId);
       places.delete(tabId);
       loads.forget(tabId);
       routing.forget(tabId);

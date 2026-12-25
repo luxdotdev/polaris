@@ -12,7 +12,7 @@ import { UpgradeStatusPublisher } from "../features/machines/updates/UpgradeStat
 import { LinkedPullsPublisher } from "../features/accept/index.ts";
 // The feeds module, not the feature index: the index pulls in the slots that this file renders.
 import { ConstellationFeeds } from "../features/constellation/feeds.tsx";
-import { BrowserForget, BrowserWorking } from "../features/browser/index.ts";
+import { BrowserForget, BrowserPopouts, BrowserWorking } from "../features/browser/index.ts";
 import { NeedsYouPublisher } from "../features/needs-you/index.ts";
 import { ScheduleAlertToasts } from "../features/schedule/index.ts";
 import { BackgroundFailureToasts } from "../features/session/index.ts";
@@ -73,6 +73,7 @@ export const App = ({ value, onboarding = settled }: AppProps) => (
                 <>
                   <BrowserForget />
                   <BrowserWorking />
+                  <BrowserPopouts />
                 </>
               ) : null}
               {hasClientCapability("machines") ? <UpgradeStatusPublisher /> : null}

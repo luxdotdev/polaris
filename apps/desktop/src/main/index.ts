@@ -71,7 +71,8 @@ import { rendererCrashEntry, watchWindowCrashes } from "./crashes/index.ts";
 import { followDaemonCrashes } from "./feedback/daemonCrashes.ts";
 import { startCrashPrompts } from "./crashes/electron.ts";
 import { diagnosticsSaver } from "./diagnostics/saver.ts";
-import { type Browsers, createBrowsers } from "./browser/index.ts";
+import { appWindow, broadcast } from "./appWindows.ts";
+import { type Browsers, createBrowsers, followMainWindow, limitOf } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
 import { registerLanguageIpc } from "./ipc/languages.ts";
 import { endLinksWithPage } from "./ipc/linkedDevices.ts";
@@ -87,7 +88,13 @@ import { setClientPlatform, toClientPlatform } from "../shared/platform.ts";
 import { createNeedsYouCenter, type NeedsYouCenter } from "./notifications/index.ts";
 import { createReviewNotifier, type ReviewNotifier } from "./notifications/reviews.ts";
 import { APP_ORIGIN, isTrustedUrl } from "./origin.ts";
-import { applyDevCsp, registerAppScheme, serveFrames, serveRenderer } from "./protocol.ts";
+import {
+  applyDevCsp,
+  limitPermissions,
+  registerAppScheme,
+  serveFrames,
+  serveRenderer,
+} from "./protocol.ts";
 import { internetFetch } from "./net.ts";
 import { DesktopAccounts } from "./accounts/index.ts";
 import { distrustInSession } from "./tls/distrust.ts";
@@ -100,6 +107,7 @@ import {
 } from "./hostAddress/open.ts";
 import { openPrices } from "./prices.ts";
 import { openFavicons } from "./favicons/electron.ts";
+import { flushCacheForQuit } from "./cacheQuit.ts";
 import { openSnapshotCache, type SnapshotCache } from "./snapshotCache.ts";
 import type { SessionPrefsPatch } from "../shared/contract.ts";
 import {
@@ -121,7 +129,7 @@ import { downloadFetch } from "./updates/downloadFetch.ts";
 import { cannotInstallHere, installId } from "./updates/identity.ts";
 import { revealAppPath, updatePlatform, windowsAppId } from "./updates/platform.ts";
 import { handleSquirrelStartup } from "./updates/squirrel.ts";
-import { frameDocuments, isFrameUrl } from "./frames.ts";
+import { frameDocuments } from "./frames.ts";
 import { readBundle } from "./pickApp.ts";
 import { wireDesktopTelemetry } from "./telemetry/electron.ts";
 
@@ -314,9 +322,7 @@ const start = async () => {
     save: saveSettings,
     publish: (value) => {
       applyAppearance();
-      const event: AppEvent = { kind: "updates", updates: value };
-
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
+      broadcast({ kind: "updates", updates: value });
     },
   });
 
@@ -327,20 +333,15 @@ const start = async () => {
     applyAppearance();
   };
 
-  const publishSessionDefaults = (hostKey: string, sessionDefaults: SessionDefaults) => {
-    const event: AppEvent = { kind: "session-defaults", hostKey, sessionDefaults };
-
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
-  };
+  const publishSessionDefaults = (hostKey: string, sessionDefaults: SessionDefaults) =>
+    broadcast({ kind: "session-defaults", hostKey, sessionDefaults });
 
   const setSessions = (patch: SessionPrefsPatch) => {
     const { newWorktree: _legacy, ...rest } = settings;
 
     updateSettings(() => ({ ...rest, sessions: { ...sessionPrefsOf(settings), ...patch } }));
     presenceWatch?.check();
-    const event: AppEvent = { kind: "sessions", sessions: sessionPrefsOf(settings) };
-
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
+    broadcast({ kind: "sessions", sessions: sessionPrefsOf(settings) });
   };
 
   const chooseFolder = async (title: string, buttonLabel: string) => {
@@ -385,8 +386,6 @@ const start = async () => {
     applyKeymap(settings);
 
     const current = appearance();
-    const event: AppEvent = { kind: "appearance", appearance: current };
-
     nativeTheme.themeSource = current.theme;
     buildMenu({
       appearance: current,
@@ -400,7 +399,8 @@ const start = async () => {
       restartToUpdate,
     });
 
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
+    broadcast({ kind: "appearance", appearance: current });
+    browsers?.appearanceChanged();
   };
 
   const clientSettings = desktopClientSettings(() => settings, {
@@ -499,11 +499,9 @@ const start = async () => {
     onChange: (next) => Effect.runSync(SubscriptionRef.set(presence, next)),
   });
 
-  hostDeveloperModes.subscribe((hostKey, mode) => {
-    const event: AppEvent = { kind: "developer-mode", hostKey, mode };
-
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
-  });
+  hostDeveloperModes.subscribe((hostKey, mode) =>
+    broadcast({ kind: "developer-mode", hostKey, mode })
+  );
 
   const selfTraces = createDesktopSelfTraces({
     version: app.getVersion(),
@@ -600,22 +598,23 @@ const start = async () => {
       (value) => updateSettings(() => value)
     ),
   });
-  languageIpc = registerLanguageIpc(ipcMain, languageRuntime.api, trusted);
+  languageIpc = registerLanguageIpc(
+    ipcMain,
+    languageRuntime.api,
+    (url, sender) => trusted(url) && limitOf(sender) === null
+  );
   followFocus(runtime);
 
   const predictionSettings = new PredictionSettings(
     () => settings,
     (value) => updateSettings(() => value),
-    (hostKey, preferences) => {
-      const event: AppEvent = {
+    (hostKey, preferences) =>
+      broadcast({
         kind: "prediction-settings",
         hostKey,
         preferences,
         restraints: predictionRestraints(preferences.aggressiveness),
-      };
-
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
-    }
+      })
   );
 
   predictionOutcomes = new PredictionOutcomes(outcomeLogPath(app.getPath("userData")));
@@ -630,11 +629,25 @@ const start = async () => {
     commit: (value) => updateSettings(() => value),
   });
 
+  const pages = (page: string) => ({
+    url: `${devUrl ?? APP_ORIGIN}/${page}`,
+    preload: join(appRoot, "out/preload/index.cjs"),
+    show: env.POLARIS_DESKTOP_HIDDEN !== "1",
+    icon: iconPng({ repoRoot }),
+  });
+
   browsers = createBrowsers({
     runtime,
     userData,
-    // The one main window, created below.
-    window: () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) ?? null,
+    popout: {
+      input: () => ({
+        ...pages("browser.html"),
+        savedState: decodeWindowState(settings.browserWindow),
+        saveState: (state) => saveSettings({ browserWindow: state }),
+      }),
+      watch: (contents) => watchWindowCrashes(contents, recordCrash),
+    },
+    appearance,
     configureSession: (hostKey, _workspaceId, partition) =>
       hostAddresses?.configureBrowserSession(hostKey, partition) ??
       Promise.reject(new Error("host addresses aren't set up")),
@@ -698,28 +711,17 @@ const start = async () => {
           },
           text
         ),
-      // The one main window; a hidden one (smoke runs) has no focus to find it by.
-      editAction: (action) =>
-        (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0])?.webContents[
-          action
-        ](),
+      editAction: (action) => appWindow()?.webContents[action](),
       needsYou: (summary) => needsYou?.publish(summary),
       showAppMenu: () => {
-        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const win = appWindow();
 
-        if (win !== undefined) popupAppMenu(win);
+        if (win !== null) popupAppMenu(win);
       },
     },
   });
 
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
-    callback(false)
-  );
-  // A Visualization frame (an opaque origin) holds no permission at all, media included.
-  session.defaultSession.setPermissionCheckHandler(
-    (_wc, _permission, origin, details) =>
-      origin !== "null" && !isFrameUrl(details.requestingUrl ?? "")
-  );
+  limitPermissions(session.defaultSession);
 
   if (devUrl === null) serveRenderer(join(appRoot, "out/renderer"), frames);
   else {
@@ -728,16 +730,14 @@ const start = async () => {
   }
 
   const win = createMainWindow({
-    url: devUrl ?? `${APP_ORIGIN}/index.html`,
-    preload: join(appRoot, "out/preload/index.cjs"),
+    ...pages("index.html"),
     trusted,
-    show: env.POLARIS_DESKTOP_HIDDEN !== "1",
-    icon: iconPng({ repoRoot }),
     savedState: decodeWindowState(settings.window),
     saveState: (state) => saveSettings({ window: state }),
   });
 
   watchWindowCrashes(win.webContents, recordCrash);
+  followMainWindow(win, browsers);
   endLinksWithPage(win.webContents, (cancel) => void clientRuntime.runFork(cancel));
   const daemonCrashes = followDaemonCrashes(crashPrompts.offer);
   win.webContents.once("did-finish-load", () => clientRuntime.runFork(daemonCrashes));
@@ -806,23 +806,11 @@ let quitting = false;
 /** A quit has begun: the cache is flushing, then everything shuts down. */
 let closing = false;
 
-const CACHE_QUIT_TIMEOUT_MS = 2000;
-
-/** The renderers' pending Hosts, then the cache file, before anything shuts down. */
-const flushCacheForQuit = () =>
-  snapshotCache?.flushForQuit((id) => {
-    const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
-
-    if (windows.length === 0) snapshotCache?.rendererFlushed(id);
-    const event: AppEvent = { kind: "cache-flush", id };
-
-    for (const win of windows) win.webContents.send(CHANNELS.app, event);
-  }, CACHE_QUIT_TIMEOUT_MS) ?? Promise.resolve();
-
 const cleanUpAndQuit = () => {
   quitting = true;
   exiting = true;
   ipc?.dispose();
+  browsers?.bringBackWhere(() => true);
   browsers?.flush();
   languageIpc?.dispose();
   languageRuntime?.dispose();
@@ -849,7 +837,7 @@ const cleanUpAndQuit = () => {
 const finishQuit = () => {
   if (closing) return;
   closing = true;
-  void flushCacheForQuit().then(cleanUpAndQuit);
+  void flushCacheForQuit(snapshotCache).then(cleanUpAndQuit);
 };
 
 app.on("before-quit", (event) => {

@@ -4,6 +4,7 @@
  * reach the renderer, the one place that handles shortcuts; a menu click sends the command there.
  */
 import { BrowserWindow, Menu } from "electron";
+import { appWindow, isPopout } from "./appWindows.ts";
 import { type AppEvent, CHANNELS } from "../shared/api.ts";
 import { clientPlatform } from "../shared/platform.ts";
 import { APP_MENU_ORIGIN } from "./chrome.ts";
@@ -11,12 +12,20 @@ import { type MenuInput, menuTemplate } from "./menuTemplate.ts";
 
 export { type MenuInput, updateMenuItem } from "./menuTemplate.ts";
 
-/** To the focused window, else the first (a hidden window, in smoke tests, is never focused). */
-const send = (event: AppEvent) =>
-  (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0])?.webContents.send(
-    CHANNELS.app,
-    event
-  );
+/** To the main window; "Close tab" over a popped-out Browser closes that window instead. */
+const send = (event: AppEvent) => {
+  const focused = BrowserWindow.getFocusedWindow();
+
+  if (focused === null || !isPopout(focused))
+    return appWindow()?.webContents.send(CHANNELS.app, event);
+
+  if (event.kind === "command" && event.id === "tab.close") return focused.close();
+
+  const main = appWindow();
+
+  main?.show();
+  main?.webContents.send(CHANNELS.app, event);
+};
 
 export const buildMenu = (input: MenuInput) => {
   Menu.setApplicationMenu(
