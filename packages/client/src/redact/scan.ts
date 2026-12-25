@@ -8,7 +8,7 @@ export const marker = "[redacted]";
  * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
  * the code in it was taken out. `guessed` marks a word known by its place alone: other rules still read
  * it, and what they find goes too. `url` marks a value in a URL, and whether the URL ends with it.
- * `login` marks the password of a login whose quotes may hold blanks.
+ * `login` marks the password of a login that no tool or word before it names.
  */
 export type Span = { readonly start: number; readonly end: number };
 

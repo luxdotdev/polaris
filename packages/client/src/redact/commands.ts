@@ -639,7 +639,7 @@ const toolCredentials = (text: string, offset: number): ReadonlyArray<Range> => 
       const range = passwordAt(text, at, login);
 
       if (range === undefined) break;
-      found.push({ ...range, guessed: true, login: true });
+      found.push({ ...range, guessed: true });
       from = nextIndex(argumentEnd, text, pastLogin(text, at, login, range.end));
       flagged = false;
       continue;
@@ -677,7 +677,9 @@ export const oracleCredentials = (
   offset: number
 ): ReadonlyArray<Range> => {
   if (text[offset - 1] !== "/") return toolCredentials(text, offset);
+  // No tool, `CONNECT` or driver names this login: only what is around its `/` does.
+  const bare = /^(?:\\{0,7}["'])?\/$/.test(text.slice(index, offset));
   const range = passwordAt(text, loginStart(text, index, offset), offset);
 
-  return range === undefined ? [] : [{ ...range, guessed: true, login: true }];
+  return range === undefined ? [] : [{ ...range, guessed: true, login: bare }];
 };

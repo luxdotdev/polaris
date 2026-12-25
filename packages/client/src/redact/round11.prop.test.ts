@@ -286,6 +286,9 @@ hides(
   [
     [`sh -c "sqlplus 'scott/`, `@db'" && ls`],
     [`bash -c 'sqlplus "scott/`, `@db" @run.sql'`],
+    ["ssh h sqlplus 'scott/", "@db'"],
+    ['ssh h sqlplus "scott/', '@db as sysdba"'],
+    ["ssh h connect 'scott/", "@db'"],
   ],
   withBlank,
   inCommands

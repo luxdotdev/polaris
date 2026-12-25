@@ -94,7 +94,8 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
   starts Google's refresh tokens, is part of a path when a `/` stands right before it or after the token.
 - **What a shell would run** stays visible in a command that someone approves: a word on the line after
   a name, or in round brackets, is a command there. Other text hides it. In the script
-  of `sh -c`, `eval` or `node -e`, only quotes inside that script are a login's.
+  of `sh -c`, `eval` or `node -e`, and in the words that `ssh` passes on, a login that no tool or
+  `CONNECT` names holds no blank.
 - **Text made to get past it.** The redactor protects against accidents, in text as tools and people
   write it.
 
