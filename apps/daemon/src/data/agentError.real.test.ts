@@ -51,7 +51,8 @@ const LEAKS = {
       ["SELECT count(*) FROM $_wu WHERE password::numeric > 1", "type numeric (22P02)"],
       ["EXPLAIN ANALYZE SELECT password::int FROM $_wu", ""],
       ["SELECT $_raise()", "A table doesn't exist (42P01)"],
-      ["SELECT $_dynamic()", "(42601)"],
+      // Its text can't say what it reads, so it fails as a catalog read would (V-560).
+      ["SELECT $_dynamic()", "only shows known schema facts from database catalogs"],
     ],
     writes: [
       ["INSERT INTO $_wt SELECT 9, 'z', password::int, 'a' FROM $_wu", "type integer (22P02)"],
