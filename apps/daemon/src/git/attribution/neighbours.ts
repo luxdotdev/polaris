@@ -5,7 +5,15 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
-import type { AgentSession, SessionId, Turn, Worktree, WorktreeId } from "@polaris/protocol";
+import type {
+  AgentSession,
+  SessionId,
+  Subagent,
+  SubagentId,
+  Turn,
+  Worktree,
+  WorktreeId,
+} from "@polaris/protocol";
 import { isWithin, realPathOrNull } from "../../files/fs.ts";
 import { dotGitsAbove } from "../git.ts";
 
@@ -16,6 +24,8 @@ export interface SessionTurns {
     "id" | "title" | "cwd" | "turnCount" | "subagent" | "origin" | "worktreeId"
   >;
   readonly turns: ReadonlyArray<Turn>;
+  /** The Harness Subagents still working. */
+  readonly subagents?: ReadonlyMap<SubagentId, Pick<Subagent, "turnId">>;
 }
 
 /** Epoch ms; `to` is Infinity while the last Turn's diff reads the working tree. */
@@ -196,30 +206,15 @@ const during = (record: SessionTurns, viewer: SessionTurns, window: Window): boo
   record.session.origin == null &&
   (record.turns.some((turn) => overlaps(turn, window)) || reachesBack(record, window));
 
-/** The sessions at work during `window` that `neighbours` leaves out: they started elsewhere. */
-export const farDuring = (
-  sessions: Sessions,
-  viewer: SessionTurns,
-  nearby: ReadonlyArray<SessionTurns>,
-  window: Window
-): ReadonlyArray<SessionTurns> => {
-  const near = new Set(nearby);
+/** Whether `record` is such a session that had begun a Turn by the end of `window`, over or not. */
+const begunBy = (record: SessionTurns, viewer: SessionTurns, window: Window): boolean =>
+  record.session.id !== viewer.session.id &&
+  record.session.origin == null &&
+  (record.session.turnCount > record.turns.length ||
+    record.turns.some(({ startedAt }) => Date.parse(startedAt) < window.to));
 
-  return [...sessions.values()].filter(
-    (record) => !near.has(record) && during(record, viewer, window)
-  );
-};
-
-/**
- * The sessions whose Turns may overlap `window` in `viewer`'s checkout, by directory: its own, one
- * inside it or around it, or another folder of the same checkout. Its Polaris Subagents come too; a Reviewer's session writes nothing.
- */
-export const neighbours = (
-  sessions: Sessions,
-  worktrees: WorktreePaths,
-  viewer: SessionTurns,
-  window: Window
-): ReadonlyArray<SessionTurns> => {
+/** Tells whether a session works in `viewer`'s checkout, by directory. */
+const nearTo = (worktrees: WorktreePaths, viewer: SessionTurns) => {
   const { cwd } = viewer.session;
   let here: { readonly path: string; readonly checkout: string | undefined } | null = null;
 
@@ -239,12 +234,46 @@ export const neighbours = (
     return here.checkout !== undefined && here.checkout === checkoutOf(there);
   };
 
-  return [...sessions.values()].filter(
-    (record) =>
-      during(record, viewer, window) &&
-      !apart(worktrees, viewer, record) &&
-      near(record.session.cwd)
-  );
+  return (record: SessionTurns) => !apart(worktrees, viewer, record) && near(record.session.cwd);
+};
+
+/**
+ * The sessions whose Turns may overlap `window` in `viewer`'s checkout, by directory: its own, one
+ * inside it or around it, or another folder of the same checkout. Its Polaris Subagents come too; a Reviewer's session writes nothing.
+ */
+export const neighbours = (
+  sessions: Sessions,
+  worktrees: WorktreePaths,
+  viewer: SessionTurns,
+  window: Window
+): ReadonlyArray<SessionTurns> => {
+  const near = nearTo(worktrees, viewer);
+
+  return [...sessions.values()].filter((record) => during(record, viewer, window) && near(record));
+};
+
+/**
+ * Every session with a Turn begun by the end of `window`, but `viewer`'s own work: those in its
+ * checkout, as `neighbours` finds them, and those that started elsewhere.
+ */
+export const everyoneBy = (
+  sessions: Sessions,
+  worktrees: WorktreePaths,
+  viewer: SessionTurns,
+  window: Window
+) => {
+  const isNear = nearTo(worktrees, viewer);
+  const near: Array<SessionTurns> = [];
+  const far: Array<SessionTurns> = [];
+
+  for (const record of sessions.values())
+    if (
+      begunBy(record, viewer, window) &&
+      ownerOf(sessions, record, viewer.session.id) !== viewer.session.id
+    )
+      (isNear(record) ? near : far).push(record);
+
+  return { near, far };
 };
 
 /** Whether another session, not a Polaris Subagent of `viewer`'s, may have worked there meanwhile. */

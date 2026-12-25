@@ -65,7 +65,15 @@ export interface Panel {
   readonly others: Record<string, ReadonlyArray<string>> | null;
 }
 
+/** Who acts, when it isn't the session's current Turn itself. */
+interface Agent {
+  readonly subagentId?: SubagentId;
+  readonly turn?: Turn;
+}
+
 interface SessionOptions {
+  /** Its Workspace, when it isn't the checkout's (`SharedCheckout.workspace`). */
+  readonly workspace?: WorkspaceId;
   readonly title?: string;
   /** Its directory, inside or around the checkout. */
   readonly cwd?: string;
@@ -95,7 +103,14 @@ export class SharedSession {
   }
 
   /** Starts a Turn, or a new one after `end`; `continued` as the Harness does, with no checkpoint. */
-  async start({ continued = false } = {}): Promise<this> {
+  async start({
+    continued = false,
+    ended,
+  }: {
+    readonly continued?: boolean;
+    /** The background tasks whose end the Harness reports with it. */
+    readonly ended?: ReadonlyArray<string>;
+  } = {}): Promise<this> {
     const id = TurnId.make(`${this.id}-t${this.turns.length}`);
     const before = continued ? null : await this.checkpoint(id, "before");
 
@@ -104,7 +119,12 @@ export class SharedSession {
       sessionId: this.id,
       index: this.turns.length,
       prompt: `prompt ${this.turns.length}`,
-      trigger: continued ? TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }) : null,
+      trigger:
+        continued || ended !== undefined
+          ? TurnTrigger.cases.BackgroundTasksReported.make({
+              tasks: (ended ?? []).map((task) => ({ id: task, kind: "command" as const })),
+            })
+          : null,
       attachments: [],
       model: null,
       effort: null,
@@ -135,8 +155,13 @@ export class SharedSession {
   }
 
   /** `create` whose record comes late: the file is written now, the item when the answer is called. */
-  creating(path: string, text: string): () => Promise<void> {
-    return this.writing("add", path, text, filePatch("", text));
+  creating(path: string, text: string, by: Agent = {}): () => Promise<void> {
+    return this.writing("add", path, text, filePatch("", text), by.subagentId, by.turn);
+  }
+
+  /** `create` known by the file's name alone. */
+  async createNamed(path: string, text: string, { subagentId, turn }: Agent = {}) {
+    await this.fileTool("add", path, text, undefined, subagentId, turn);
   }
 
   private fileTool(...tool: Parameters<SharedSession["writing"]>) {
@@ -147,11 +172,12 @@ export class SharedSession {
     kind: "add" | "modify",
     path: string,
     text: string,
-    patch: FilePatch,
+    patch: FilePatch | undefined,
     subagentId: SubagentId | null = null,
     turn: Turn = this.turn
   ) {
     const startedAt = this.checkout.tick();
+    const change = { path: `${this.rootAs}/${path}`, kind };
 
     this.checkout.write(path, text);
 
@@ -160,7 +186,7 @@ export class SharedSession {
         TurnItem.cases.FileChange.make({
           id: this.checkout.next(),
           startedAt,
-          changes: [{ path: `${this.rootAs}/${path}`, kind, patch }],
+          changes: [patch === undefined ? change : { ...change, patch }],
           status: "completed",
         }),
         subagentId,
@@ -199,18 +225,30 @@ export class SharedSession {
   }
 
   /** A command with no evidence of what it did, as Codex's are. */
-  async blindCommand(run: () => void, { command = "make" }: { command?: string } = {}) {
+  async blindCommand(
+    run: () => void,
+    {
+      command = "make",
+      backgroundTaskId = null,
+      subagentId,
+      turn,
+    }: Agent & { command?: string; backgroundTaskId?: string | null } = {}
+  ) {
+    const startedAt = this.checkout.tick();
     run();
     await this.item(
       TurnItem.cases.CommandExecution.make({
         id: this.checkout.next(),
-        startedAt: this.checkout.tick(),
+        startedAt,
         command,
         cwd: this.cwd,
         output: "",
         exitCode: 0,
         status: "completed",
-      })
+        backgroundTaskId,
+      }),
+      subagentId,
+      turn
     );
   }
 
@@ -354,31 +392,43 @@ export class SharedCheckout {
       ManagedRuntime.make(EventStore.layerSqlite(":memory:"))
     );
 
-    await checkout.commit(
-      DomainEvent.cases.WorkspaceRegistered.make({
-        workspace: new Workspace({
-          id: workspaceId,
-          path: root,
-          name: "orchard",
-          isGitRepo: true,
-          worktreeRoot: `${root}.worktrees`,
-          hidden: false,
-          registeredAt: checkout.tick(),
-        }),
-      })
-    );
+    await checkout.workspace(workspaceId, root);
 
     return checkout;
   }
 
+  /** Registers another Workspace of the Host. */
+  async workspace(id: WorkspaceId, path: string): Promise<WorkspaceId> {
+    await this.commit(
+      DomainEvent.cases.WorkspaceRegistered.make({
+        workspace: new Workspace({
+          id,
+          path,
+          name: "orchard",
+          isGitRepo: true,
+          worktreeRoot: `${path}.worktrees`,
+          hidden: false,
+          registeredAt: this.tick(),
+        }),
+      })
+    );
+
+    return id;
+  }
+
+  /** Removes a Workspace, with its sessions. */
+  async removeWorkspace(id: WorkspaceId): Promise<void> {
+    await this.commit(DomainEvent.cases.WorkspaceRemoved.make({ workspaceId: id }));
+  }
+
   async session(name: string, options: SessionOptions = {}): Promise<SharedSession> {
-    const { title = name, cwd = this.root, parent } = options;
+    const { title = name, cwd = this.root, parent, workspace = workspaceId } = options;
     const id = SessionId.make(name.toLowerCase().replaceAll(/\W+/g, "-"));
     const at = this.tick();
 
     const fields = {
       id,
-      workspaceId,
+      workspaceId: workspace,
       harness: "claude" as const,
       title,
       cwd,

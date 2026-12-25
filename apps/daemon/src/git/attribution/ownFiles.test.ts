@@ -38,11 +38,17 @@ const read = (mine: Writer, theirs: Writer, files: Record<string, string>) => {
 };
 
 test("a file both had commands on is left out, though the other's is known by name alone", () => {
-  const mine = writer({ "a.md": command("plan"), "b.md": command("mine") });
+  const files = { "a.md": "plan", "b.md": "mine" };
 
-  expect(read(mine, writer({ "a.md": named }), { "a.md": "plan", "b.md": "mine" })).toEqual([
-    "b.md",
-  ]);
+  const ranAt = (from: number) =>
+    writer({
+      "a.md": { ...command("plan"), at: { from: 0, to: 2 } },
+      "b.md": { ...command("mine"), at: { from, to: from + 2 } },
+    });
+
+  expect(read(ranAt(5), writer({ "a.md": named }), files)).toEqual(["b.md"]);
+  // The same command may have moved the other's text there, and put its own in a.md.
+  expect(read(ranAt(0), writer({ "a.md": named }), files)).toEqual([]);
 });
 
 test("a file moved from one past the other's cut-short list may hold its text", () => {

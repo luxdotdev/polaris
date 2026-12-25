@@ -23,6 +23,9 @@ const FEED = {
     readTurnItems: () => Effect.succeed(new Map()),
     readSubagents: () => Effect.succeed(new Map()),
     turnsNaming: () => Effect.succeed([]),
+    readEvents: () => Effect.succeed([]),
+    lastItems: () => Effect.succeed(new Map()),
+    readTurn: () => Effect.succeed(null),
   },
 };
 
