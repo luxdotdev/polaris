@@ -1,7 +1,7 @@
 /** Agent Sessions interleaving in one real checkout, read through `git.diff` (ADR 0153). */
 import { afterEach, describe, expect, test } from "bun:test";
-import { symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, symlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { Actor, SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- a fake channel for tests, not a service of the Daemon.
@@ -688,6 +688,30 @@ describe("a Teammate's Share of one session", () => {
     const { files, other } = await read(mine);
     expect(files).toEqual(["src/pears.ts"]);
     expect(other).toEqual({ files: [], more: 1 });
+  });
+
+  it("so is one that spells this folder another way its volume takes", async () => {
+    const { checkout, mine } = await alone();
+    const away = await fromElsewhere(checkout);
+    const { root } = checkout;
+    const cased = join(dirname(root), basename(root).toUpperCase());
+    const spelled = [`${dirname(root)}//${basename(root)}`, ...(existsSync(cased) ? [cased] : [])];
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+
+    for (const [at, folder] of spelled.entries()) {
+      away.rootAs = folder;
+      await away.create(`src/tool${at}.ts`, "secret plan\n");
+      await away.blindCommand(() => checkout.write(`src/shell${at}.ts`, "secret plan\n"), {
+        command: `cp plan.md ${folder}/src/shell${at}.ts`,
+      });
+    }
+
+    await mine.end();
+    await away.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: spelled.length * 2 });
   });
 
   it("so is one whose command was seen to change nothing in its own repository", async () => {

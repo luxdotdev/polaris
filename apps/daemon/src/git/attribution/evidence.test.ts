@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { filePatch, SessionId, TurnItem } from "@polaris/protocol";
 import { awayFrom, pathsUnder, type Worklog, WriterBuilder, writesUnder } from "./evidence.ts";
-import { rootNames } from "./neighbours.ts";
+import { foldsCase, rootNames } from "./neighbours.ts";
 import { type Evidence, Verdict, verdicts } from "./verdicts.ts";
 
 const ROOT = "/repo";
@@ -263,4 +264,42 @@ test("a session at work elsewhere that wrote here may still be writing, whicheve
   expect(unsettled([running, ended])).toBe(WINDOW.from);
   expect(unsettled([ended, running])).toBe(WINDOW.from);
   expect(unsettled([running])).toBe(Infinity);
+});
+
+test("another spelling of the root names it, in another case only where the volume takes one", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "polaris-spelled-")));
+
+  try {
+    const root = join(dir, "App");
+    const own = join(root, ".worktrees/w1");
+    await mkdir(own, { recursive: true });
+    const away = awayFrom(root, [root], own);
+
+    const under = (text: string) =>
+      writesUnder(away, pathsUnder(root, own, []), command(5, { cwd: own, command: text }));
+
+    for (const spelled of [`${dir}//App`, `${dir}/./App`, `${dir}/././/App`])
+      expect([spelled, under(`cp a.ts ${spelled}/a.ts`)]).toEqual([spelled, true]);
+
+    const cased = join(dir, "aPP");
+    expect(under(`cp a.ts ${cased}/a.ts`)).toBe(existsSync(cased));
+
+    expect(under(`cd ${dir}//App/.worktrees/./w1 && make`)).toBe(false);
+    expect(under(`cp a.ts ${dir}//Apple/a.ts`)).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a folder removed since took names as the volume it was on does", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "polaris-removed-")));
+
+  try {
+    const folds = existsSync(dir.toUpperCase());
+
+    expect(foldsCase(dir)).toBe(folds);
+    expect(foldsCase(join(dir, "gone/App"))).toBe(folds);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

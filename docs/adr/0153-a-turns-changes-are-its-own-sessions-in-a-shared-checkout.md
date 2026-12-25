@@ -82,8 +82,10 @@ for them the Daemon decides more strictly than for the owner, on every request m
   the other Turn ends.
 - A session that started outside the checkout counts as there when an item of its Turn may have
   written in it (V-518): a file tool's path, or a command that ran there or names the checkout's
-  root (`reaching.ts`). SQLite first finds the Turns whose items name the root, so the items of the
-  Host's other sessions aren't read. The feed's rule below asks the same.
+  root (`reaching.ts`), compared as the root's volume compares paths: in any case where it takes any,
+  with an accent composed or not, and with `//` or `/./` in it (`spellingOn`). SQLite first finds the
+  Turns whose items may name the root, so the items of the Host's other sessions aren't read. It looks
+  for the folder's own name first, which most items fail. The feed's rule below asks the same.
 - What was left out is only counted (`otherChanges.more`). No path, title, line or tree of it is sent.
 - The files a shell command saw change (ADR 0117) are recorded whoever wrote them, so a Teammate's
   session feed and history leave them out of a command whose Turn overlapped another session's. A
@@ -137,8 +139,9 @@ answer names the pair, so Review expands context from the trees it diffed.
   since that Turn began is marked, though the other may only be reading. Accept takes them once it ends.
 - For the owner, a session that started outside the checkout isn't looked for: every session of the
   Host would have its Turns searched on each diff. What it wrote shows as this session's.
-- A session at work elsewhere that reaches the checkout only by a relative path, a symlink other than
-  the one the shared session started through, or a script isn't recognised, for a Teammate either.
+- A session at work elsewhere that reaches the checkout only by a relative path or one with `..` in
+  it, a path quoted or escaped partway (`/code/my\ app`), a symlink other than the one the shared
+  session started through, or a script isn't recognised, for a Teammate either.
 - A session at work elsewhere is known to write in the checkout once the first item that does is
   recorded. Until then a Teammate may read that one write as this session's. Counting every running
   Turn on the Host instead would hide this session's command files whenever anyone else works.
