@@ -300,8 +300,8 @@ test(
     await mine.command(() => checkout.write("plums.ts", "plum\n"));
     await mine.end();
 
-    for (const refused of [plan(mine), commit(mine)]) {
-      const reason = await refusal(refused);
+    for (const run of [plan, commit]) {
+      const reason = await refusal(run(mine));
       expect(reason).toContain("plums.ts");
       expect(reason).toContain("Water the plums");
     }
