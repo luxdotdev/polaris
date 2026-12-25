@@ -180,9 +180,9 @@ It runs `openHostConnection` over `relayTransport`, `RelaySocket` and `openSessi
 - **Sleeping isn't waited for.** The phone's `Date.now` and timers move on together, and timers that fell due fire at once on waking, as React Native's do (`RCTTiming.mm` keeps wall-clock targets). Waits that only a timer can end, such as the 5 s for a pong on a dead socket, are skipped too and counted in full.
 - **The delay** is on the phone's side of the relay only. A new connection first costs two round trips for TCP and TLS 1.3, which the plain local socket doesn't make; TLS's CPU isn't simulated. The Daemon's own leg to the relay adds nothing here and does in real life.
 - **CPU is Bun's on this machine.** Hermes interprets, so the phone's share of the handshake is slower there.
-- **To swap the trigger**, change `comeToFront` in `apps/mobile/scripts/goLive/phone.ts`: every resume goes through it.
+- **The trigger** is `comeToFront` in `apps/mobile/scripts/goLive/phone.ts`. It calls `HostConnection.checkAlive`, as the app does.
 
-The baseline before ENG-1821's changes is in [`measurements/eng-1821`](measurements/eng-1821/README.md).
+The figures before and after ENG-1821's changes are in [`measurements/eng-1821`](measurements/eng-1821/README.md).
 
 ## Profiles and snapshots
 
