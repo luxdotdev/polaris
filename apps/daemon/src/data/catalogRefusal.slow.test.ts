@@ -44,7 +44,7 @@ const withDatabase = (
     }
   });
 
-const REFUSED = {
+const REFUSED: Pick<DataError, "code" | "message" | "fix"> = {
   code: "E-DATA-READ-ONLY",
   message: "Polaris only shows known schema facts from database catalogs to agents.",
   fix: "Select documented schema columns directly from a supported catalog, or use describe.",
