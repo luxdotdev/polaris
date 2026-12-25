@@ -275,22 +275,25 @@ export const connectRpcWith = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>
       yield* Effect.gen(function* () {
         while (true) {
           yield* pinging.await;
+          const sleptAt = yield* Clock.currentTimeMillis;
+
           yield* Effect.sleep(pingInterval);
 
           if (!due()) continue;
 
           const now = yield* Clock.currentTimeMillis;
-          // A late wake of our own timer (a starved process, a sleeping Mac) isn't the
-          // Daemon's silence: it's lost only once a ping has had an interval to be answered.
-          const pingUnanswered = lastPinged !== null && now - lastPinged >= pingInterval;
+          // A late wake (a suspended app, a sleeping Mac) isn't the Daemon's silence: a ping
+          // from before it, answered or not, says nothing, so it gets a new one to answer.
+          const wokeLate = now - sleptAt >= pingInterval * 2;
+          const answered = lastPinged === null || lastHeard >= lastPinged;
 
-          if (now - lastHeard > pingInterval * 3 && pingUnanswered) {
+          if (!answered && !wokeLate && now - lastHeard > pingInterval * 3) {
             yield* fail(lostError("the Daemon stopped answering"));
 
             return;
           }
 
-          if (lastPinged === null || lastHeard >= lastPinged) lastPinged = now;
+          if (answered) lastPinged = now;
 
           const ping = parser.encode(constPing);
 

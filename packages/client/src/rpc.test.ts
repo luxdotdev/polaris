@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type ByteTransport, makeWire, NotShared, type TransportError } from "@polaris/protocol";
 import {
   type Cause,
+  Clock,
   Duration,
   Effect,
   Exit,
@@ -14,7 +15,7 @@ import {
   Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
-import { RequestId, ResponseExitDieEncoded } from "effect/rpc/RpcMessage";
+import { constPong, RequestId, ResponseExitDieEncoded } from "effect/rpc/RpcMessage";
 import { connectRpc, connectTeammateRpc } from "./rpc.ts";
 
 /** The parts of a message from the Client that the peer looks at. */
@@ -74,6 +75,21 @@ const silentPeer = (
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(TestClock.layer())));
+
+/** Runs `use` with a `suspend` that skips time while timers stand still, as iOS does to an app. */
+const withSuspension = <A, E, R>(use: (suspend: (ms: number) => void) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const ticked = clock.currentTimeMillisUnsafe.bind(clock);
+    let skipped = 0;
+    const now = () => ticked() + skipped;
+
+    Object.assign(clock, { currentTimeMillisUnsafe: now, currentTimeMillis: Effect.sync(now) });
+
+    return yield* use((ms) => {
+      skipped += ms;
+    });
+  });
 
 describe("keepalive", () => {
   test("a Client with only a subscription open sends no pings", async () => {
@@ -180,6 +196,54 @@ describe("keepalive", () => {
     expect(result.pingsBeforeLost).toBeGreaterThan(0);
     expect(Exit.isFailure(result.lost)).toBe(true);
   });
+
+  // ENG-1821: opening the Mobile App after 45 s away dropped a link that worked.
+  test.each([
+    { ping: "answered", answeredBefore: true },
+    { ping: "still in flight", answeredBefore: false },
+  ])(
+    "a live link outlasts a suspension that began with its ping $ping",
+    async ({ answeredBefore }) => {
+      const states = await run(
+        withSuspension((suspend) =>
+          Effect.gen(function* () {
+            const { connection, peer, takeTag } = yield* silentPeer({ keepAliveStreams: true });
+            const losing = yield* connection.lost.pipe(Effect.exit, Effect.forkScoped);
+            const alive = () => losing.pollUnsafe() === undefined;
+
+            // The pong answers every ping so far; the round trip shows the Client has read it.
+            const answer = Effect.gen(function* () {
+              const read = yield* connection.roundTrip.pipe(Effect.forkScoped);
+
+              yield* takeTag("Ping");
+              yield* peer.sendJson(JSON.stringify(constPong));
+              yield* Fiber.join(read);
+            });
+
+            yield* Stream.runDrain(connection.client.subscribeHost({ afterSequence: null })).pipe(
+              Effect.forkScoped
+            );
+            yield* takeTag("Request");
+            yield* TestClock.adjust(Duration.millis(20));
+            yield* takeTag("Ping");
+
+            if (answeredBefore) yield* answer;
+
+            suspend(400);
+            yield* TestClock.adjust(Duration.millis(20));
+            const onWaking = alive();
+
+            yield* answer;
+            yield* TestClock.adjust(Duration.millis(20));
+
+            return { onWaking, later: alive() };
+          })
+        )
+      );
+
+      expect(states).toEqual({ onWaking: true, later: true });
+    }
+  );
 });
 
 // ENG-941: a Teammate's refused request reached the app as a schema defect with a stack trace.

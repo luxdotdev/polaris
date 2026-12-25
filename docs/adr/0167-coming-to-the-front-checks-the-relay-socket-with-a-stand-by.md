@@ -15,6 +15,8 @@ Opening the Mobile App often showed Hosts as Offline or Reconnecting for many se
   suspension read Offline.
 - A socket that died while suspended cost a 5 s pong wait (ADR 0084), then a 3 s probe
   (ADR 0118), then the dial.
+- The RPC client's ping loop dropped a link that worked after more than 45 s away: it held the last
+  ping against the Host, answered or not, and counted the suspension as silence.
 
 ## Decision
 
@@ -43,6 +45,10 @@ Offline clock too, or the Host would flash Offline.
 A dial takes several round trips and the probe one, so the wait scales with the network. A
 pending backoff ends at once with its count reset, and a dial unanswered for 3 s is dialled again.
 
+**A late wake isn't the Host's silence.** The RPC client's ping loop gives a link up only when its
+last ping is unanswered and its own timer woke on time. After a suspension it pings again and
+judges that answer, while `checkAlive` finds a dead link sooner.
+
 ADR 0118's guarantee holds: a Host that refuses a handshake doesn't silence the relay, so the
 probe is answered and no session ends. `suspect` keeps its 3 s wait and dials no stand-by.
 
@@ -56,7 +62,9 @@ probe is answered and no session ends. `suspect` keeps its 3 s wait and dials no
   resume.
 - Buffered records from before the suspension don't pass for life: only what arrives after the
   stand-by was dialled counts.
-- The Desktop App is unchanged: it sends neither `resumed` nor `away`, and never calls
+- The ping loop is shared, so a Mac that wakes from sleep keeps its working connections too, and
+  notices a dead one up to one ping interval (15 s) later than before.
+- Otherwise the Desktop App is unchanged: it sends neither `resumed` nor `away`, and never calls
   `cameToFront`. A Mac that sleeps has the same Offline problem, left for its own issue.
 - `retry` keeps the Offline clock: a Host the user retries by hand after 10 minutes of failures in
   use is still away if that fails.
