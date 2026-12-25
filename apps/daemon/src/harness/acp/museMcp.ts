@@ -18,11 +18,14 @@ const exists = async (path: string) => {
   }
 };
 
+/** Muse's project MCP servers, which it starts in a trusted Workspace. */
+export const PROJECT_MCP_FILE = ".mcp.json";
+
 const firstProjectConfig = async (cwd: string, canonical: string): Promise<string | null> => {
   // Cover nested workspaces and symlinked paths, regardless of how Muse locates the Git root.
   for (const base of new Set([resolve(cwd), canonical])) {
     for (let dir = base; ; dir = dirname(dir)) {
-      const file = join(dir, ".mcp.json");
+      const file = join(dir, PROJECT_MCP_FILE);
 
       if (await exists(file)) return file;
 
@@ -33,7 +36,7 @@ const firstProjectConfig = async (cwd: string, canonical: string): Promise<strin
   return null;
 };
 
-/** Muse 1.4.28 combines project and startup servers in trusted workspaces. */
+/** Muse (1.4.28 to 1.5.5) combines project and startup servers in trusted workspaces. */
 export const guardMuseWorkspace = Effect.fnUntraced(function* (cwd: string) {
   const { canonical, config } = yield* Effect.tryPromise({
     try: async () => {

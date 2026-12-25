@@ -16,8 +16,9 @@ import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatc
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS } from "./format.ts";
 import { frameText } from "./framing.ts";
 import {
-  HARNESS_QUESTION_AWAY_NOTE,
+  HARNESS_QUESTION_FOR_USER_NOTE,
   HARNESS_QUESTION_NOTE,
+  harnessQuestionText,
   watchMessageExcerpt,
 } from "./watchContent.ts";
 
@@ -176,7 +177,7 @@ export const watchQuestion = (
 };
 
 export const watchSignalText = (
-  { cause, text, from, requestId }: NavigatorSignal,
+  { cause, text, from, requestId, forUser }: NavigatorSignal,
   released = false,
   allow?: WorkerText
 ) => {
@@ -185,11 +186,13 @@ export const watchSignalText = (
   if (cause === "Navigator re-ask")
     return released ? "Navigator re-ask withdrawn on release." : text;
 
-  if (allowsWorkerText(allow, from, text !== "")) return frameText(watchMessageExcerpt(text));
+  if (allowsWorkerText(allow, from, text !== ""))
+    return frameText(watchMessageExcerpt(harnessQuestionText(text, forUser === true)));
 
-  const note = text.startsWith(HARNESS_QUESTION_AWAY_NOTE)
-    ? HARNESS_QUESTION_AWAY_NOTE
-    : HARNESS_QUESTION_NOTE;
+  const note =
+    forUser === true || text.startsWith(HARNESS_QUESTION_FOR_USER_NOTE)
+      ? HARNESS_QUESTION_FOR_USER_NOTE
+      : HARNESS_QUESTION_NOTE;
 
   // The Lead still waits on the user, whoever may read what it asks.
   return frameText(

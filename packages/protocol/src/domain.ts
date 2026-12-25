@@ -739,6 +739,8 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
    * show the card there; null when unknown, and from Daemons before ENG-1141.
    */
   callId: optionalNullable(Schema.String),
+  /** A quiet Lead's question its Navigator did not take: the user's to see (ADR 0124). */
+  forUser: Schema.optionalKey(Schema.Literal(true)),
   openedAt: Timestamp,
 }) {}
 

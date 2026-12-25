@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
@@ -605,4 +605,37 @@ test("P9-5: a Data approval also preserves In Terminal and is withdrawn on upgra
 
   expect(next.pending.size).toBe(0);
   expect(next.session.state).toBe("in-terminal");
+});
+
+describe("handing a question to the user (ADR 0124)", () => {
+  const asked = (kind: "question" | "command") => {
+    const working = record(run(["start"]));
+
+    const request = new ApprovalRequest(
+      Struct.assign(requestFor(workingTurn(working)!.id, "q"), { kind })
+    );
+
+    return folded(
+      working,
+      decideSession(working, { type: "harness.approvalRequested", request }).events
+    );
+  };
+
+  const hand = { type: "approval.handToUser", requestId: RequestId.make("q") } as const;
+
+  test("it stays one pending request in the same state, and is handed over once", () => {
+    const before = asked("question");
+    const after = folded(before, decideSession(before, hand).events);
+
+    expect([...after.pending.values()].map(({ id, forUser }) => [String(id), forUser])).toEqual([
+      ["q", true],
+    ]);
+    expect(after.session.state).toBe("needs-you");
+    expect(decideSession(after, hand).events).toEqual([]);
+  });
+
+  test("an approval, or a question already settled, is left alone", () => {
+    expect(decideSession(asked("command"), hand).events).toEqual([]);
+    expect(decideSession(record(run(["start"])), hand).events).toEqual([]);
+  });
 });
