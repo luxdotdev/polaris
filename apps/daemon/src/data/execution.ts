@@ -9,21 +9,21 @@ import { guardFunctions, type OutsideCalls } from "./functionGuard.ts";
 import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
 import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
 import {
-  checkPostgresCatalogLocks,
   checkPostgresReadWithoutLocks,
   postgresCatalogRead,
   postgresLocksReadable,
 } from "./postgresCatalogFacts.ts";
 import { refuseMixedCall } from "./postgresMixedRead.ts";
+import { inspected, watchPostgresRead } from "./postgresReadWatch.ts";
 import { commitWindow } from "./writeCommit.ts";
 import { DataPools } from "./pools.ts";
 import { decodeResult, type RawResult, typeName } from "./values.ts";
 import { serverEngine } from "./engine.ts";
-import { serverFailure, type AgentStatement } from "./agentError.ts";
+import { serverFailure, type AgentStatement, type ServerFailure } from "./agentError.ts";
 import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
 import { closedNote } from "./closedViews.ts";
-import { mysqlRelations, postgresRelations, postgresTables } from "./readRelations.ts";
+import { mysqlRelations, postgresTables } from "./readRelations.ts";
 import {
   hiddenByClosedViews,
   resultVisibility,
@@ -225,11 +225,14 @@ async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active)
       ? await mysqlCatalogRead(tx, statement, mode, input.source.database)
       : statement;
 
+  // Before the statement runs, so nothing it answers can tell what a catalog holds (V-560).
+  const listed = input.redact === true ? await listedMysql(tx, input, sql, mode) : undefined;
+
   const raw = await mysqlRead(tx, active, sql, params, input.limit + 1, {
     catalog: sql === statement ? undefined : mode,
   });
 
-  return { raw, hidden: await credentialColumns(tx, active, input, sql, mode, raw) };
+  return { raw, hidden: credentialColumns(active, sql, mode, raw, listed) };
 }
 
 function readParams(input: ReadInput, active: Active) {
@@ -262,18 +265,34 @@ async function agentPostgresRead(
   const params = readParams(input, active);
   const projects = plan.sql !== sql;
   refuseMixedCall(plan.ids, calls?.written === true);
-  const readable = await postgresLocksReadable(tx);
+  const options = { catalog: projects ? mode : undefined };
 
-  if (!readable)
+  const run = (watch?: ReadOptions["watch"]) =>
+    cursorRead(tx, active, plan.sql, params, input.limit + 1, { ...options, watch });
+
+  if (!(await postgresLocksReadable(tx))) {
     await checkPostgresReadWithoutLocks(tx, sql, mode, calls?.any === true || projects);
+    const raw = await run();
 
-  const raw = await cursorRead(tx, active, plan.sql, params, input.limit + 1, {
-    catalog: projects ? mode : undefined,
-  });
+    return { raw, hidden: credentialColumns(active, plan.sql, mode, raw, await unlisted(tx, raw)) };
+  }
 
-  if (readable) await checkPostgresCatalogLocks(tx, sql, mode, plan);
+  const watch = watchPostgresRead(tx, { sql, mode, plan, called: calls?.ids ?? [] });
 
-  return { raw, hidden: await credentialColumns(tx, active, input, plan.sql, mode, raw) };
+  await watch.starting();
+
+  // PostgreSQL aborts the transaction on an error; the savepoint lets the watch still ask why.
+  // The driver copies a returned array without its columns, so the result goes in an object.
+  const { raw } = await tx
+    .savepoint(async () => ({ raw: await run(watch) }))
+    .catch(function explain(error: Error) {
+      return active.stopped ? Promise.reject(error) : watch.failed(error);
+    });
+
+  if (active.stopped) return { raw, hidden: undefined };
+  const listed = (await watch.settled()) ?? (await unlisted(tx, raw));
+
+  return { raw, hidden: credentialColumns(active, plan.sql, mode, raw, listed) };
 }
 
 interface AgentReadPlan {
@@ -281,27 +300,13 @@ interface AgentReadPlan {
   readonly plan: Awaited<ReturnType<typeof postgresCatalogRead>>;
 }
 
-/** Polaris's own catalog reads, rolled back so their locks can't pass for the statement's (V-567). */
-async function prepareAgentRead(tx: TransactionSQL, sql: string, mode: LexicalMode) {
-  const release = new Error("release catalog inspection locks");
-  const prepared: AgentReadPlan[] = [];
+/** Polaris's own catalog reads before the statement, whose locks can't pass for its own (V-567). */
+const prepareAgentRead = (tx: TransactionSQL, sql: string, mode: LexicalMode) =>
+  inspected(tx, async (inner): Promise<AgentReadPlan> => {
+    const calls = await guardFunctions(inner, sql, mode, false, true);
 
-  await tx
-    .savepoint(async (inner) => {
-      const calls = await guardFunctions(inner, sql, mode, false, true);
-      prepared.push({ calls, plan: await postgresCatalogRead(inner, sql, mode) });
-      throw release;
-    })
-    .catch(function rolledBack(error) {
-      if (error !== release) throw error;
-    });
-
-  const [plan] = prepared;
-
-  if (plan === undefined) throw release;
-
-  return plan;
-}
+    return { calls, plan: await postgresCatalogRead(inner, sql, mode) };
+  });
 
 function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType<typeof guardSql>) {
   if (!["SHOW", "DESCRIBE", "DESC", "EXPLAIN"].includes(checked.keyword)) return checked.sql;
@@ -319,30 +324,35 @@ function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType
   );
 }
 
-/** Columns to hide from an agent. A catalog that can't be read leaves every table suspect. */
-async function credentialColumns(
-  tx: TransactionSQL,
+/** What a MySQL read reaches, or a refusal when that is a catalog. */
+async function listedMysql(tx: TransactionSQL, input: ReadInput, sql: string, mode: LexicalMode) {
+  const listed = await mysqlRelations(tx, sql, mode, input.source.database).catch(
+    function unlistedMysql(): ReadCatalog {
+      return { relations: [], unlisted: true, tables: [] };
+    }
+  );
+
+  if (listed.catalogView === true) throw catalogReadRefused();
+
+  return listed;
+}
+
+/** A catalog that can't be read leaves every table suspect. */
+const unlisted = async (tx: TransactionSQL, raw: RawResult): Promise<ReadCatalog> => ({
+  relations: [],
+  unlisted: true,
+  tables: await originTables(tx, raw),
+});
+
+/** Columns to hide from an agent. */
+function credentialColumns(
   active: Active,
-  input: ReadInput,
   sql: string,
   mode: LexicalMode,
-  raw: RawResult
+  raw: RawResult,
+  catalog: ReadCatalog | undefined
 ) {
-  if (input.redact !== true || active.stopped) return undefined;
-
-  // PostgreSQL aborts the transaction on an error, so its catalog read rolls back alone.
-  const listed =
-    mode.engine === "postgres"
-      ? tx.savepoint(function listRelations(inner) {
-          return postgresRelations(inner, sql, mode);
-        })
-      : mysqlRelations(tx, sql, mode, input.source.database);
-
-  const catalog = await listed.catch(async function unlisted(): Promise<ReadCatalog> {
-    return { relations: [], unlisted: true, tables: await originTables(tx, mode, raw) };
-  });
-
-  if (catalog.catalogView === true) throw catalogReadRefused();
+  if (catalog === undefined || active.stopped) return undefined;
   const { columns, untraced } = resultVisibility(sql, raw.columns, mode, catalog, raw.width);
 
   if (hiddenByClosedViews(sql, raw.columns, mode, catalog))
@@ -352,8 +362,7 @@ async function credentialColumns(
 }
 
 /** The result columns' origins that are tables; none when that can't be read either. */
-async function originTables(tx: TransactionSQL, mode: LexicalMode, raw: RawResult) {
-  if (mode.engine !== "postgres") return [];
+async function originTables(tx: TransactionSQL, raw: RawResult) {
   const ids = raw.columns.flatMap(({ table }) => (Predicate.isNumber(table) ? [table] : []));
 
   return tx
@@ -370,6 +379,10 @@ interface ReadOptions {
   readonly bytes?: number;
   /** Set when the SQL was rewritten for a catalog read, whose errors name what an agent may not see. */
   readonly catalog?: LexicalMode | undefined;
+  /** Told when the statement is planned but none of it has run, and when its text is refused. */
+  readonly watch?:
+    | { readonly planned: () => Promise<void>; readonly refused: (failure: ServerFailure) => void }
+    | undefined;
 }
 
 export async function mysqlRead(
@@ -411,11 +424,13 @@ export async function cursorRead(
   sql: string,
   params: Array<ReturnType<typeof bindValues>[number] | Uint8Array>,
   limit: number,
-  { bytes, catalog }: ReadOptions = {}
+  { bytes, catalog, watch }: ReadOptions = {}
 ) {
   const declare = tx`${tx.unsafe(`DECLARE polaris_data NO SCROLL CURSOR FOR\n${sql}`, params)}`;
   active.query = declare;
   await declare.catch((error) => {
+    watch?.refused(serverFailure(error));
+
     if (catalog !== undefined)
       refuseCatalogColumn(serverFailure(error), active.agent?.sql ?? "", catalog);
 
@@ -425,6 +440,7 @@ export async function cursorRead(
     });
   });
 
+  await watch?.planned();
   const describe = tx.unsafe<RawResult>("FETCH FORWARD 0 FROM polaris_data").simple().raw();
   active.query = describe;
   const metadata = await describe;
