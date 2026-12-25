@@ -147,6 +147,19 @@ export const redactDeep = (value: Json, text: (s: string) => string): Json => {
   return holdSecret(redacted) ? hideNumbers(redacted) : redacted;
 };
 
+/** `value` with `change` applied to every string in it, but not to object keys. */
+export const mapStrings = (value: Json, change: (text: string) => string): Json => {
+  if (Predicate.isString(value)) return change(value);
+
+  if (isArray(value)) return value.map((child) => mapStrings(child, change));
+
+  return isObject(value)
+    ? Object.fromEntries(
+        Object.entries(value).map(([key, child]) => [key, mapStrings(child, change)])
+      )
+    : value;
+};
+
 /** `root` with the node at `path` replaced by `change(node)`. */
 const updateAt = (root: Json, path: Path, change: (node: Json) => Json): Json => {
   if (path.length === 0) return change(root);
@@ -400,6 +413,23 @@ export const heldTail = (
 
   // Never cuts an escape sequence in two: the half held back would no longer read as one.
   return tail + openEscape(text.slice(0, text.length - tail));
+};
+
+/** Fewer characters than this at the end of a word say nothing: `text` ends in the `t` of `tskey-`. */
+const MIN_STARTED = 3;
+
+/** Length of the end of `text` that visibly starts a secret, for a string that is likely whole. */
+export const startedTail = (
+  text: string,
+  { forms, literals, readByteTails }: Omit<TextRedaction, "text">
+) => {
+  const tail = Math.max(
+    pendingTail(text, forms),
+    compactTail(text, forms),
+    escapedTail(text, literals, readByteTails)
+  );
+
+  return tail < MIN_STARTED ? 0 : tail;
 };
 
 /** Length of a dump block whose last line is unfinished: its columns still repeat the same bytes. */
