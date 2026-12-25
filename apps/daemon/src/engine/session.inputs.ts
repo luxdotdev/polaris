@@ -172,6 +172,8 @@ export const eventSchemas = {
   "inspector.approvalRequested": standard(Schema.Struct({ request: ApprovalRequest })),
   "data.approvalRequested": standard(Schema.Struct({ request: ApprovalRequest })),
   "harness.approvalRequested": standard(Schema.Struct({ request: ApprovalRequest })),
+  /** A quiet Lead's question its Navigator did not take is now the user's (ADR 0124). */
+  "approval.handToUser": standard(Schema.Struct({ requestId: RequestId })),
   "harness.approvalWithdrawn": standard(
     Schema.Struct({
       requestId: RequestId,

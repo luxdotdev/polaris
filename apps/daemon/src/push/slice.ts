@@ -45,7 +45,7 @@ type Need = Omit<LiveNeed, "session" | "harness">;
 
 interface TrackedNeed {
   readonly need: Need;
-  readonly requestKind: ApprovalRequest["kind"];
+  readonly request: Pick<ApprovalRequest, "kind" | "forUser">;
   readonly displaySessionId: string;
 }
 
@@ -90,7 +90,7 @@ const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string)
   const appOnly = !whole || !plainAlwaysAllowed(request);
 
   return {
-    requestKind: request.kind,
+    request,
     displaySessionId,
     need: {
       at: seconds(request.openedAt),
@@ -225,8 +225,8 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
   );
 
 const visibleNeeds = (state: SliceState) =>
-  [...state.needs].filter(([, { need, requestKind }]) =>
-    requestNotifies(state.quietLeads.has(need.sessionId), requestKind)
+  [...state.needs].filter(([, { need, request }]) =>
+    requestNotifies(state.quietLeads.has(need.sessionId), request)
   );
 
 export const visibleNeedKeys = (state: SliceState) => visibleNeeds(state).map(([key]) => key);

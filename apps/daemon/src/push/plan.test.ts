@@ -32,6 +32,7 @@ import {
 import {
   approval,
   event,
+  questionHandedToUser,
   approvalRequested,
   backgroundTasks,
   CHILD_ID,
@@ -186,6 +187,22 @@ test("a navigated Lead's completion and question are quiet, not its approval", (
   );
 
   expect(sent.map((m) => [m.kind, m.requestId])).toEqual([["needs-you", "approval"]]);
+});
+
+test("a quiet Lead's question is pushed once it is handed to the user, even from a hold", () => {
+  const context = { ...host, now: 1 };
+
+  const quiet = [snapshot(), synchronized(), startGraph(true), attached()].reduce(
+    (state, item) => planItem(state, item, context).state,
+    emptyPlan
+  );
+
+  const handed = questionHandedToUser("q");
+  const held = hold([], planItem(quiet, handed, context).send);
+
+  expect(
+    held.filter((push) => pushStillNotifies(quiet, push)).map((push) => push.message.requestId)
+  ).toEqual(["q"]);
 });
 
 test("a Subagent question pushes under its quiet Lead's title", () => {

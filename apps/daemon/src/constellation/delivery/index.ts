@@ -26,7 +26,11 @@ import { hasWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndex } from "../../usage/index.ts";
 import { graphEvent, type ConstellationRecord } from "../../store/constellation.ts";
-import { relayHarnessQuestions } from "../navigator/harnessQuestion.ts";
+import {
+  handQuestionsToUser,
+  nextQuestionFallback,
+  relayHarnessQuestions,
+} from "../navigator/harnessQuestion.ts";
 import { checkLeadQuestions, LEAD_PROSE_BATCH } from "../navigator/proseBackstop.ts";
 import { reaskNavigator } from "../navigator/reask.ts";
 import { ConstellationOwner } from "../runtime.ts";
@@ -135,7 +139,7 @@ const make = Effect.gen(function* () {
   /** One Navigator wake per Constellation (ADR 0124): its Lead's ended Turns, coalesced. */
   const watchTimers = new Map<ConstellationId, Timer>();
   const watchMarks = new Map<ConstellationId, WatchMark>();
-  /** One worker wake per Constellation: its next held wait (ENG-742) or lease (ENG-1015) runs out. */
+  /** One wake per Constellation: its next held wait (ENG-742), lease (ENG-1015) or question fallback. */
   const waitTimers = new Map<ConstellationId, Timer>();
   /** Expired waits already handed to the nudge, by `[attemptId, turnId]`. */
   const expired = new Set<string>();
@@ -413,6 +417,12 @@ const make = Effect.gen(function* () {
     const record = (yield* store.model).constellations.get(id);
 
     if (record === undefined || record.graph.hostId !== owner) return;
+    yield* handQuestionsToUser(id).pipe(
+      Effect.provideService(EventStore, store),
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not hand the Lead's Harness question to the user", cause)
+      )
+    );
     const pending = pendingInputs(record);
 
     for (const sessionId of new Set(record.graph.attempts.map((a) => a.sessionId))) {
@@ -432,12 +442,14 @@ const make = Effect.gen(function* () {
     const source = { hostId: owner, resources: model.hostResources ?? emptyResources(), now };
     yield* nudgeExpired(id, now);
 
-    yield* armWait(
-      id,
-      record.graph.state === "running" ? workerWake(record, model, now) : null,
-      now
-    );
     const current = model.constellations.get(id);
+
+    const wakes = [
+      record.graph.state === "running" ? workerWake(record, model, now) : null,
+      current === undefined ? null : nextQuestionFallback(model, current, now),
+    ].filter((at) => at !== null);
+
+    yield* armWait(id, wakes.length === 0 ? null : Math.min(...wakes), now);
     const watch = current === undefined ? null : watchWindow(current);
     const navigatorId = current === undefined ? undefined : watchRecipient(current);
 

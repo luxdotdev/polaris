@@ -56,6 +56,7 @@ import { attributeApproval } from "./approvals/subagents.ts";
 import {
   backToWork,
   decisionRefusal,
+  handedToUser,
   withdrawn,
   withdrawDaemonApprovals,
   rememberedGrant,
@@ -435,6 +436,8 @@ export const sessionMachine = createMachine({
       approvalRequested(need(context), event, enq, "needs-you"),
     "harness.approvalRequested": ({ context, event }, enq) =>
       approvalRequested(need(context), event, enq, "needs-you"),
+    "approval.handToUser": ({ context, event }, enq) =>
+      settle(enq, need(context), handedToUser(need(context), event.requestId)),
     "harness.approvalWithdrawn": ({ context, event }, enq) => {
       const record = need(context);
 

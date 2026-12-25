@@ -25,7 +25,7 @@ import {
   type PushRegistration,
   type WakeOutcome,
 } from "@polaris/protocol/relay";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Option, Schema, Stream, Struct } from "effect";
 import { RelayRoute } from "../linkedDevices/route.ts";
 import type { PushTarget } from "../linkedDevices/store.ts";
 import { patchSession } from "../store/model.ts";
@@ -183,6 +183,16 @@ export const approvalRequested = (id: string, kind: ApprovalRequest["kind"] = "c
   event(
     DomainEvent.cases.ApprovalRequested.make({
       request: kind === "command" ? commandApproval(id) : approval(id, kind),
+    })
+  );
+
+/** A Lead's question recorded again once it is the user's (ADR 0124). */
+export const questionHandedToUser = (id: string) =>
+  event(
+    DomainEvent.cases.ApprovalRequested.make({
+      request: new ApprovalRequest(
+        Struct.assign(approval(id, "question"), { forUser: true as const })
+      ),
     })
   );
 
