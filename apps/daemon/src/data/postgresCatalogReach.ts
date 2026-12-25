@@ -2,7 +2,7 @@
 import type { SQL } from "bun";
 import { reviewedPostgresFunctions } from "./postgresCatalogFacts.ts";
 import { FIRST_USER_OID, unreviewedCode } from "./postgresMixedRead.ts";
-import { isIdentifier, symbol, word } from "./readShape.ts";
+import { closing, isIdentifier, symbol, word } from "./readShape.ts";
 import { readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 
 /** Function oids: those whose text reads a catalog, and all that may, dynamic SQL and other languages too. */
@@ -63,15 +63,39 @@ const readsRelation = (tokens: Tokens, i: number, ctes: ReadonlySet<string>) => 
   );
 };
 
-const definedNames = (tokens: Tokens) =>
+/** Where each window of `WINDOW w AS (…), v AS (…)` is named, which hides no relation. */
+const windowNames = (tokens: Tokens) =>
   new Set(
+    tokens.flatMap((token, i) => {
+      const named: number[] = [];
+
+      if (!word(token, "window")) return named;
+
+      for (let at = i + 1; word(tokens[at + 1], "as") && symbol(tokens[at + 2], "(");) {
+        named.push(at);
+        const next = closing(tokens, at + 2) + 1;
+
+        if (!symbol(tokens[next], ",")) break;
+        at = next + 1;
+      }
+
+      return named;
+    })
+  );
+
+const definedNames = (tokens: Tokens) => {
+  const windows = windowNames(tokens);
+
+  return new Set(
     tokens.flatMap((token, i) =>
+      !windows.has(i) &&
       word(tokens[i + 1], "as") &&
       (symbol(tokens[i + 2], "(") || word(tokens[i + 2], "materialized", "not"))
         ? [token.lower]
         : []
     )
   );
+};
 
 /** The names in a function's text; undefined when it runs text of its own or can't be split. */
 export function mentions(

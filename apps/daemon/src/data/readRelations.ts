@@ -438,7 +438,7 @@ const routineCalls = ({ text, schema, mode }: ViewText, writer: "server" | "pers
 
   return [
     ...called,
-    ...storedCalls(tokens, schema, writer).map((key) => typedKey("FUNCTION", key)),
+    ...storedCalls(tokens, schema, writer, mode).map((key) => typedKey("FUNCTION", key)),
   ];
 };
 
@@ -473,7 +473,8 @@ const routinesStarted = async (
   tx: CatalogReader,
   direct: ReadonlyArray<string>,
   behind: ReadonlyArray<string>,
-  { asked, listed }: Followed
+  { asked, listed }: Followed,
+  mode: LexicalMode
 ) => {
   const calls = [...new Set([...direct, ...behind])].filter((call) => !asked.has(call));
 
@@ -481,7 +482,7 @@ const routinesStarted = async (
   const rows = calls.length === 0 ? [] : await routinesCalled(tx, calls);
 
   for (const row of rows) listed.add(typedKey(row.type, routineKey(row.schema_name, row.name)));
-  const bodies = rows.flatMap(routineBody);
+  const bodies = rows.flatMap((row) => routineBody(row, mode));
 
   // MySQL itself refuses a statement that calls a routine this user may not run.
   return {
@@ -512,7 +513,7 @@ async function catalogsReached(
       ...bodies.flatMap((body) => routineCalls(body, "person")),
     ];
 
-    const started = await routinesStarted(tx, direct, behind, followed);
+    const started = await routinesStarted(tx, direct, behind, followed, statement.mode);
     [bodies, direct] = [started.bodies, []];
 
     if (bodies.some(bodyReadsCatalog)) return READS_CATALOG;
@@ -556,12 +557,11 @@ const routinesCalled = async (tx: CatalogReader, calls: ReadonlyArray<string>) =
   );
 
 /** A routine's text; none when this user may run it and not read it. */
-const routineBody = ({
-  schema_name: schema,
-  sql_mode: sqlMode,
-  definition: text,
-}: (typeof Routines.Type)[number]): ReadonlyArray<RoutineBody> =>
-  text === null ? [] : [{ schema, text, mode: { engine: "mysql", sqlMode } }];
+const routineBody = (
+  { schema_name: schema, sql_mode: sqlMode, definition: text }: (typeof Routines.Type)[number],
+  { version }: LexicalMode
+): ReadonlyArray<RoutineBody> =>
+  text === null ? [] : [{ schema, text, mode: { engine: "mysql", sqlMode, version } }];
 
 interface RoutineReads {
   readonly credential: boolean;
@@ -574,7 +574,7 @@ const READS_CREDENTIAL: RoutineReads = { credential: true, closed: [] };
 type RoutineBody = Body & SqlText;
 
 const callsIn = ({ text, schema, mode }: ViewText, writer: "server" | "person") =>
-  storedCalls(readTokens(text, mode) ?? [], schema, writer);
+  storedCalls(readTokens(text, mode) ?? [], schema, writer, mode);
 
 /** The functions' reads of tables: a credential column, or something that can't be traced. */
 const bodyReads = async (
@@ -648,7 +648,7 @@ async function routineReads(
 
     if (rows.length === 0) return { credential: false, closed };
 
-    bodies = rows.flatMap(routineBody);
+    bodies = rows.flatMap((row) => routineBody(row, mode));
 
     if (bodies.length < rows.length || bodies.some(opaque)) return READS_CREDENTIAL;
 

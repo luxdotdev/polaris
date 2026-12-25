@@ -45,9 +45,9 @@ const tablePlace = (tokens: Tokens, i: number) => {
   // `{oj a LEFT JOIN b}`
   if (word(before, "oj")) return symbol(tokens[i - 2], "{");
 
-  if (symbol(before, "(")) return !word(tokens[i - 2], "index", "key", "partition");
-
-  return symbol(before, ",") || word(before, "from", "join", "straight_join");
+  return (
+    symbol(before, ",") || symbol(before, "(") || word(before, "from", "join", "straight_join")
+  );
 };
 
 /** Where a CTE's name stands for it; anywhere else the same name is a table's. */
