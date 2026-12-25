@@ -2,7 +2,7 @@
 /**
  * Runs frame documents in real Chrome, in `<iframe sandbox="allow-scripts" srcdoc>` as the Desktop
  * App does: the CSP blocks egress, heights arrive, pv:theme applies live, the examples render, and
- * each frame's own guard empties its closed shadow roots (happy-dom shares one guard across frames).
+ * chart tooltips follow the pointer, and each frame's own guard empties its closed shadow roots (happy-dom shares one guard across frames).
  *
  *   bun scripts/browser-check.ts [--chrome <path>] [--shots <dir>]
  *
@@ -14,6 +14,7 @@ import { Schema } from "effect";
 import { chromium } from "playwright-core";
 import { VISUALIZATION_EXAMPLES } from "../examples/index.ts";
 import { buildFrameDocument, type FrameDocumentOptions } from "../src/index.ts";
+import { hoverCharts } from "./hover.ts";
 
 const flag = (name: string): string | undefined => {
   const at = process.argv.indexOf(name);
@@ -311,6 +312,13 @@ for (const name of Object.keys(VISUALIZATION_EXAMPLES)) {
     );
   }
 }
+
+for (const { kind, problems } of await hoverCharts(browser, doc))
+  check(
+    `${kind}: the tooltip is the hovered mark's, beside the pointer`,
+    problems.length === 0,
+    problems.join("; ")
+  );
 
 if (shots !== undefined) {
   mkdirSync(shots, { recursive: true });
