@@ -50,11 +50,61 @@ test("a file moved from one past the other's cut-short list may hold its text", 
 
   expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
   // Listed whole, theirs never held z.md.
-  expect(read(mine, writer({ "b.md": named }), { "a.md": "plan" })).toEqual(["a.md"]);
+  expect(read(mine, writer({ "b.md": command("other") }), { "a.md": "plan" })).toEqual(["a.md"]);
 });
 
 test("when both lists are cut short, a moved file may be in neither", () => {
   const mine = writer({ "a.md": command("plan") }, ["y.md"]);
 
   expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
+});
+
+const tool = (removed: ReadonlyArray<string>, added: ReadonlyArray<string>): Claim => ({
+  how: "edit",
+  edits: [{ removed, added }],
+});
+
+test("text of a file that is gone stays out of one only this session's tools edited", () => {
+  const theirs = writer({ "b.md": tool([], ["plan"]) });
+  const mine = writer({ "a.md": tool([], ["mine"]) });
+
+  expect(read(mine, theirs, { "a.md": "plan" })).toEqual([]);
+  expect(read(mine, theirs, { "a.md": "mine" })).toEqual(["a.md"]);
+});
+
+test("so does text gone from a file still there, in whatever order the other wrote it", () => {
+  const files = { "a.md": "plan", "b.md": "new" };
+  const [put, took] = [tool(["new"], ["plan"]), tool(["plan"], ["new"])];
+
+  for (const claims of [[put], [put, took], [took, put]])
+    expect(
+      read(
+        writer({ "a.md": command("plan") }),
+        { ...writer({}), claims: new Map([["b.md", claims]]) },
+        files
+      )
+    ).toEqual([]);
+
+  expect(
+    read(writer({ "a.md": command("mine") }), writer({ "b.md": put }), { ...files, "a.md": "mine" })
+  ).toEqual(["a.md"]);
+});
+
+test("nor is a file shown that may hold text moved from one the other changed by name alone", () => {
+  const files = { "a.md": "plan", "b.md": "new" };
+  const theirs = writer({ "b.md": named });
+  const took: Claim = { how: "command", edits: [{ removed: ["plan"], added: ["new"] }] };
+
+  expect(read(writer({ "a.md": command("plan"), "b.md": took }), theirs, files)).toEqual([]);
+  expect(read(writer({ "a.md": command("plan"), "b.md": named }), theirs, files)).toEqual([]);
+  // Past the end of the other's cut-short list, it may be one of theirs.
+  expect(
+    read(
+      writer({ "a.md": command("plan"), "b.md": took }),
+      writer({ "a0.md": command() }, ["a0.md"]),
+      { ...files, "a0.md": "" }
+    )
+  ).toEqual([]);
+  // This session's commands took nothing out of that file.
+  expect(read(writer({ "a.md": command("plan") }), theirs, files)).toEqual(["a.md"]);
 });

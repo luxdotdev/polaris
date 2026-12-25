@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, symlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Actor, SessionId } from "@polaris/protocol";
+import { SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- a fake channel for tests, not a service of the Daemon.
 import { makeFakeBlobChannel } from "../../files/testing.ts";
@@ -13,7 +13,7 @@ import { gitText } from "../git.ts";
 import { handleGitDiff } from "../GitRpcs.ts";
 import { HEAVY_GIT_MS, removeTempDir, tempDir } from "../testing.ts";
 import { attributeTurns } from "./index.ts";
-import { SharedCheckout, type SharedSession } from "./testing.ts";
+import { SharedCheckout, type SharedSession, TEAMMATE } from "./testing.ts";
 
 const open: Array<SharedCheckout> = [];
 
@@ -33,18 +33,6 @@ const FILES = {
   "src/plums.ts": lines("plum"),
   "src/shared.ts": lines("shared"),
   "old.ts": lines("old"),
-};
-
-/** What the Share gate puts on a Teammate's request it let through. */
-const TEAMMATE = {
-  actor: Actor.cases.Client.make({}),
-  grant: ["read"],
-  role: "commenter",
-} satisfies RequestShare["Service"];
-
-const move = (checkout: SharedCheckout, from: string, to: string) => {
-  checkout.write(to, checkout.read(from));
-  checkout.remove(from);
 };
 
 /** Two sessions at work in one checkout, both Turns started. */
@@ -806,7 +794,7 @@ describe("a Teammate's Share of one session", () => {
     const { checkout, mine, theirs } = await two();
     await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
     await theirs.edit("src/shared.ts", { from: "shared 5\n", to: "secret plan\n" });
-    await mine.command(() => move(checkout, "src/shared.ts", "src/moved.ts"));
+    await mine.command(() => checkout.move("src/shared.ts", "src/moved.ts"));
     await mine.command(() => checkout.write("built.js", "built\n"));
     await mine.end();
     await theirs.end();
@@ -821,7 +809,7 @@ describe("a Teammate's Share of one session", () => {
     const { checkout, mine, theirs } = await two();
     await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
     await theirs.create("plan.md", "secret plan\n");
-    await mine.command(() => move(checkout, "plan.md", "notes.md"));
+    await mine.command(() => checkout.move("plan.md", "notes.md"));
     await mine.end();
 
     const { files, other, text } = await read(mine);
@@ -842,7 +830,7 @@ describe("a Teammate's Share of one session", () => {
     await theirs.create("plan.md", "secret plan\n");
     await theirs.end();
     await mine.start();
-    await mine.command(() => move(checkout, "plan.md", "notes.md"));
+    await mine.command(() => checkout.move("plan.md", "notes.md"));
     await mine.end();
 
     const { files, text } = await read(mine, "session");
@@ -853,7 +841,7 @@ describe("a Teammate's Share of one session", () => {
   it("its own rename is still shown as one", async () => {
     const { checkout, mine, theirs } = await two();
     await theirs.edit("src/plums.ts", { from: "plum 4", to: "plum four" });
-    await mine.command(() => move(checkout, "old.ts", "renamed.ts"));
+    await mine.command(() => checkout.move("old.ts", "renamed.ts"));
     await mine.end();
     await theirs.end();
 

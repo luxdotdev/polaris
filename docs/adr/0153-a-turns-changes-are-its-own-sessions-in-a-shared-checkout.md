@@ -71,9 +71,13 @@ for them the Daemon decides more strictly than for the owner, on every request m
   is nothing to attribute with, the diff is refused, never answered whole.
 - A file another session also changed is left out, whether or not the edits could be told apart: a
   mark would carry the other's lines, and a proven part has them as context. The rule is
-  `ownFiles.ts`, over the same verdicts. It also leaves out a file this session's command or Turn
-  may have moved the other's text into: one that adds a line the other had put in a file both
-  touched and that is now gone, or any such file when those lines aren't known.
+  `ownFiles.ts`, over the same verdicts. It also leaves out a file the other's text may have been
+  moved into, once that text isn't where the other put it: its file is gone, whoever removed it, or
+  no longer holds a line the other put in it, or the other's change to it is known by name alone.
+  Then a file stays only if this session's evidence accounts for every edit of its diff, and its
+  commands and Turns put none of those lines in it, nor any they took out of a file the other changed
+  by name alone. When the lines aren't known on either side, or the file is gone and the other's
+  aren't, any file its commands or Turns changed is left out.
 - While another may have written without a record, only files this session's evidence accounts for
   stay: every edit of the file's diff must be one its file tools recorded, or one its commands or lone
   Turns made before the first such moment (V-517). The rest is left out, moves, binaries and mode
@@ -85,7 +89,11 @@ for them the Daemon decides more strictly than for the owner, on every request m
   root (`reaching.ts`), compared as the root's volume compares paths: in any case where it takes any,
   with an accent composed or not, and with `//` or `/./` in it (`spellingOn`). SQLite first finds the
   Turns whose items may name the root, so the items of the Host's other sessions aren't read. It looks
-  for the folder's own name first, which most items fail. The feed's rule below asks the same.
+  for the folder's own name first, which most items fail. The feed's rule below asks the same. Its
+  Harness Subagents that outlived an earlier Turn are looked for as a neighbour's are.
+- Once such a session has written here, it is weighed as one that started here, even when none of
+  the paths it wrote is among the changes: one may have been moved or removed, and while its Turn
+  is open its next write may not be recorded yet. One that wrote nothing here changes nothing.
 - What was left out is only counted (`otherChanges.more`). No path, title, line or tree of it is sent.
 - The files a shell command saw change (ADR 0117) are recorded whoever wrote them, so a Teammate's
   session feed and history leave them out of a command whose Turn overlapped another session's. A
