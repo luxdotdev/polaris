@@ -65,13 +65,14 @@ const decodeUpdate = Schema.decodeUnknownSync(SessionUpdate);
 const acpRun = async (
   harness: AcpKind,
   updates: ReadonlyArray<object>,
-  between: () => void = () => {}
+  between: () => void = () => {},
+  cwd = worktree
 ) => {
   const places = new CommandPlaces();
   const entries: Array<DomainEvent> = [turn(T, 0)];
   const events: Array<HarnessEvent> = [];
 
-  const translator = newTranslator(worktree, {
+  const translator = newTranslator(cwd, {
     harness,
     fxOutput: () => "ok",
     emit: (event) => events.push(event),
@@ -195,6 +196,42 @@ test("fx: the result names the directory by its resolved path, relative to nothi
   }
 });
 
+test("fx: a relative directory counts under the tidied name fx ends with, in a linked checkout", async () => {
+  const checkout = join(dir, "checkout");
+  symlinkSync(worktree, checkout, "junction");
+
+  const run = async (given: string, end: string) => {
+    const updates = [fxStart(given), ended("run", fxResult(join(checkout, end)))];
+
+    return receipt(await acpRun("fx", updates, () => {}, checkout), "fx");
+  };
+
+  expect(await run("./pkg", "pkg")).toBe("run");
+  expect(await run("pkg/", "pkg")).toBe("run");
+  expect(await run("pkg/../pkg", "pkg")).toBe("run");
+  expect(await run("./pkg", "other")).toEqual(REFUSED);
+});
+
+test("a call announced without its input counts where the update that brings it says", async () => {
+  const announced = { ...started("run", {}), rawInput: undefined };
+  const end = ended("run", { rawOutput: { exit_code: 0 } });
+
+  const run = async (input: Fields, between?: () => void) => {
+    const update = { sessionUpdate: "tool_call_update", toolCallId: "run", rawInput: input };
+
+    return receipt(await acpRun("copilot", [announced, update, end], between), "copilot");
+  };
+
+  expect(await run({ command: "bun test" })).toBe("run");
+  expect(await run({ command: "bun test", cwd: "pkg" })).toBe("run");
+  expect(await run({ command: "bun test", cwd: elsewhere })).toEqual(REFUSED);
+  expect(await run({ command: "bun test", cwd: elsewhere }, repoint)).toEqual(REFUSED);
+
+  // Input that only comes with the end says nothing of where the command started.
+  const late = [announced, { ...end, rawInput: { command: "bun test" } }];
+  expect(await receipt(await acpRun("copilot", late), "copilot")).toEqual(REFUSED);
+});
+
 test.each([
   ["antigravity", { CommandLine: "bun test" }, "Cwd"],
   ["muse", { command: "bun test" }, "workdir"],
@@ -227,7 +264,7 @@ test("cursor: its input never says where a command was sent, so only the command
   expect(await receipt(entries, "cursor")).toEqual(REFUSED);
 
   expect(await refusalText(entries, "cursor")).toEqual([
-    "The Harness didn't say which directory `bun test` ran in",
+    "Polaris can't tell which directory `bun test` ran in",
     `Rerun it as one command starting with \`cd ${worktree} && \`, or report it as { label, text }.`,
   ]);
 

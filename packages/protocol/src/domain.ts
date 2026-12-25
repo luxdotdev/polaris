@@ -529,6 +529,11 @@ export const TurnItem = Schema.TaggedUnion({
     cwd: Schema.String,
     /** `cwd` resolved by the Daemon when it first saw the command; null if it couldn't (V-87). */
     realCwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /**
+     * Where a Constellation's command ran, however it ended: the checkout it stayed in, or the
+     * directory when it is none of the Constellation's (ADR 0011). Absent when that isn't known.
+     */
+    ranIn: Schema.optionalKey(Schema.String),
     ranOn: Schema.optionalKey(CommandCode),
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
