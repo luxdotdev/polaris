@@ -8,10 +8,7 @@ import { followHost } from "../../src/home/feed/follow.ts";
 import { relayTransport } from "../../src/relay/transport.ts";
 import { type HostConnection, openHostConnection } from "../../src/runtime/hostConnection.ts";
 
-/**
- * Coming to the front, as `CheckAlive` does it. The one place to change when the app gets another
- * way in: every resume scenario goes through here.
- */
+/** Coming to the front, as `CheckAlive` does it (ADR 0167): every resume scenario goes through here. */
 export const comeToFront = (connections: ReadonlyArray<HostConnection>) => {
   for (const connection of connections) connection.checkAlive();
 };

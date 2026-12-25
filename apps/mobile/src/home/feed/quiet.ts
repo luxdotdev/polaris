@@ -75,19 +75,16 @@ export interface Absence {
 interface Seen {
   readonly state: ConnectionState;
   readonly attempt: number;
+  /** When the app last came back to the front; null before it ever did. */
+  readonly frontAt: number | null;
 }
 
-/** The absence after the connection says `seen`; `resumedAt` is when the app last came back. */
-export const onStatus = (
-  absence: Absence | null,
-  seen: Seen,
-  resumedAt: number | null,
-  now: number
-): Absence | null => {
+/** The absence after the connection says `seen`. */
+const onStatus = (absence: Absence | null, seen: Seen, now: number): Absence | null => {
   if (seen.state === "connected") return null;
 
   if (absence === null) {
-    const resumed = resumedAt !== null && now - resumedAt < RESUME_WINDOW_MS;
+    const resumed = seen.frontAt !== null && now - seen.frontAt < RESUME_WINDOW_MS;
 
     return { phase: resumed ? "resume" : "dropped", since: now, before: seen.attempt };
   }
@@ -96,10 +93,9 @@ export const onStatus = (
   return seen.attempt < absence.before ? { ...absence, before: seen.attempt } : absence;
 };
 
-export const onResume = (absence: Absence | null, seen: Seen, now: number): Absence | null =>
-  absence === null || seen.state === "connected"
-    ? null
-    : { phase: "resume", since: now, before: seen.attempt };
+/** The absence of a Host still away as the app comes back: it starts over with the next attempt. */
+const onResume = (absence: Absence | null, seen: Seen, now: number): Absence | null =>
+  absence === null ? null : { phase: "resume", since: now, before: seen.attempt };
 
 const boundaries = (phase: Phase) => ({
   brief: phase === "resume" ? RESUME_BRIEF_MS : 0,
@@ -122,9 +118,9 @@ const nextAt = (absence: Absence, now: number): number | null => {
   return [absence.since + brief, absence.since + long].find((boundary) => boundary > now) ?? null;
 };
 
-/** The part of a HostConnection a track reads; a thread's test host has no `attempt`. */
+/** The part of a HostConnection a track reads; a thread's test host says only its state. */
 export interface QuietSource {
-  readonly status: () => { readonly state: ConnectionState; readonly attempt?: number };
+  readonly status: () => { readonly state: ConnectionState } & Partial<Seen>;
   readonly subscribe: (listener: () => void) => () => void;
 }
 
@@ -139,30 +135,25 @@ const same = (a: ShownConnection, b: ShownConnection) =>
     ? a.connection === b.connection
     : a._tag === b._tag;
 
-export interface Resumes {
-  /** When the app last came back to the front; null before it ever did. */
-  readonly at: () => number | null;
-  readonly subscribe: (listener: () => void) => () => void;
-}
-
-/** Follows `source` for as long as it lives: a closed connection drops its listeners. */
-export const trackQuiet = (source: QuietSource, resumes: Resumes): QuietTrack => {
+/** Follows `source`, and nothing else, for as long as it lives: closing it drops its listeners. */
+export const trackQuiet = (source: QuietSource): QuietTrack => {
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const seen = (): Seen => {
-    const { state, attempt = 0 } = source.status();
+    const { state, attempt = 0, frontAt = null } = source.status();
 
-    return { state, attempt };
+    return { state, attempt, frontAt };
   };
 
   const first = seen();
+  let { frontAt } = first;
 
   // A connection just opened hasn't dropped: its first attempt is on its way.
   let absence: Absence | null =
     first.state === "reconnecting"
       ? { phase: "launch", since: Date.now(), before: 0 }
-      : onStatus(null, first, resumes.at(), Date.now());
+      : onStatus(null, first, Date.now());
 
   const look = (): ShownConnection => {
     const { state, attempt } = seen();
@@ -193,11 +184,12 @@ export const trackQuiet = (source: QuietSource, resumes: Resumes): QuietTrack =>
   };
 
   source.subscribe(() => {
-    absence = onStatus(absence, seen(), resumes.at(), Date.now());
-    update();
-  });
-  resumes.subscribe(() => {
-    absence = onResume(absence, seen(), Date.now());
+    const next = seen();
+    const now = Date.now();
+
+    if (next.frontAt !== frontAt) absence = onResume(absence, next, now);
+    ({ frontAt } = next);
+    absence = onStatus(absence, next, now);
     update();
   });
   update();

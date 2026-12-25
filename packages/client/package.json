@@ -27,6 +27,7 @@
     "./rpc": "./src/rpc.ts",
     "./selfTraces/logger": "./src/selfTraces/logger.ts",
     "./selfTraces/logs": "./src/selfTraces/logs.ts",
+    "./suspension": "./src/suspension.ts",
     "./usage": "./src/usage/index.ts",
     "./userPath": "./src/userPath.ts",
     "./wsl": "./src/wsl/index.ts",

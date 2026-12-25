@@ -38,7 +38,8 @@ Offline clock too, or the Host would flash Offline.
 2. With no answer after 250 ms, a stand-by socket is dialled beside the old one.
 3. The first to hear from the relay wins. The probe's answer closes the stand-by. The relay's
    challenge on the stand-by, with nothing heard on the old socket since it was dialled, ends the
-   old one.
+   old one. If the stand-by gets no greeting, the end of the probe's wait judges by the same mark:
+   records buffered before the suspension can be read first, and don't count as life.
 4. Only then does the stand-by prove the device's key. The relay closes the older of two sockets
    that prove the same key, so proving it sooner would end a live socket's sessions.
 
@@ -49,6 +50,11 @@ pending backoff ends at once with its count reset, and a dial unanswered for 3 s
 last ping is unanswered and its own timer woke on time. After a suspension it pings again and
 judges that answer, while `checkAlive` finds a dead link sooner.
 
+The same holds for the waits of coming to the front itself: the pong's 5 s, the probe's 3 s and
+the stand-by's 250 ms. A glance at the app on a slow network can end in a suspension with an answer
+still due, and on waking the overdue timer runs before that answer is read. A wait that ends more
+than 1 s late (`packages/client/src/suspension.ts`) starts over instead of ending the link.
+
 ADR 0118's guarantee holds: a Host that refuses a handshake doesn't silence the relay, so the
 probe is answered and no session ends. `suspect` keeps its 3 s wait and dials no stand-by.
 
@@ -57,6 +63,8 @@ probe is answered and no session ends. `suspect` keeps its 3 s wait and dials no
 - At a 60 ms round trip a black-holed socket is found dead after 430 ms, and its Hosts have
   sessions again in under 1 s (`foreground.test.ts`, on a virtual clock with simulated network
   delays; not measured on a phone).
+- `HostStatus.frontAt` says when the app last came to the front, so what the screens say of a resume
+  (ADR 0168) is read off the connection and needs no listener of its own.
 - A live socket that takes over 250 ms to answer costs one extra dial, dropped unproven. One that
   stays silent for a whole dial, behind a large upload for example, is replaced, and its feeds
   resume.

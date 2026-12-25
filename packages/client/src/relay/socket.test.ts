@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import {
   decodeDataFrame,
   encodeControl,
@@ -8,6 +8,7 @@ import {
 } from "@polaris/protocol/relay";
 import { generateRelayIdentity, generateStaticKeyPair } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
+import { OVERSLEPT_MS } from "../suspension.ts";
 import { openSession } from "./session.ts";
 import {
   PROBE_TIMEOUT_MS,
@@ -158,6 +159,24 @@ afterEach(() => {
   cleanups.splice(0).forEach((cleanup) => cleanup());
 });
 
+/** Every WebSocket dialled from now on, oldest first. */
+const recordDials = () => {
+  const dialled: Array<WebSocket> = [];
+  const Real = globalThis.WebSocket;
+
+  globalThis.WebSocket = class extends Real {
+    constructor(url: string | URL) {
+      super(url);
+      dialled.push(this);
+    }
+  };
+  cleanups.push(() => {
+    globalThis.WebSocket = Real;
+  });
+
+  return dialled;
+};
+
 /** A ready socket with a session listening for a Host, and what that session lost. */
 const setup = async (backoff: (attempt: number) => number = () => 0) => {
   const identity = generateRelayIdentity();
@@ -213,6 +232,43 @@ describe("a relay socket a session found quiet", () => {
     await relay.waitProbes(1);
     timer.fire();
     await relay.waitDials(2);
+
+    expect(lost).toEqual(["the relay stopped answering"]);
+  });
+});
+
+describe("a relay socket whose app is suspended with a probe unanswered", () => {
+  test("keeps its sessions when the answer is read only after the overdue waits end", async () => {
+    const { relay, socket, lost, timers } = await setup();
+    const before = socket.heardMark;
+    relay.state.answering = false;
+    setSystemTime(Date.now());
+
+    socket.cameToFront();
+    const [probe, standby] = [await timers.nextTimer(), await timers.nextTimer()];
+    await relay.waitProbes(1);
+    setSystemTime(Date.now() + PROBE_TIMEOUT_MS + OVERSLEPT_MS);
+    standby.fire();
+    probe.fire();
+    relay.answer(relay.sockets[0]!);
+    await waitUntilChanged(socket, () => socket.heardSince(before));
+
+    expect(lost).toEqual([]);
+    expect(relay.state.dials).toBe(1);
+  });
+
+  test("is still given up when nothing answers once the app runs again", async () => {
+    const { relay, socket, lost, timers } = await setup();
+    relay.state.answering = false;
+    setSystemTime(Date.now());
+
+    socket.suspect("the relay stopped answering");
+    const slept = await timers.nextTimer();
+    setSystemTime(Date.now() + PROBE_TIMEOUT_MS + OVERSLEPT_MS);
+    slept.fire();
+    const awake = await timers.nextTimer();
+    expect(awake.ms).toBe(PROBE_TIMEOUT_MS);
+    awake.fire();
 
     expect(lost).toEqual(["the relay stopped answering"]);
   });
@@ -301,6 +357,90 @@ describe("a relay socket when the app comes back to the front", () => {
     expect(relay.state).toMatchObject({ dials: 2, proofs: 1 });
     expect(lost).toEqual([]);
     expect(socket.isReady).toBe(true);
+  });
+
+  /** Coming to the front, the socket reads what was buffered before the suspension at once. */
+  const readsBuffered = async ({
+    relay,
+    socket,
+    timers,
+    host,
+  }: Awaited<ReturnType<typeof setup>>) => {
+    relay.state.answering = false;
+    relay.state.greeting = false;
+    const before = socket.heardMark;
+
+    socket.cameToFront();
+    relay.sockets[0]!.send(encodeControl({ t: "presence", peer: host, online: true }));
+    await waitUntilChanged(socket, () => socket.heardSince(before));
+    const { probe } = await standbyDue(timers);
+    await relay.waitDials(2);
+
+    return probe;
+  };
+
+  test("that died is given up at the probe's end, though it read records from before", async () => {
+    const opened = await setup();
+    const probe = await readsBuffered(opened);
+
+    probe.fire();
+
+    expect(opened.lost).toEqual(["the relay stopped answering"]);
+    // The stand-by under way goes on as the socket.
+    opened.relay.greet(opened.relay.sockets[1]!);
+    await waitUntilChanged(opened.socket, () => opened.socket.isReady);
+    expect(opened.relay.state).toMatchObject({ dials: 2, proofs: 2 });
+  });
+
+  test("that died is given up at the probe's end, though its stand-by failed too", async () => {
+    const dialled = recordDials();
+    const opened = await setup();
+    const probe = await readsBuffered(opened);
+    const closed = Promise.withResolvers<void>();
+
+    // Added after the socket's own handler, so by then it knows.
+    dialled[1]!.addEventListener("close", () => closed.resolve());
+    opened.relay.sockets[1]!.close();
+    await closed.promise;
+    probe.fire();
+
+    expect(opened.lost).toEqual(["the relay stopped answering"]);
+  });
+
+  test("that is healthy but slow is kept, though it read records from before", async () => {
+    const opened = await setup();
+    const probe = await readsBuffered(opened);
+
+    opened.relay.answer(opened.relay.sockets[0]!);
+    await opened.relay.waitCloses(1);
+    probe.fire();
+
+    expect(opened.lost).toEqual([]);
+    expect(opened.relay.state).toMatchObject({ dials: 2, proofs: 1 });
+    expect(opened.socket.isReady).toBe(true);
+  });
+
+  test("proves no key on the stand-by when hearing of the drop makes a session stop it", async () => {
+    const { relay, socket, timers, host } = await setup();
+    const stopped = Promise.withResolvers<void>();
+    relay.state.answering = false;
+    socket.listen(host, {
+      record: () => undefined,
+      lost: () => {
+        socket.stop();
+        stopped.resolve();
+      },
+    });
+    const sent = spyOn(WebSocket.prototype, "send");
+    cleanups.push(() => sent.mockRestore());
+
+    socket.cameToFront();
+    await standbyDue(timers);
+    await stopped.promise;
+    // Greeting the stand-by ends in the same task as the drop.
+    await Promise.resolve();
+
+    expect(sent.mock.calls.filter(([data]) => Predicate.isString(data))).toEqual([]);
   });
 
   test("whose stand-by hangs since before the suspension gets another", async () => {

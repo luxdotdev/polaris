@@ -1,0 +1,2709 @@
+{
+  "env": {
+    "machine": "Mac14,13",
+    "machineSlug": "mac14-13-apple-m2-max-12c",
+    "cpu": "Apple M2 Max",
+    "cores": 12,
+    "memoryGiB": 32,
+    "os": "macOS 27.2.1 (Darwin 27.2.0)",
+    "arch": "arm64",
+    "bun": "1.4.4",
+    "gitSha": "f1b3093cfc63",
+    "gitDirty": false,
+    "daemon": "source",
+    "daemonBinary": null,
+    "transport": "socket",
+    "developerMode": "off",
+    "sampler": "darwin-libproc",
+    "date": "2026-12-25T09:20:51.034Z",
+    "backgroundCores": 1.8
+  },
+  "fixture": "3 Workspaces and 24 idle Agent Sessions per Host",
+  "samples": 10,
+  "cells": [
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 8.407166000000018,
+          "snapshotMs": 12.003874999999994,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 234.019666,
+            "dial": 234.082291,
+            "challenge": 235.489791,
+            "ready": 235.9345,
+            "presence": 235.98025,
+            "init": 236.855583,
+            "reply": 239.231,
+            "hello": 241.268083,
+            "connected": 242.427791,
+            "snapshot": 246.0245
+          }
+        },
+        {
+          "connectedMs": 7.674707999999981,
+          "snapshotMs": 11.856540999999993,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 247.69425,
+            "dial": 247.75225,
+            "challenge": 248.623375,
+            "ready": 249.056958,
+            "presence": 249.115791,
+            "init": 250.022875,
+            "reply": 252.424583,
+            "hello": 254.289458,
+            "connected": 255.369208,
+            "snapshot": 259.551041
+          }
+        },
+        {
+          "connectedMs": 8.978166999999985,
+          "snapshotMs": 12.357625000000041,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 261.294083,
+            "dial": 261.352791,
+            "challenge": 262.579416,
+            "ready": 263.038083,
+            "presence": 263.098958,
+            "init": 263.975375,
+            "reply": 266.896541,
+            "hello": 268.896333,
+            "connected": 270.272458,
+            "snapshot": 273.651916
+          }
+        },
+        {
+          "connectedMs": 8.650250000000028,
+          "snapshotMs": 12.315541999999994,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 275.094666,
+            "dial": 275.152166,
+            "challenge": 276.179583,
+            "ready": 276.616041,
+            "presence": 276.652916,
+            "init": 277.512333,
+            "reply": 280.304958,
+            "hello": 282.252208,
+            "connected": 283.745041,
+            "snapshot": 287.410333
+          }
+        },
+        {
+          "connectedMs": 8.123333000000002,
+          "snapshotMs": 11.686667,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 289.094333,
+            "dial": 289.162458,
+            "challenge": 290.088916,
+            "ready": 290.546958,
+            "presence": 290.58775,
+            "init": 291.500416,
+            "reply": 293.887791,
+            "hello": 295.932541,
+            "connected": 297.217916,
+            "snapshot": 300.78125
+          }
+        },
+        {
+          "connectedMs": 8.401499999999999,
+          "snapshotMs": 11.811374999999998,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 302.40625,
+            "dial": 302.482708,
+            "challenge": 303.526583,
+            "ready": 303.983708,
+            "presence": 304.018416,
+            "init": 304.967125,
+            "reply": 307.421208,
+            "hello": 309.496166,
+            "connected": 310.808,
+            "snapshot": 314.217875
+          }
+        },
+        {
+          "connectedMs": 8.598165999999992,
+          "snapshotMs": 11.688208000000031,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 315.87125,
+            "dial": 316.116375,
+            "challenge": 317.48675,
+            "ready": 317.926791,
+            "presence": 317.97575,
+            "init": 318.835083,
+            "reply": 321.160916,
+            "hello": 323.266708,
+            "connected": 324.470291,
+            "snapshot": 327.560333
+          }
+        },
+        {
+          "connectedMs": 7.861834000000044,
+          "snapshotMs": 11.344375000000014,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 329.054166,
+            "dial": 329.112958,
+            "challenge": 330.177833,
+            "ready": 330.6545,
+            "presence": 330.745625,
+            "init": 331.617958,
+            "reply": 333.972041,
+            "hello": 335.816833,
+            "connected": 336.916125,
+            "snapshot": 340.398666
+          }
+        },
+        {
+          "connectedMs": 7.926582999999994,
+          "snapshotMs": 10.939166,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 341.954416,
+            "dial": 342.02825,
+            "challenge": 343.099166,
+            "ready": 343.48,
+            "presence": 343.505333,
+            "init": 344.394458,
+            "reply": 346.775791,
+            "hello": 348.597791,
+            "connected": 349.881208,
+            "snapshot": 352.893791
+          }
+        },
+        {
+          "connectedMs": 7.489500000000021,
+          "snapshotMs": 11.073332999999991,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 354.397958,
+            "dial": 354.462458,
+            "challenge": 355.403833,
+            "ready": 355.737458,
+            "presence": 355.760708,
+            "init": 356.562916,
+            "reply": 358.833458,
+            "hello": 360.685791,
+            "connected": 361.887625,
+            "snapshot": 365.471458
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 0.5961250000036671,
+          "snapshotMs": 17.626083000002836,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.014083000001846813,
+          "snapshotMs": 12.901083000004292,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.03591700000106357,
+          "snapshotMs": 18.940749999979744,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004249999998137355,
+          "snapshotMs": 4.667207999998936,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0382089999911841,
+          "snapshotMs": 17.839042000006884,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.02245799999218434,
+          "snapshotMs": 24.82949999999255,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.014957999985199422,
+          "snapshotMs": 18.662707999988925,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.03729199996450916,
+          "snapshotMs": 20.58995799999684,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.006292000005487353,
+          "snapshotMs": 3.367833999975119,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.009291000023949891,
+          "snapshotMs": 4.156291000021156,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 0.4949170000036247,
+          "snapshotMs": 13.456500000029337,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.12354200007393956,
+          "snapshotMs": 11.939666999969631,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.02329100004862994,
+          "snapshotMs": 21.01145800005179,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005499999970197678,
+          "snapshotMs": 4.74854200007394,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.11450000014156103,
+          "snapshotMs": 18.586459000129253,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.02774999989196658,
+          "snapshotMs": 26.27074999990873,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.02412499999627471,
+          "snapshotMs": 19.35958300018683,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0381249999627471,
+          "snapshotMs": 14.287250000052154,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.006333000026643276,
+          "snapshotMs": 4.307624999899417,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.00849999999627471,
+          "snapshotMs": 4.097667000256479,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 274.40166699999827,
+          "snapshotMs": 280.45395799999824,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 293.4979170000006,
+          "snapshotMs": 299.414042000004,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 268.9619160000002,
+          "snapshotMs": 274.35116600000765,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 285.94020799998543,
+          "snapshotMs": 291.3136250000098,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 261.46195799999987,
+          "snapshotMs": 265.4749159999774,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 268.48749999998836,
+          "snapshotMs": 272.49199999996927,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 264.7321239999728,
+          "snapshotMs": 268.8814569999813,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 288.4407080000383,
+          "snapshotMs": 294.7978330000187,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 263.96329099999275,
+          "snapshotMs": 267.4326249999576,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 281.49345900001936,
+          "snapshotMs": 288.69075100001646,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 271.9627079999773,
+          "snapshotMs": 276.64783299999544,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 287.5823330000276,
+          "snapshotMs": 293.6610000000801,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 268.7646249998361,
+          "snapshotMs": 274.69745799992234,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 284.775749999797,
+          "snapshotMs": 289.65404099971056,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 261.83574900007807,
+          "snapshotMs": 266.0752910000738,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 266.4815420000814,
+          "snapshotMs": 271.72508400003426,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 267.72979100001976,
+          "snapshotMs": 272.760374000296,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 291.79370900057256,
+          "snapshotMs": 296.68058400042355,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 262.20041600009426,
+          "snapshotMs": 265.87270799977705,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 286.53466699970886,
+          "snapshotMs": 291.99674999993294,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 16.634500000000116,
+          "snapshotMs": 21.604999999995925,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 12.911042000007,
+          "snapshotMs": 17.281583000003593,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 22.83941699998104,
+          "snapshotMs": 30.743499999982305,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.302625000011176,
+          "snapshotMs": 11.573250000015832,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.720791999978246,
+          "snapshotMs": 19.246249999996508,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 11.847125000029337,
+          "snapshotMs": 15.634000000020023,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.566082999983337,
+          "snapshotMs": 20.79654200002551,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.817957999999635,
+          "snapshotMs": 25.68579099996714,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.13029199995799,
+          "snapshotMs": 11.75354199996218,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 11.465291999978945,
+          "snapshotMs": 15.222208000021055,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 17.26529200002551,
+          "snapshotMs": 20.867167000018526,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 11.567917000036687,
+          "snapshotMs": 15.32133300008718,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 12.279874999891035,
+          "snapshotMs": 16.39649999991525,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 9.135917000006884,
+          "snapshotMs": 12.325416999869049,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.386124999960884,
+          "snapshotMs": 20.95325000002049,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.02495799981989,
+          "snapshotMs": 18.478041999973357,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.673083000350744,
+          "snapshotMs": 22.50912500033155,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 19.214333000127226,
+          "snapshotMs": 23.99095800006762,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.27916599996388,
+          "snapshotMs": 10.959415999706835,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.388917000032961,
+          "snapshotMs": 18.96866700006649,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 12.698417000006884,
+          "snapshotMs": 16.629582999972627,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 13.996541999746114,
+          "snapshotMs": 18.409416999667883,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 39.636124999728054,
+          "snapshotMs": 45.023291000165045,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.996875000186265,
+          "snapshotMs": 24.848291999660432,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.149167000316083,
+          "snapshotMs": 10.772750000469387,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 12.130374999716878,
+          "snapshotMs": 15.920792000368237,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 13.78329199925065,
+          "snapshotMs": 18.599374998360872,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 21.476291000843048,
+          "snapshotMs": 28.71045800112188,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 12.604416999965906,
+          "snapshotMs": 15.974708000198007,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 7.443292001262307,
+          "snapshotMs": 10.421000000089407,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 25.972707999999955,
+          "snapshotMs": 39.87420799999995,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 23.060500000000047,
+          "snapshotMs": 32.895959000000005,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 25.99649999999997,
+          "snapshotMs": 35.298833,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 17.93712499999998,
+          "snapshotMs": 26.83737500000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 17.112750000000005,
+          "snapshotMs": 23.141124999999988,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.320625000000007,
+          "snapshotMs": 24.790333000000032,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 22.56204200000002,
+          "snapshotMs": 26.611541999999986,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.148541999999964,
+          "snapshotMs": 21.582874999999945,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.200874999999996,
+          "snapshotMs": 21.36612500000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.482291000000032,
+          "snapshotMs": 21.020250000000033,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 3.5800000000017462,
+          "snapshotMs": 33.469749999996566,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.9654169999994338,
+          "snapshotMs": 25.341583999994327,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.7905829999945126,
+          "snapshotMs": 11.131167000014102,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5907500000030268,
+          "snapshotMs": 9.538375000003725,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.81950000001234,
+          "snapshotMs": 18.773708000022452,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.47862499998882413,
+          "snapshotMs": 7.149749999982305,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.8804999999701977,
+          "snapshotMs": 20.805833999998868,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 2.344249999965541,
+          "snapshotMs": 30.54041600000346,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 3.1542090000002645,
+          "snapshotMs": 28.69254199997522,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.837375000002794,
+          "snapshotMs": 13.52720800001407,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 4.945332999981474,
+          "snapshotMs": 37.6052909999853,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4461250000167638,
+          "snapshotMs": 7.2101250000996515,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.7512090000091121,
+          "snapshotMs": 10.59658400004264,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.6548750000074506,
+          "snapshotMs": 9.502540999790654,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5409580001141876,
+          "snapshotMs": 10.296166999964043,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5330420001409948,
+          "snapshotMs": 10.831500000087544,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4369999999180436,
+          "snapshotMs": 6.333416999783367,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.2678749999031425,
+          "snapshotMs": 21.878500000108033,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.6610409999266267,
+          "snapshotMs": 10.70458299992606,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.6757499999366701,
+          "snapshotMs": 15.02170900022611,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 282.97654100000364,
+          "snapshotMs": 289.80474900000263,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 278.6623749999999,
+          "snapshotMs": 285.5167499999952,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 286.9465429999982,
+          "snapshotMs": 297.2073340000061,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 289.09237399999984,
+          "snapshotMs": 299.5065830000094,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 267.17250099999364,
+          "snapshotMs": 271.8293759999797,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 269.6790000000037,
+          "snapshotMs": 275.2486659999704,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 269.2833329999121,
+          "snapshotMs": 277.6388329999172,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 271.7855419999687,
+          "snapshotMs": 277.56883399997605,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 272.28604199999245,
+          "snapshotMs": 276.7289999999921,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 287.47783300001174,
+          "snapshotMs": 294.00400000001537,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 278.15808399999514,
+          "snapshotMs": 284.1370839999872,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 275.07479299989063,
+          "snapshotMs": 282.0487089998787,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 284.32620900007896,
+          "snapshotMs": 295.3990430000704,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 289.755958000198,
+          "snapshotMs": 293.99491600017063,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 270.30975000024773,
+          "snapshotMs": 275.3579580001533,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 273.6121249999851,
+          "snapshotMs": 280.65454200003296,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 267.7675000000745,
+          "snapshotMs": 275.18637500004843,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 271.08279199991375,
+          "snapshotMs": 276.5133340000175,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 273.5044579994865,
+          "snapshotMs": 279.56816599937156,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 285.98550000041723,
+          "snapshotMs": 293.2708330000751,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 34.98658299999806,
+          "snapshotMs": 42.969749999996566,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.090916000001016,
+          "snapshotMs": 21.47058300000208,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 28.34625000000233,
+          "snapshotMs": 35.22920800000429,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.909084000013536,
+          "snapshotMs": 25.011375000001863,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 26.482542000012472,
+          "snapshotMs": 34.521208999998635,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 40.725207999988925,
+          "snapshotMs": 44.753916000016034,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 28.896792000043206,
+          "snapshotMs": 33.21079199999804,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.626708000025246,
+          "snapshotMs": 20.14008300000569,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 34.08504199999152,
+          "snapshotMs": 38.182709000015166,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 32.18879200000083,
+          "snapshotMs": 38.19187499996042,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 21.12454200000502,
+          "snapshotMs": 26.648500000010245,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 31.80883300001733,
+          "snapshotMs": 38.41775000002235,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 25.47108299995307,
+          "snapshotMs": 31.69241699995473,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 22.019666999811307,
+          "snapshotMs": 26.625624999869615,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.10287500009872,
+          "snapshotMs": 20.611167000140995,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.581708000041544,
+          "snapshotMs": 18.722999999998137,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.02600000007078,
+          "snapshotMs": 25.390625,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.36437499988824,
+          "snapshotMs": 20.89929199963808,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 21.292915999889374,
+          "snapshotMs": 26.500915999989957,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.529583999887109,
+          "snapshotMs": 19.00662499992177,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 47.2062909998931,
+          "snapshotMs": 52.27470800001174,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 31.008208999875933,
+          "snapshotMs": 35.73645900003612,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 28.29575000004843,
+          "snapshotMs": 33.60279199993238,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.42608300037682,
+          "snapshotMs": 19.83858300000429,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 30.60845800023526,
+          "snapshotMs": 38.1515000006184,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 35.67995899915695,
+          "snapshotMs": 41.173083999194205,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 15.45754100009799,
+          "snapshotMs": 19.14495800063014,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.702499998733401,
+          "snapshotMs": 18.68120799958706,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.800083000212908,
+          "snapshotMs": 29.93795800022781,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 33.40949999913573,
+          "snapshotMs": 40.60516699962318,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 384.1840830000001,
+          "snapshotMs": 454.7075,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 1567.539084,
+            "dial": 1567.626,
+            "challenge": 1750.133959,
+            "ready": 1818.204042,
+            "presence": 1818.262334,
+            "init": 1819.261959,
+            "reply": 1883.309125,
+            "hello": 1886.901,
+            "connected": 1951.724375,
+            "snapshot": 2022.247792
+          }
+        },
+        {
+          "connectedMs": 382.08679199999983,
+          "snapshotMs": 461.277417,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 2024.442834,
+            "dial": 2024.621167,
+            "challenge": 2205.945709,
+            "ready": 2268.780834,
+            "presence": 2269.00825,
+            "init": 2270.1445,
+            "reply": 2336.847125,
+            "hello": 2340.664667,
+            "connected": 2406.530167,
+            "snapshot": 2485.720792
+          }
+        },
+        {
+          "connectedMs": 377.5483750000003,
+          "snapshotMs": 446.6326250000002,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 2488.154459,
+            "dial": 2488.219167,
+            "challenge": 2669.790167,
+            "ready": 2734.261042,
+            "presence": 2734.394042,
+            "init": 2736.481334,
+            "reply": 2800.199167,
+            "hello": 2802.538584,
+            "connected": 2865.702959,
+            "snapshot": 2934.787209
+          }
+        },
+        {
+          "connectedMs": 383.0696250000001,
+          "snapshotMs": 448.4099590000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 2936.514334,
+            "dial": 2936.5905,
+            "challenge": 3117.157584,
+            "ready": 3179.109042,
+            "presence": 3179.240709,
+            "init": 3181.1095,
+            "reply": 3250.389875,
+            "hello": 3252.745584,
+            "connected": 3319.58425,
+            "snapshot": 3384.924584
+          }
+        },
+        {
+          "connectedMs": 377.1683750000002,
+          "snapshotMs": 444.74133299999994,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 3386.703167,
+            "dial": 3386.805959,
+            "challenge": 3567.374084,
+            "ready": 3629.21975,
+            "presence": 3629.3585,
+            "init": 3631.156584,
+            "reply": 3697.144875,
+            "hello": 3700.333334,
+            "connected": 3763.871959,
+            "snapshot": 3831.444917
+          }
+        },
+        {
+          "connectedMs": 390.6564999999996,
+          "snapshotMs": 456.4393749999995,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 3833.352417,
+            "dial": 3833.424709,
+            "challenge": 4014.018125,
+            "ready": 4076.204209,
+            "presence": 4076.297084,
+            "init": 4077.253625,
+            "reply": 4142.135459,
+            "hello": 4144.517625,
+            "connected": 4224.009042,
+            "snapshot": 4289.791917
+          }
+        },
+        {
+          "connectedMs": 373.585916,
+          "snapshotMs": 439.01850000000013,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 4291.322042,
+            "dial": 4291.393834,
+            "challenge": 4471.629542,
+            "ready": 4534.437584,
+            "presence": 4534.49525,
+            "init": 4535.429375,
+            "reply": 4599.527167,
+            "hello": 4602.087375,
+            "connected": 4664.908125,
+            "snapshot": 4730.340709
+          }
+        },
+        {
+          "connectedMs": 375.7309580000001,
+          "snapshotMs": 440.7796250000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 4731.888125,
+            "dial": 4731.959875,
+            "challenge": 4912.549875,
+            "ready": 4975.313375,
+            "presence": 4975.428167,
+            "init": 4977.742084,
+            "reply": 5042.722,
+            "hello": 5045.005459,
+            "connected": 5107.619375,
+            "snapshot": 5172.668042
+          }
+        },
+        {
+          "connectedMs": 370.2645419999999,
+          "snapshotMs": 434.4167500000003,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 5174.522959,
+            "dial": 5174.605584,
+            "challenge": 5355.61725,
+            "ready": 5416.50375,
+            "presence": 5416.553417,
+            "init": 5417.512042,
+            "reply": 5480.838917,
+            "hello": 5482.908125,
+            "connected": 5544.787834,
+            "snapshot": 5608.940042
+          }
+        },
+        {
+          "connectedMs": 371.09299999999985,
+          "snapshotMs": 440.3444579999996,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 5609.32925,
+            "dial": 5609.4145,
+            "challenge": 5789.496292,
+            "ready": 5850.817459,
+            "presence": 5850.867084,
+            "init": 5851.771625,
+            "reply": 5915.840709,
+            "hello": 5917.885167,
+            "connected": 5980.422542,
+            "snapshot": 6049.674
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 0.4120840000032331,
+          "snapshotMs": 70.21408399999927,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005208999995375052,
+          "snapshotMs": 64.50141700000677,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.016124999994644895,
+          "snapshotMs": 66.70616599998903,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0062089999846648425,
+          "snapshotMs": 64.49062500000582,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005666000011842698,
+          "snapshotMs": 63.872375000006286,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.027916999999433756,
+          "snapshotMs": 71.1002500000177,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.009750000026542693,
+          "snapshotMs": 80.490541999985,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.01104100001975894,
+          "snapshotMs": 64.25045799999498,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005999999993946403,
+          "snapshotMs": 63.99304199998733,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.02237500000046566,
+          "snapshotMs": 77.5063749999972,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 0.1625419999472797,
+          "snapshotMs": 64.62270899995929,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004957999917678535,
+          "snapshotMs": 65.34158299991395,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.03245800000149757,
+          "snapshotMs": 81.92633300006855,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.03354199999012053,
+          "snapshotMs": 69.30133399995975,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0065830000676214695,
+          "snapshotMs": 65.5715410001576,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.008582999929785728,
+          "snapshotMs": 75.11191600002348,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005540999583899975,
+          "snapshotMs": 64.4407499996014,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.01295899972319603,
+          "snapshotMs": 64.81224999995902,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.03420899994671345,
+          "snapshotMs": 76.00408399989828,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0252080000936985,
+          "snapshotMs": 75.4048330001533,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 633.5172490000041,
+          "snapshotMs": 699.2752080000064,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 626.3923759999889,
+          "snapshotMs": 692.3117919999931,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 622.6240409999737,
+          "snapshotMs": 686.6359159999702,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 626.4990410000028,
+          "snapshotMs": 690.8072910000046,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 630.2732499999984,
+          "snapshotMs": 702.4116250000079,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 627.5750000000116,
+          "snapshotMs": 692.7823750000098,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 629.843041999964,
+          "snapshotMs": 693.321249999979,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 643.0800000000163,
+          "snapshotMs": 709.5031670000171,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 631.0846250000177,
+          "snapshotMs": 695.3456250000163,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 621.9388739999849,
+          "snapshotMs": 686.8741240000236,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 631.217667000019,
+          "snapshotMs": 696.1507920000004,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 625.8266669999575,
+          "snapshotMs": 690.4760419999948,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 651.3745420001214,
+          "snapshotMs": 715.5470420001075,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 637.5667499997653,
+          "snapshotMs": 706.1924589998089,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 633.2897499999963,
+          "snapshotMs": 700.5350840000901,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 639.4514159997925,
+          "snapshotMs": 707.7163329999894,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 649.2379579995759,
+          "snapshotMs": 721.6922499993816,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 641.6001669997349,
+          "snapshotMs": 706.8384169996716,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 620.4561240002513,
+          "snapshotMs": 683.8699580002576,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 631.5709590003826,
+          "snapshotMs": 695.4441250003874,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 375.7719169999982,
+          "snapshotMs": 440.6732919999995,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 372.82466600000043,
+          "snapshotMs": 437.19295799999963,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.6779589999933,
+          "snapshotMs": 449.75195900001563,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.53579100000206,
+          "snapshotMs": 445.4297910000023,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.3822500000242,
+          "snapshotMs": 442.90541600002325,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 394.0159579999745,
+          "snapshotMs": 464.00454100000206,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 384.4930830000085,
+          "snapshotMs": 448.14004200004274,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 370.00579200003995,
+          "snapshotMs": 433.7371250000433,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 378.5626250000205,
+          "snapshotMs": 442.74875000002794,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 369.6926669999957,
+          "snapshotMs": 433.23837499995716,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 390.3432080000057,
+          "snapshotMs": 466.73433299997123,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 382.15387499995995,
+          "snapshotMs": 456.312707999954,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 372.1801249999553,
+          "snapshotMs": 436.53887499996927,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 374.9257500001695,
+          "snapshotMs": 443.5864999999758,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 373.2074170000851,
+          "snapshotMs": 437.34295900003053,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 369.56112500000745,
+          "snapshotMs": 433.27541599981487,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 370.4115840001032,
+          "snapshotMs": 434.21487500006333,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 369.8992079999298,
+          "snapshotMs": 433.9243749999441,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 370.2550000003539,
+          "snapshotMs": 434.0447909999639,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 369.33558400021866,
+          "snapshotMs": 432.8233340000734,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 386.22695800010115,
+          "snapshotMs": 450.4004999999888,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 371.84204200003296,
+          "snapshotMs": 436.5122090000659,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 371.24983299989253,
+          "snapshotMs": 435.23616699967533,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 371.1166249997914,
+          "snapshotMs": 434.92166700027883,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 371.58866600040346,
+          "snapshotMs": 435.6984160002321,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 373.1998330000788,
+          "snapshotMs": 437.81904199998826,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 389.0060830004513,
+          "snapshotMs": 458.24312499910593,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 374.23287500068545,
+          "snapshotMs": 439.97774999961257,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.8780829999596,
+          "snapshotMs": 451.8786660004407,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 371.93483299948275,
+          "snapshotMs": 435.61325000040233,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 377.3062909999999,
+          "snapshotMs": 443.12587499999995,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 377.39433399999984,
+          "snapshotMs": 443.01962500000013,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 376.29433400000016,
+          "snapshotMs": 442.29091700000026,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 376.31554099999994,
+          "snapshotMs": 442.4654999999998,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 376.21266700000024,
+          "snapshotMs": 441.69883400000026,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 378.28320799999983,
+          "snapshotMs": 444.5942079999995,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 376.5715,
+          "snapshotMs": 442.54120800000055,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 381.9334999999992,
+          "snapshotMs": 452.2387499999995,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 416.34791700000005,
+          "snapshotMs": 495.2873749999999,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 382.61504199999945,
+          "snapshotMs": 451.4905840000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 0.6897089999984019,
+          "snapshotMs": 68.88412499999686,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4349999999976717,
+          "snapshotMs": 67.7840409999917,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5888329999870621,
+          "snapshotMs": 68.05979199998546,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5006670000148006,
+          "snapshotMs": 67.18600000001607,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.43525000000954606,
+          "snapshotMs": 69.4558750000142,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.3958750000456348,
+          "snapshotMs": 66.77666700002737,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.36245799995958805,
+          "snapshotMs": 68.43758299999172,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5380829999921843,
+          "snapshotMs": 66.83595799998147,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.33337499998742715,
+          "snapshotMs": 65.96295800001826,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.3817080000299029,
+          "snapshotMs": 66.08516600000439,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 0.7872919999645092,
+          "snapshotMs": 69.1687919999822,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.47791600006166846,
+          "snapshotMs": 67.93662499997299,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.6345420000143349,
+          "snapshotMs": 67.56466700008605,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4847910001408309,
+          "snapshotMs": 67.39841600018553,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.34845799999311566,
+          "snapshotMs": 69.36854099994525,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5292500001378357,
+          "snapshotMs": 68.44383300002664,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4406249998137355,
+          "snapshotMs": 68.83754199976102,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.5427089999429882,
+          "snapshotMs": 66.6383340000175,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.31058300007134676,
+          "snapshotMs": 66.68537499988452,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.2149999998509884,
+          "snapshotMs": 80.03433299995959,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 634.8835010000039,
+          "snapshotMs": 700.9339590000018,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 635.4748749999999,
+          "snapshotMs": 701.0310829999944,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 653.0441249999858,
+          "snapshotMs": 727.9191249999858,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 652.2782920000027,
+          "snapshotMs": 717.608000999986,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 664.5086249999877,
+          "snapshotMs": 734.1551249999902,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 629.9677500000107,
+          "snapshotMs": 694.6214579999796,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 634.7624579999829,
+          "snapshotMs": 700.9547499999753,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 660.2839999999851,
+          "snapshotMs": 731.1462499999907,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 643.7415000000037,
+          "snapshotMs": 712.7779169999994,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 656.1750419999589,
+          "snapshotMs": 723.7802500000107,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 657.671834000037,
+          "snapshotMs": 724.4638760000234,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 658.8368750000373,
+          "snapshotMs": 723.3648750000866,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 630.6999579999829,
+          "snapshotMs": 696.1682080000173,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 636.3057919999119,
+          "snapshotMs": 710.9903750000522,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 628.859625000041,
+          "snapshotMs": 696.9189160000533,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 628.3972500001546,
+          "snapshotMs": 693.986375000095,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 662.9304999997839,
+          "snapshotMs": 743.919916999992,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 645.0939170005731,
+          "snapshotMs": 727.5849170004949,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 652.492791000288,
+          "snapshotMs": 720.4115410004742,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 644.0544579997659,
+          "snapshotMs": 717.4373329994269,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 399.405666000006,
+          "snapshotMs": 467.1685409999991,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 382.0796249999985,
+          "snapshotMs": 450.9068750000006,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 399.3737919999985,
+          "snapshotMs": 465.4759170000034,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 378.1970830000064,
+          "snapshotMs": 442.7561660000065,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 381.56795799999963,
+          "snapshotMs": 444.1546249999956,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 402.3491670000367,
+          "snapshotMs": 475.4288330000127,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 387.84520799998427,
+          "snapshotMs": 458.92170800000895,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 416.75062499998603,
+          "snapshotMs": 482.4677919999813,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 382.6193750000093,
+          "snapshotMs": 457.3519999999553,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 387.14475000003586,
+          "snapshotMs": 455.8447080000187,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 404.1297079999931,
+          "snapshotMs": 478.60445799998706,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 425.886458999943,
+          "snapshotMs": 499.2284590000054,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 391.3489169999957,
+          "snapshotMs": 459.2942500000354,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 389.72133300011046,
+          "snapshotMs": 462.00887500005774,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 391.6087500001304,
+          "snapshotMs": 473.9405839999672,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 388.0059169998858,
+          "snapshotMs": 456.1367919999175,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 389.01504199998453,
+          "snapshotMs": 466.9989999998361,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 410.6898330003023,
+          "snapshotMs": 495.5797080001794,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 390.7682499997318,
+          "snapshotMs": 460.42529199970886,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 391.52900000009686,
+          "snapshotMs": 478.1229170002043,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 398.67358399997465,
+          "snapshotMs": 468.266959000146,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 438.5299999997951,
+          "snapshotMs": 507.08924999972805,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 398.3574590003118,
+          "snapshotMs": 482.1695840000175,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 399.0799160003662,
+          "snapshotMs": 470.39908299967647,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 407.5086669996381,
+          "snapshotMs": 481.7165829995647,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 393.48737500049174,
+          "snapshotMs": 462.0887910006568,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 380.26579100079834,
+          "snapshotMs": 448.90058300085366,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 378.9051250014454,
+          "snapshotMs": 444.8002500012517,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.73408300057054,
+          "snapshotMs": 444.85962500050664,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        },
+        {
+          "connectedMs": 377.935291999951,
+          "snapshotMs": 446.2088749986142,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["RpcClientDefect: the Daemon closed the connection"],
+          "marks": null
+        }
+      ]
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import {
 } from "@polaris/protocol/relay";
 import { proveToRelay, type RelayIdentity } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
+import { overslept } from "../suspension.ts";
 import { Pacer } from "./pacer.ts";
 
 const BACKOFF_MIN_MS = 500;
@@ -81,8 +82,6 @@ export interface RelaySocketOptions {
 interface Standby {
   readonly ws: WebSocket;
   readonly dialledAt: number;
-  /** What the old socket had heard when this one was dialled. */
-  readonly mark: number;
 }
 
 export class RelaySocket {
@@ -95,6 +94,8 @@ export class RelaySocket {
   /** This device's own address, as the relay's `ready` named it. */
   private address: RelayAddress | null = null;
   private probing = false;
+  /** What the socket had heard when it was asked; a stand-by dialled since moves it on. */
+  private probeMark = 0;
   private probeTimer: RelaySocketTimer | null = null;
   /** When the current socket was dialled. */
   private dialledAt = 0;
@@ -164,11 +165,11 @@ export class RelaySocket {
     }
 
     this.probing = true;
-    const mark = this.heard;
+    this.probeMark = this.heard;
 
     void this.send(address, [new Uint8Array(0)]).then((sent) => {
       if (!this.probing || this.ws !== ws || this.probeTimer !== null) return;
-      this.awaitProbe(ws, mark, reason, sent ? undefined : 0);
+      this.awaitProbe(ws, reason, sent ? undefined : 0);
     });
   }
 
@@ -215,11 +216,11 @@ export class RelaySocket {
     // An earlier suspicion's wait goes: what it heard may be from before the suspension.
     this.endProbe();
     this.probing = true;
-    const mark = this.heard;
+    this.probeMark = this.heard;
 
     // Straight to the socket: queued uploads must not hold back the probe.
     ws.send(encodeDataFrame(RelayOp.Forward, address, new Uint8Array(0)));
-    this.awaitProbe(ws, mark, "the relay stopped answering");
+    this.awaitProbe(ws, "the relay stopped answering");
     this.standbyTimer = this.schedule(() => {
       this.standbyTimer = null;
 
@@ -227,19 +228,26 @@ export class RelaySocket {
     }, STANDBY_AFTER_MS);
   }
 
+  /** Calls `fn` after `ms` of the app running: a wait it was suspended in starts over. */
   private schedule(fn: () => void, ms: number): RelaySocketTimer {
-    return (this.options.scheduleProbe ?? defaultSchedule)(fn, ms);
+    const since = Date.now();
+
+    let timer = (this.options.scheduleProbe ?? defaultSchedule)(() => {
+      if (overslept(since, ms)) timer = this.schedule(fn, ms);
+      else fn();
+    }, ms);
+
+    return { cancel: () => timer.cancel() };
   }
 
-  /** Recycles `ws` if nothing at all arrives on it before the probe's wait ends. */
+  /** Recycles `ws` if nothing at all arrived on it since `probeMark` when the probe's wait ends. */
   private awaitProbe(
     ws: WebSocket,
-    mark: number,
     reason: string,
     ms = this.options.probeTimeoutMs ?? PROBE_TIMEOUT_MS
   ): void {
     this.probeTimer = this.schedule(() => {
-      const silent = !this.heardSince(mark);
+      const silent = !this.heardSince(this.probeMark);
       this.endProbe();
 
       if (this.ws !== ws) return;
@@ -267,7 +275,9 @@ export class RelaySocket {
     this.dismissStandby();
 
     if (this.url === null || this.ws !== old) return;
-    this.standby = { ws: this.connect(this.url), dialledAt: Date.now(), mark: this.heard };
+    // What was read before now may have been buffered since before the suspension.
+    this.probeMark = this.heard;
+    this.standby = { ws: this.connect(this.url), dialledAt: Date.now() };
   }
 
   /**
@@ -276,7 +286,7 @@ export class RelaySocket {
    * since the relay closes the older of two sockets that prove the same one.
    */
   private greeted(standby: Standby, greeting: string): void {
-    if (this.heardSince(standby.mark)) {
+    if (this.heardSince(this.probeMark)) {
       this.endProbe();
       this.dismissStandby();
 
@@ -284,7 +294,9 @@ export class RelaySocket {
     }
 
     this.recycle("the relay stopped answering");
-    this.control(standby.ws, greeting);
+
+    // A session told of the drop may have stopped this socket.
+    if (!this.stopped && this.ws === standby.ws) this.control(standby.ws, greeting);
   }
 
   /** Drops the socket and goes on with the stand-by, or dials again at once. */

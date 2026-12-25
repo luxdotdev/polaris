@@ -1,7 +1,8 @@
 /**
  * A Host's connection status (19-6) under interleavings: attempts that fail, hang or connect,
  * Retry now while waiting or while an attempt is in flight, and close at any point. The app also
- * leaves, is suspended and comes back, and a live link dies in silence (ADR 0167).
+ * leaves, is suspended and comes back, also with a pong still on its way, and a live link dies in
+ * silence (ADR 0167).
  */
 import { assert, choice, type Choice, host, test } from "@anomaly/tear/mbt";
 import { ConnectFailure } from "@polaris/client/failures";
@@ -44,11 +45,14 @@ interface App {
   heard: HostStatus;
   closed: boolean;
   heardAfterClose: boolean;
+  /** Moves `Date.now` on without running a timer, as a suspension does. */
+  readonly sleep: (ms: number) => void;
+  readonly restoreDate: () => void;
 }
 
 type Act =
   | { readonly op: "answer"; readonly answer: Answer }
-  | { readonly op: "retry" | "close" | "leave" | "front" | "die" }
+  | { readonly op: "retry" | "close" | "leave" | "front" | "die" | "doze" }
   | { readonly op: "pass"; readonly ms: number };
 
 interface Snap {
@@ -76,7 +80,27 @@ const failureOf = (answer: "transient" | "attention") =>
     ? new ConnectFailure({ kind: "transient", reason: "unreachable", detail: "no route" })
     : new ConnectFailure({ kind: "needs-attention", reason: "auth-failed", detail: "refused" });
 
+/** Longer than any wait but the backoffs. */
+const DOZE_MS = 60_000;
+
+const sleepingDate = () => {
+  const { now } = Date;
+  let slept = 0;
+
+  Date.now = () => now() + slept;
+
+  return {
+    sleep: (ms: number) => {
+      slept += ms;
+    },
+    restoreDate: () => {
+      Date.now = now;
+    },
+  };
+};
+
 const open = (): App => {
+  const date = sleepingDate();
   const pending: App["pending"] = [];
   const state = { away: false };
   const daemons: Daemons = { latest: null };
@@ -141,6 +165,7 @@ const open = (): App => {
     heard: connection.status(),
     closed: false,
     heardAfterClose: false,
+    ...date,
   };
 
   connection.subscribe(() => {
@@ -195,6 +220,26 @@ const comeToFront = async (app: App, clock: Clock) => {
     app.deadUntil ??= Date.now() + ALIVE_TIMEOUT_MS;
 };
 
+const leave = (app: App) => {
+  app.away = true;
+  app.leftOffline = app.connection.status().state === "offline";
+  app.deadUntil = null;
+};
+
+/**
+ * A glance at the app, suspended before the Host's pong is there. Waking, the timers that fell due
+ * end first; then the app is told it is at the front, and only then the pong is read.
+ */
+const doze = async (app: App, clock: Clock) => {
+  app.daemon?.fake.hold();
+  app.connection.checkAlive();
+  leave(app);
+  app.sleep(DOZE_MS);
+  await clock.advanceMs(ALIVE_TIMEOUT_MS);
+  await comeToFront(app, clock);
+  app.daemon?.fake.release();
+};
+
 const run = async (app: App, a: Act, clock: Clock): Promise<void> => {
   app.misstep = null;
 
@@ -206,12 +251,13 @@ const run = async (app: App, a: Act, clock: Clock): Promise<void> => {
       app.connection.retryNow();
       break;
     case "leave":
-      app.away = true;
-      app.leftOffline = app.connection.status().state === "offline";
-      app.deadUntil = null;
+      leave(app);
       break;
     case "front":
       await comeToFront(app, clock);
+      break;
+    case "doze":
+      await doze(app, clock);
       break;
     case "die":
       if (app.daemon === null) break;
@@ -262,7 +308,10 @@ const connectionHost = host<App, Act, null, Snap>({
     return null;
   },
   observe,
-  close: (app) => app.connection.close(),
+  close: async (app) => {
+    await app.connection.close();
+    app.restoreDate();
+  },
 });
 
 export default test<Act, undefined, { connection: typeof connectionHost }>({
@@ -279,6 +328,7 @@ export default test<Act, undefined, { connection: typeof connectionHost }>({
       choice<Act>({ op: "close" }),
       choice<Act>({ op: "front" }, 4),
       choice<Act>({ op: "leave" }, 2),
+      choice<Act>({ op: "doze" }, 2),
       choice<Act>({ op: "pass", ms: ALIVE_TIMEOUT_MS + 100 }, 2),
       choice<Act>({ op: "pass", ms: OFFLINE_AFTER_MS }, 2),
     ];

@@ -18,6 +18,7 @@ const connected = (capabilities: ReadonlyArray<Capability>) => {
       epoch: 1,
       latencyMs: 4,
       lastSeenAt: null,
+      frontAt: null,
     }),
   };
 

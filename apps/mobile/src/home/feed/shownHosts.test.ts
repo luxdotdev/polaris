@@ -59,6 +59,7 @@ const openingHost = (hostId: string, teammate: HostConnection["teammate"] = null
     epoch: 0,
     latencyMs: null,
     lastSeenAt: null,
+    frontAt: null,
   };
 
   const connection: HostConnection = {

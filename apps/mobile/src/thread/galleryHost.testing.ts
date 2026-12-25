@@ -85,6 +85,7 @@ export const galleryHost = async (
     epoch: 1,
     latencyMs: connected ? 12 : null,
     lastSeenAt: null,
+    frontAt: null,
   });
 
   const statuses = { on: statusFor(true), off: statusFor(false) };

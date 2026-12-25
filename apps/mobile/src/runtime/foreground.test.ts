@@ -134,6 +134,7 @@ test("a Host without its Daemon is re-checked; one that refused this iPhone wait
   await eventually("the re-check", () => recheck.seen.attempts === 2);
 
   expect(manual.connection.status().state).toBe("needs-attention");
+  expect(manual.connection.status().frontAt).toBeNumber();
   expect(manual.seen.attempts).toBe(1);
 });
 
@@ -155,10 +156,12 @@ test("a live connection that answers is kept, and its route is told each time", 
 
   await eventually("a live connection", () => connection.live() !== null);
   const before = connection.live();
+  expect(connection.status().frontAt).toBeNull();
 
   for (let flip = 0; flip < 5; flip += 1) connection.checkAlive();
 
   expect(seen).toEqual({ attempts: 1, fronts: 5 });
+  expect(connection.status().frontAt).toBeNumber();
   expect(connection.live()).toBe(before);
 });
 
@@ -171,6 +174,25 @@ test("a live connection whose Host went silent on a good route is dropped and tr
   await eventually("the next connection", () => (connection.live()?.epoch ?? 0) > 1);
 
   expect(seen.attempts).toBe(2);
+});
+
+test("a suspension with the pong still on its way isn't the Host's silence", async () => {
+  const { connection, seen, daemons } = connect(["live"], { aliveTimeoutMs: 200 });
+
+  await eventually("the first round trip", () => connection.status().latencyMs !== null);
+  const [daemon] = daemons;
+  const before = daemon?.pings() ?? 0;
+
+  daemon?.hold();
+  connection.checkAlive();
+  await eventually("the ping", () => daemon?.pings() === before + 1);
+  // The wait for the pong ends as the app wakes, before anything the Host sent is read.
+  suspend(30_000);
+  await eventually("another ping", () => daemon?.pings() === before + 2 || seen.attempts > 1);
+  daemon?.release();
+
+  expect(seen.attempts).toBe(1);
+  expect(connection.live()?.epoch).toBe(1);
 });
 
 test("only coming from the background asks the Hosts, shared ones too; Control Centre doesn't", () => {
