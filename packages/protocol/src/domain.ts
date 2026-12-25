@@ -490,6 +490,18 @@ export const ItemFileChange = Schema.Struct({
 
 export type ItemFileChange = typeof ItemFileChange.Type;
 
+/**
+ * The code a Constellation's passing command ran on (ADR 0011): the checkout, or the directory when
+ * it is none of the Constellation's, and the git tree its files had from start to end; null when
+ * they changed meanwhile. Absent when the Daemon couldn't tell.
+ */
+export const CommandCode = Schema.Struct({
+  root: Schema.String,
+  tree: Schema.NullOr(Schema.String),
+});
+
+export type CommandCode = typeof CommandCode.Type;
+
 /** One normalized piece of Harness output within a Turn. `raw` keeps the native frame. */
 export const TurnItem = Schema.TaggedUnion({
   AssistantMessage: {
@@ -528,6 +540,7 @@ export const TurnItem = Schema.TaggedUnion({
     cwd: Schema.String,
     /** `cwd` resolved by the Daemon when it first saw the command; null if it couldn't (V-87). */
     realCwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    ranOn: Schema.optionalKey(CommandCode),
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
     status: Schema.Literals(["running", "completed", "failed", "declined"]),

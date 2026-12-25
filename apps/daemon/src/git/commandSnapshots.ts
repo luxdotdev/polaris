@@ -58,6 +58,12 @@ interface TreeState {
   pending: number;
 }
 
+/** The working tree's trees around a command; null for one that wasn't taken in time. */
+export interface TreesAround {
+  readonly before: string | null;
+  readonly after: string | null;
+}
+
 interface Open {
   readonly scope: CommandScope;
   readonly state: TreeState;
@@ -102,6 +108,7 @@ export class CommandSnapshots {
   private readonly now: () => number;
   private readonly trees = new Map<string, TreeState>();
   private readonly open = new Map<string, Open>();
+  private readonly surrounds = new Map<string, PromiseWithResolvers<TreesAround>>();
 
   constructor(options: CommandSnapshotOptions = {}) {
     this.budgetMs = options.budgetMs ?? COMMAND_SNAPSHOT_BUDGET_MS;
@@ -198,14 +205,14 @@ export class CommandSnapshots {
     if (this.open.size >= MAX_OPEN) this.forget(this.open.keys().next().value!);
 
     if (state.mode === "names") {
-      this.open.set(id, { scope, state, before: null, timely: false });
+      this.track(id, { scope, state, before: null, timely: false });
 
       return;
     }
 
     const before = this.take(state, scope.cwd, signal);
     const entry: Open = { scope, state, before, timely: false };
-    this.open.set(id, entry);
+    this.track(id, entry);
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const late = new Promise<"late">((resolve) => {
@@ -222,8 +229,34 @@ export class CommandSnapshots {
     if (state.mode === "patches") state.mode = "names";
   }
 
+  /** The trees around a command being snapshotted, once it ended; undefined for any other. */
+  around(id: string): Promise<TreesAround> | undefined {
+    return this.surrounds.get(id)?.promise;
+  }
+
+  /** The working tree as it is now, under the same limits; null when it isn't snapshotted. */
+  async current(cwd: string): Promise<string | null> {
+    const state = this.stateOf(cwd);
+
+    if (state.mode === "off") {
+      if (this.now() < state.retryAt) return null;
+      state.mode = "names";
+    }
+
+    return (await this.take(state, cwd, undefined).done)?.tree ?? null;
+  }
+
+  private track(id: string, entry: Open): void {
+    this.open.set(id, entry);
+    this.surrounds.delete(id);
+    this.surrounds.set(id, Promise.withResolvers());
+
+    if (this.surrounds.size > MAX_OPEN) this.surrounds.delete(this.surrounds.keys().next().value!);
+  }
+
   /** The command will not end here (declined, its Turn gone): its snapshot is ended. */
   forget(id: string): void {
+    this.surrounds.get(id)?.resolve({ before: null, after: null });
     this.open.get(id)?.before?.stop();
     this.open.delete(id);
   }
@@ -243,11 +276,18 @@ export class CommandSnapshots {
     if (entry === undefined) return null;
     this.open.delete(id);
     const { scope, state } = entry;
+    const surround = this.surrounds.get(id);
 
     // Turned off while the command ran (a snapshot was ended at the hard limit): none after it.
-    if (state.mode === "off") return null;
+    if (state.mode === "off") {
+      surround?.resolve({ before: null, after: null });
+
+      return null;
+    }
+
     const before = entry.timely && entry.before !== null ? await entry.before.done : null;
     const after = await this.take(state, scope.cwd, signal).done;
+    surround?.resolve({ before: before?.tree ?? null, after: after?.tree ?? null });
 
     if (after === null) return null;
     const turn = turnKey(scope);

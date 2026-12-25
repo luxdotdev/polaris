@@ -9,7 +9,6 @@ import {
   AttemptState,
   TaskState,
   AttemptId,
-  CheckReceipt,
   Claim,
   Constellation,
   ConstellationId,
@@ -24,6 +23,7 @@ import {
   HostResource,
   TaskDefinition,
 } from "./domain.ts";
+import { CheckReceipt } from "./receipts.ts";
 import { ConstellationEvent, ConstellationOutboxEntry, ResourceEvent } from "./events.ts";
 import { harnessTriggered, TurnTrigger, watchTriggered } from "../turnTrigger.ts";
 import { ConstellationPlan, ConstellationRpcs, ConstellationWorkerProgress } from "./rpc.ts";

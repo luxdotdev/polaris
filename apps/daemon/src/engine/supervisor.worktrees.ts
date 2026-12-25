@@ -1,7 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { DomainEvent, type SessionId, TurnItem, Worktree } from "@polaris/protocol";
+import { DomainEvent, type SessionId, type TurnId, TurnItem, Worktree } from "@polaris/protocol";
 import { Effect } from "effect";
+import type { ServiceError } from "../services.ts";
+import type { ReadModel } from "../store/model.ts";
 import { worktreeIdFor } from "./decider.ts";
 import type { EngineRuntime } from "./runtime.ts";
 
@@ -34,6 +36,56 @@ export const withRealCwd = (
   return Effect.map(resolved, (realCwd) =>
     TurnItem.cases.CommandExecution.make({ ...item, realCwd })
   );
+};
+
+interface RanItem {
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId;
+  readonly item: TurnItem;
+}
+
+/** Whether a Turn's commands can be a Constellation's checks: its worker's, or its Lead's. */
+export const ranForConstellation = (
+  model: ReadModel,
+  { sessionId, turnId }: Pick<RanItem, "sessionId" | "turnId">
+) =>
+  model.sessions.get(sessionId)?.turns.find((turn) => turn.id === turnId)?.workerAttemptId !=
+    null ||
+  [...model.constellations.values()].some(({ graph }) => graph.leadSessionId === sessionId);
+
+/** What a Constellation's commands ran on (ADR 0011), loaded with the first of them. */
+export const commandCodes = (rt: EngineRuntime["Service"]) => {
+  const load = async () => {
+    const { CommandCodes, recordLate } = await import("./commandCode.ts");
+
+    return { codes: new CommandCodes(), recordLate };
+  };
+
+  let loading: ReturnType<typeof load> | undefined;
+  const loaded = Effect.promise(() => (loading ??= load()));
+
+  const isCheck = (model: ReadModel, of: RanItem) =>
+    TurnItem.guards.CommandExecution(of.item) && ranForConstellation(model, of);
+
+  return {
+    seen: (model: ReadModel, of: RanItem) =>
+      isCheck(model, of)
+        ? Effect.flatMap(loaded, ({ codes }) => codes.seen(model, of))
+        : Effect.void,
+    /** Records the completed item with its code, and again when that comes late. */
+    complete: Effect.fnUntraced(function* <A>(
+      model: ReadModel,
+      of: RanItem,
+      record: (item: TurnItem) => Effect.Effect<A, ServiceError>
+    ) {
+      if (!isCheck(model, of)) return void (yield* record(of.item));
+      const { codes, recordLate } = yield* loaded;
+      const { item, late } = yield* codes.completed(model, of);
+      yield* record(item);
+
+      if (late !== null) yield* recordLate(rt, late, record);
+    }),
+  };
 };
 
 /** Records a worktree a Harness created, with its branch and head when git lists it. */

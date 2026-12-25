@@ -39,7 +39,7 @@ import {
 import { CommitIdentities } from "../coAuthors/identities.ts";
 import { logRedactedError, logRedactedWarning, shownSoFar } from "../secrets/liveRedaction.ts";
 import { LiveItem } from "../store/EventStore.ts";
-import { workingTurn } from "../store/model.ts";
+import { type ReadModel, workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
 import { Availability } from "../harness/availability/Availability.ts";
@@ -73,7 +73,7 @@ import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
 import { attachmentLost } from "./supervisor.exit.ts";
-import { withRealCwd, worktreeCreated } from "./supervisor.worktrees.ts";
+import { commandCodes, withRealCwd, worktreeCreated } from "./supervisor.worktrees.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
@@ -115,6 +115,7 @@ const make = (
 ): Supervisor["Service"] => {
   const { store, live, progress } = rt;
   const patchBudgets = new TurnPatchBudgets();
+  const codes = commandCodes(rt);
   // A live secret printed by a command never reaches the log or a Client (ADR 0089).
   const redact = secrets.files.redact;
   const redactText = secrets.files.redactText;
@@ -489,6 +490,15 @@ const make = (
       ? TurnItem.cases.CommandExecution.make({ ...item, output: shownSoFar(item.output) })
       : item;
 
+  const repliesToWatch = (
+    model: ReadModel,
+    sessionId: SessionId,
+    { item, turnId }: HarnessEventOf<"ItemUpdated" | "ItemCompleted">
+  ) =>
+    TurnItem.guards.AssistantMessage(item)
+      ? isWatchOutput(store, model, sessionId, turnId)
+      : Effect.succeed(false);
+
   const onItemUpdated = Effect.fnUntraced(function* (
     sessionId: SessionId,
     event: HarnessEventOf<"ItemUpdated">
@@ -497,11 +507,10 @@ const make = (
     const subagentId = event.subagentId ?? null;
     const model = yield* store.model;
 
-    const fromWatch =
-      TurnItem.guards.AssistantMessage(event.item) &&
-      (yield* isWatchOutput(store, model, sessionId, event.turnId));
+    const fromWatch = yield* repliesToWatch(model, sessionId, event);
 
     const located = yield* withRealCwd(event.item, items.get(event.item.id)?.item);
+    yield* codes.seen(model, { sessionId, turnId: event.turnId, item: located });
     const item = heldOutput(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
@@ -524,23 +533,21 @@ const make = (
     // Its held delta tail is dropped: the completed item carries the full, redacted text.
     deltas.end([sessionId, event.turnId, event.item.id]);
 
-    const fromWatch =
-      TurnItem.guards.AssistantMessage(event.item) &&
-      (yield* isWatchOutput(store, yield* store.model, sessionId, event.turnId));
+    const model = yield* store.model;
 
-    yield* rt.recordFor(sessionId, (_record, model) => [
-      DomainEvent.cases.TurnItemCompleted.make({
-        sessionId,
-        turnId: event.turnId,
-        item: foldNavigatorReply(
-          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, located)),
-          model,
-          sessionId,
-          fromWatch
-        ),
-        subagentId: event.subagentId ?? null,
-      }),
-    ]);
+    const fromWatch = yield* repliesToWatch(model, sessionId, event);
+
+    const { turnId, subagentId = null } = event;
+
+    const record = (completed: TurnItem) =>
+      rt.recordFor(sessionId, (_record, current) => {
+        const kept = redact(patchBudgets.take(`${sessionId}:${turnId}`, completed));
+        const item = foldNavigatorReply(kept, current, sessionId, fromWatch);
+
+        return [DomainEvent.cases.TurnItemCompleted.make({ sessionId, turnId, item, subagentId })];
+      });
+
+    yield* codes.complete(model, { sessionId, turnId, item: located }, record);
   });
 
   /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */

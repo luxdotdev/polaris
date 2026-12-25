@@ -467,7 +467,7 @@ test("a default Accept counts the receipts claim records from a worker's { label
     status: "completed",
   });
 
-  const checks = [{ reference, item }];
+  const checks = [{ reference, item, code: "claimed" as const }];
 
   const claim = await Effect.runPromise(
     claimOf(

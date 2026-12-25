@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
 import type { SessionState } from "../domain.ts";
+import { CheckReceipt } from "./receipts.ts";
 import { HarnessKind } from "../harnesses.ts";
 import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
@@ -424,33 +425,6 @@ export const AttemptCause = Schema.TaggedUnion({
 });
 
 export type AttemptCause = typeof AttemptCause.Type;
-
-/** Verified receipts reference the persisted item; callers cannot supply its output as proof. */
-export class ToolCallReference extends Schema.Class<ToolCallReference>("ToolCallReference")({
-  hostId: HostId,
-  sessionId: SessionId,
-  turnId: TurnId,
-  itemId: Schema.NonEmptyString,
-}) {}
-
-export const CheckReceipt = Schema.TaggedUnion({
-  Verified: {
-    label: Schema.NonEmptyString,
-    item: ToolCallReference,
-    /** The recorded command, cut to size; the deciding Host writes it, never the caller (V-92). */
-    command: Schema.optionalKey(Schema.String),
-    /** Whose command it was (V-103); like `command`, absent in older logs. */
-    ranBy: Schema.optionalKey(Schema.Literals(["worker", "lead"])),
-  },
-  Reported: {
-    label: Schema.NonEmptyString,
-    text: Schema.NonEmptyString,
-    command: optionalNullable(Schema.String),
-    exitCode: optionalNullable(Schema.Int),
-  },
-});
-
-export type CheckReceipt = typeof CheckReceipt.Type;
 
 export class ConstellationQuestion extends Schema.Class<ConstellationQuestion>(
   "ConstellationQuestion"

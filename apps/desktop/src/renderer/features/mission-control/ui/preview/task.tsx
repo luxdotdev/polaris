@@ -38,8 +38,11 @@ const Check = ({ check }: { readonly check: ReceiptView }) => (
     <span className="text-text-default min-w-0 flex-1 truncate">
       {check.command ?? check.label}
     </span>
-    <span className="text-text-subtle shrink-0">
-      {check.tier}
+    <span
+      className="text-text-subtle max-w-1/2 shrink-0 truncate"
+      title={check.ranOn?.directory ?? undefined}
+    >
+      {check.ranOn?.caption ?? check.tier}
       {check.exitCode === null ? "" : ` · exit ${check.exitCode}`}
     </span>
   </li>

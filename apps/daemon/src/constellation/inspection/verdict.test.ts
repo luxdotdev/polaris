@@ -60,7 +60,7 @@ const recording = (
   const prepared: Array<ConstellationCommand> = [];
   const merged: Array<string> = [];
 
-  // An Accept's preparation answers with the worker Host's relayed checks, as the real one does.
+  // The worker Host's checks answer a Claim and an Accept, as the real preparation has them.
   const answer = (sendBack: boolean, recordedChecks: ReadonlyArray<RecordedCheck> = []) => ({
     attempts: [sendBack ? RETRY : (relay?.attempt ?? LOCAL)],
     newLeadSessionId: null,
@@ -71,6 +71,10 @@ const recording = (
   const runtime: ConstellationRuntimeService = {
     prepare: (binding, command) => {
       prepared.push(command);
+
+      const checks = relay === undefined ? [] : [relay.check];
+
+      if (Predicate.isTagged(command, "WorkerClaim")) return Effect.succeed(answer(false, checks));
 
       if (!Predicate.isTagged(command, "Review")) return Effect.succeed(answer(false));
 
@@ -91,7 +95,7 @@ const recording = (
 
       merged.push(command.action.mergedHead);
 
-      return Effect.succeed(answer(false, relay === undefined ? [] : [relay.check]));
+      return Effect.succeed(answer(false, checks));
     },
     relayedChecks: (attempt) =>
       Effect.succeed(
@@ -180,6 +184,16 @@ const verifiedClaim = new Claim({
   summary: "Implemented the task.",
 });
 
+const checkItem = (exitCode: number) =>
+  TurnItem.cases.CommandExecution.make({
+    id: CHECK.itemId,
+    command: "bun test",
+    cwd: LOCAL.worktree,
+    output: exitCode === 0 ? "pass" : "fail",
+    exitCode,
+    status: "completed",
+  });
+
 /** The command the receipt names, as the Daemon recorded it in a Turn of this Host. */
 const recordCheck = (exitCode: number) =>
   Effect.flatMap(EventStore, (store) =>
@@ -207,14 +221,7 @@ const recordCheck = (exitCode: number) =>
             sessionId: CHECK.sessionId,
             turnId: CHECK.turnId,
             subagentId: null,
-            item: TurnItem.cases.CommandExecution.make({
-              id: CHECK.itemId,
-              command: "bun test",
-              cwd: LOCAL.worktree,
-              output: exitCode === 0 ? "pass" : "fail",
-              exitCode,
-              status: "completed",
-            }),
+            item: checkItem(exitCode),
           }),
         ]),
     })
@@ -283,7 +290,11 @@ test("an approval without the grant merges nothing", async () => {
 });
 
 test("a granted approval of a Claim with a Verified receipt resolves it as a Lead Accept does, and accepts", async () => {
-  const runtime = recording(false);
+  const runtime = recording(false, Effect.void, {
+    attempt: LOCAL,
+    check: { reference: CHECK, item: checkItem(0), code: "claimed" },
+  });
+
   const w = world(":memory:", { runtime: runtime.layer });
 
   const [attempt] = await w.run(
@@ -478,7 +489,7 @@ const remoteEvidence = () => {
     summary: "Implemented the task.",
   });
 
-  return { claim, check: { reference: remote, item } };
+  return { claim, check: { reference: remote, item, code: "claimed" as const } };
 };
 
 test("a granted approval of a remote worker's Claim weighs the receipts its Host relayed, then merges", async () => {

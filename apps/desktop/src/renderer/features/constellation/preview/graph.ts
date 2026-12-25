@@ -23,6 +23,7 @@ import {
   TaskId,
   ToolCallReference,
   TurnId,
+  type UnverifiedRun,
   WorkerActivity,
   WorkerLiveness,
   WorkspaceId,
@@ -90,6 +91,21 @@ const verified = (label: string, item: string, session: SessionId = LEAD) =>
       turnId: TurnId.make("t-x"),
       itemId: item,
     }),
+  });
+
+/** A pass on other code than the Claim's (ADR 0011). */
+const ranOnOther = (
+  label: string,
+  command: string,
+  ran: Omit<UnverifiedRun, "item" | "by">,
+  session: SessionId
+) =>
+  CheckReceipt.cases.Reported.make({
+    label,
+    text: "Exited 0",
+    command,
+    exitCode: 0,
+    ran: { item: verified(label, `i-${label}`, session).item, by: "worker", ...ran },
   });
 
 const reported = (label: string, text: string) =>
@@ -318,7 +334,16 @@ const emailClaim = new Claim({
   branch: "polaris/const-v1/email-validator-work",
   head: "7d2e9b41c",
   commits: ["7d2e9b4", "1f0a3c2"],
-  receipts: [verified("tests", "i-email-tests", worker("email-validator"))],
+  receipts: [
+    verified("tests", "i-email-tests", worker("email-validator")),
+    ranOnOther("lint", "bun run lint", { code: "other" }, worker("email-validator")),
+    ranOnOther(
+      "smoke",
+      "bun run smoke",
+      { code: "elsewhere", directory: "/code/acme/mail-sandbox" },
+      worker("email-validator")
+    ),
+  ],
   notDone: [],
   followups: [],
   questions: [],

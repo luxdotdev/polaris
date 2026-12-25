@@ -305,7 +305,8 @@ const readReceipt = Effect.fnUntraced(function* (store: EventStore["Service"], c
   const graph = claimed().graph;
   const attempt = graph.attempts[0]!;
   const receipt = CheckReceipt.cases.Verified.make({ label: "checks", item: ref });
-  expect(weighReceipts(graph, attempt, checks, [receipt])).toMatchObject({
+  const passes = checks.map((check) => ({ ...check, code: "claimed" as const }));
+  expect(weighReceipts(graph, attempt, passes, [receipt])).toMatchObject({
     tier: "verified",
     refusals: [],
   });
@@ -598,22 +599,15 @@ test("a Claim receipt checks the recorded cwd for both command lookup and explic
         const byId = yield* Effect.flip(lookupReceipt(store, { itemId: "linked" }, worktree));
 
         const explicit = yield* Effect.flip(
-          workerClaimChecks(store, attempt, [
-            CheckReceipt.cases.Verified.make({
-              label: "tests",
-              item: new ToolCallReference({
-                hostId: HOST,
-                sessionId: WORKER,
-                turnId: TurnId.make("t1"),
-                itemId: "adjacent",
-              }),
-            }),
-          ])
+          workerClaimChecks(store, attempt, [verified("t1", "adjacent")], "head")
         );
 
-        const checks = yield* workerClaimChecks(store, attempt, [
-          CheckReceipt.cases.Verified.make({ label: "tests", item: inside }),
-        ]);
+        const checks = yield* workerClaimChecks(
+          store,
+          attempt,
+          [verified("t1", inside.itemId)],
+          "head"
+        );
 
         return { inside, external, byId, explicit, checks };
       }),
@@ -659,8 +653,12 @@ test("a pass from before the Attempt was sent back verifies nothing on the next 
       yield* commit(turn("t2", 1), ran("t2", "lint", "bun run lint", 0));
 
       const stale = yield* Effect.flip(lookupReceipt(store, { command: "bun test" }));
-      const byId = yield* Effect.flip(workerClaimChecks(store, attempt, [verified("t1", "stale")]));
-      const own = yield* workerClaimChecks(store, attempt, [verified("t2", "lint")]);
+
+      const byId = yield* Effect.flip(
+        workerClaimChecks(store, attempt, [verified("t1", "stale")], "head")
+      );
+
+      const own = yield* workerClaimChecks(store, attempt, [verified("t2", "lint")], "head");
       yield* commit(ran("t2", "again", "bun test", 0));
 
       return { stale, byId, own, rerun: yield* lookupReceipt(store, { command: "bun test" }) };

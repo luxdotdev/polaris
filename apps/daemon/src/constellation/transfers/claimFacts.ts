@@ -58,7 +58,8 @@ export const collectClaimFacts = Effect.fnUntraced(function* (
   const recordedChecks = yield* workerClaimChecks(
     services.store,
     attempt,
-    command.claim.receipts
+    command.claim.receipts,
+    command.claim.head
   ).pipe(
     Effect.mapError((error) => {
       const issue = error.findings[0];

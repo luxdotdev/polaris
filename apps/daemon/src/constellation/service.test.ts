@@ -397,7 +397,7 @@ describe("Constellation store and service", () => {
       })
     );
   });
-  test("accept resolves a receipt from any local session's persisted command item", async () => {
+  test("accept keeps a persisted command as a report while the code it ran on is unknown", async () => {
     await run(
       ":memory:",
       Effect.gen(function* () {
@@ -476,7 +476,10 @@ describe("Constellation store and service", () => {
           })
         );
 
-        expect(result.constellation?.attempts[0]?.evidence).toBe("verified");
+        expect(result.constellation?.attempts[0]).toMatchObject({
+          evidence: "reported",
+          receipts: [{ command: "bun test", exitCode: 0, ran: { by: "lead", code: "unknown" } }],
+        });
       })
     );
   });

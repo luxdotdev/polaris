@@ -17,6 +17,7 @@ import type { EventStore } from "../store/EventStore.ts";
 import type { RecordedCheck } from "../engine/constellation.inputs.ts";
 import { frameInline } from "./delivery/framing.ts";
 import { finding, refusal } from "./decision.ts";
+import { checkedAgainst, ranWords, recordedReceipt, treeOf } from "./receipts/code.ts";
 
 type CommandExecution = Extract<TurnItem, { _tag: "CommandExecution" }>;
 
@@ -177,11 +178,15 @@ export const receiptItem = Effect.fnUntraced(function* (
   return new ToolCallReference({ hostId, sessionId, turnId: found.turnId, itemId: found.item.id });
 });
 
-/** Resolve explicit Worker Claim references on the worker's Host, before committing or relaying. */
+/**
+ * Resolve explicit Worker Claim references on the worker's Host, before committing or relaying, each
+ * with whether it ran on the code of `head`. One that ran on other code is kept, never refused.
+ */
 export const workerClaimChecks = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   attempt: Attempt,
-  receipts: ReadonlyArray<CheckReceipt>
+  receipts: ReadonlyArray<CheckReceipt>,
+  head: string
 ) {
   const verified = receipts.filter(CheckReceipt.guards.Verified);
 
@@ -193,6 +198,8 @@ export const workerClaimChecks = Effect.fnUntraced(function* (
   const model = yield* store.model;
   const fx = model.sessions.get(attempt.sessionId)?.session.harness === "fx";
   const root = yield* Effect.promise(() => canonical(attempt.worktree));
+  const claimed = yield* Effect.promise(() => treeOf(attempt.worktree, head));
+  const reviewed = { claimed, merged: null, checkouts: root === null ? [] : [root] };
 
   return yield* Effect.forEach(verified, ({ item: ref }) =>
     Effect.gen(function* () {
@@ -226,12 +233,10 @@ export const workerClaimChecks = Effect.fnUntraced(function* (
 
       yield* requirePass(item, `item ${ref.itemId}`);
 
-      return { reference: ref, item };
+      return checkedAgainst({ reference: ref, item }, reviewed);
     })
   );
 });
-
-const RECEIPT_COMMAND = 300;
 
 export const sameCommand = (a: ToolCallReference, b: ToolCallReference) =>
   a.hostId === b.hostId &&
@@ -239,40 +244,63 @@ export const sameCommand = (a: ToolCallReference, b: ToolCallReference) =>
   a.turnId === b.turnId &&
   a.itemId === b.itemId;
 
-/** Verified receipts with the command Polaris recorded and whose it was, whatever the caller wrote. */
+/** The recorded command a receipt names, whether or not it verified anything. */
+export const recordedItem = (receipt: CheckReceipt) =>
+  CheckReceipt.guards.Verified(receipt) ? receipt.item : receipt.ran?.item;
+
+/** Whether two receipts name the same recorded command. */
+const sameCheck = (a: CheckReceipt, b: CheckReceipt) => {
+  const [x, y] = [recordedItem(a), recordedItem(b)];
+
+  return x !== undefined && y !== undefined && sameCommand(x, y);
+};
+
+/**
+ * Receipts as the deciding Host records them, whatever the caller wrote: the recorded command, whose
+ * it was and the code it ran on. Only a pass on the reviewed code stays Verified (ADR 0011).
+ */
 export const namedReceipts = (
   receipts: ReadonlyArray<CheckReceipt>,
   checks: ReadonlyArray<RecordedCheck>,
-  attempt: Pick<Attempt, "hostId" | "sessionId">
+  attempt: Pick<Attempt, "hostId" | "sessionId">,
+  judged: ReadonlyArray<CheckReceipt> = []
 ): ReadonlyArray<CheckReceipt> =>
   receipts.map((receipt) => {
-    if (!CheckReceipt.guards.Verified(receipt)) return receipt;
-    const { label, item } = receipt;
-    const ran = checks.find((check) => sameCommand(check.reference, item))?.item;
+    const known = judged.find((one) => sameCheck(one, receipt));
 
-    if (!Predicate.isTagged(ran, "CommandExecution"))
-      return CheckReceipt.cases.Verified.make({ label, item });
+    if (known !== undefined) return known;
 
-    return CheckReceipt.cases.Verified.make({
-      label,
-      item,
-      command:
-        ran.command.length > RECEIPT_COMMAND
-          ? `${ran.command.slice(0, RECEIPT_COMMAND)}…`
-          : ran.command,
-      ranBy: receiptBelongsTo(item, attempt) ? "worker" : "lead",
-    });
+    if (!CheckReceipt.guards.Verified(receipt)) {
+      const { ran: _claimed, ...reported } = receipt;
+
+      return CheckReceipt.cases.Reported.make(reported);
+    }
+
+    const check = checks.find(({ reference }) => sameCommand(reference, receipt.item));
+
+    return check === undefined || !Predicate.isTagged(check.item, "CommandExecution")
+      ? CheckReceipt.cases.Verified.make({ label: receipt.label, item: receipt.item })
+      : recordedReceipt(
+          receipt,
+          check.item,
+          check.code ?? "unknown",
+          receiptBelongsTo(receipt.item, attempt) ? "worker" : "lead"
+        );
   });
+
+const ON_CODE = { claimed: "the claimed code", merged: "the merged code" };
 
 /** A receipt as a reviewer reads it, the claimant's words quoted apart from the Daemon's. */
 export const receiptLine = (receipt: CheckReceipt) =>
   CheckReceipt.match(receipt, {
-    Verified: ({ label, command, ranBy }) =>
+    Verified: ({ label, command, ranBy, code }) =>
       command === undefined
         ? `${frameInline(label)} (verified: a command Polaris recorded)`
-        : `${frameInline(label)} (verified: the ${ranBy ?? "worker"} ran ${frameInline(command)})`,
-    Reported: ({ label, text, exitCode }) =>
-      `${frameInline(label)} (reported${exitCode == null ? "" : `, exit ${exitCode}`}): ${frameInline(text)}`,
+        : `${frameInline(label)} (verified: the ${ranBy ?? "worker"} ran ${frameInline(command)}${code === undefined ? "" : ` on ${ON_CODE[code]}`})`,
+    Reported: ({ label, text, command, exitCode, ran }) =>
+      ran === undefined
+        ? `${frameInline(label)} (reported${exitCode == null ? "" : `, exit ${exitCode}`}): ${frameInline(text)}`
+        : `${frameInline(label)} (not verified: the ${ran.by} ran ${frameInline(command ?? "")} ${ranWords({ ...ran, ...(ran.directory !== undefined && { directory: frameInline(ran.directory) }) })})`,
   });
 
 /** The commits on `head` that `base` lacks, oldest first, as `<short sha> <subject>`. */

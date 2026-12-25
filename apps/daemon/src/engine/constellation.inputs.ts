@@ -1,6 +1,7 @@
 import type {
   Actor,
   Attempt,
+  CheckedCode,
   ConstellationCommand,
   HostId,
   SessionId,
@@ -25,6 +26,8 @@ export interface ClaimProbe {
 export interface RecordedCheck {
   readonly reference: ToolCallReference;
   readonly item: TurnItem;
+  /** The code it ran on beside the code reviewed (`constellation/receipts/code.ts`). */
+  readonly code?: CheckedCode;
 }
 
 /** All external observations needed by the pure graph decider. */

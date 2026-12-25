@@ -14,7 +14,6 @@ import {
   Attempt,
   HarnessSelection,
   AttemptId,
-  CheckReceipt,
   Claim,
   Constellation,
   ConstellationFinding,
@@ -40,6 +39,7 @@ import {
   TaskId,
   ExitCondition,
 } from "./domain.ts";
+import { CheckReceipt } from "./receipts.ts";
 import { InspectionRoute, InspectionVerdict, LogbookNoteAuthor } from "./logbook.ts";
 
 /** A boolean added after logs were written: absent decodes and constructs as false. */
