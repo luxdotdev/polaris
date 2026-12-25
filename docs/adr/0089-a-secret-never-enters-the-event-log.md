@@ -56,8 +56,8 @@ valueless `Provided` decision is committed.**
   formats, one number wider than eight bytes, and lists with words between the numbers, such as
   several `od` formats or its `z` text column at once (ENG-1806).
 - **An item's own fields.** Each field of an item is redacted on its own, so the ids that link items
-  change only where they hold a secret themselves. In structured data, numbers and numeric strings are
-  read together only where neither spells the secret alone (ENG-1806).
+  change only where they hold a secret themselves. In structured data only the numbers and
+  numeric strings that spell a secret are replaced, not the others beside them (ENG-1806).
 - **Running items.** A snapshot of a running item carries its text so far, so its end is held back
   as a delta's is, until a later snapshot or the finished item settles it. Fields that usually
   arrive whole (a tool's input, single words in a structured result, a title, a path, a patch) lose

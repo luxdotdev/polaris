@@ -415,3 +415,29 @@ test("a quoted negative number is left alone when it spells nothing", () => {
 
   expect(redaction.text(text)).toBe(text);
 });
+
+test("a secret's bytes as numbers don't keep a mixed copy beside them from being read (ENG-1806)", () => {
+  const bytes = [...Buffer.from(SECRET)];
+  const mixed = bytes.map((byte, at) => (at % 2 === 0 ? byte : String(byte)));
+  const row = (b: number | string) => ({ b });
+  const around = { id: "a1b2c3d4", count: 115, size: "73" };
+
+  for (const [first, second] of [
+    [bytes, mixed],
+    [mixed, bytes],
+    [mixed, bytes.map((byte) => byte.toString(16))],
+  ] as const)
+    for (const copies of [
+      [...first, ...second],
+      [...first, ...second].map(row),
+      [...first.map(row), { ...around }, ...second.map(row)],
+      // Labels as text between the bytes, which only the numbers' own reading passes over.
+      { a: bytes.map((b, at) => ({ at: `0${at}`, b })), b: mixed.map(row) },
+    ]) {
+      const shown = JSON.stringify(redactDeep({ rows: copies, after: around }, redaction.text));
+
+      expect(shown).toEndWith(`"after":${JSON.stringify(around)}}`);
+      expect(shown.match(/"?\[secret\]"?/g)!.length).toBeGreaterThanOrEqual(2 * bytes.length);
+      expect(shown).not.toMatch(/\b(?:107|95|108|105|118|6b|5f|6c)\b/);
+    }
+});

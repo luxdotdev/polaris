@@ -76,63 +76,87 @@ const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(val
 /** A byte or word written as text, as `hex(b)` gives it. */
 const NUMBER_TEXT = /^-?(?:0[xXoO])?[0-9a-fA-F]{1,22}$/;
 
-type IsNumeric = (value: Json) => value is number | string;
+type Numeric = number | string;
 
-const isNumberText = (value: Json): value is string =>
-  Predicate.isString(value) && NUMBER_TEXT.test(value);
+const isNumeric = (value: Json): value is Numeric =>
+  Predicate.isNumber(value) || (Predicate.isString(value) && NUMBER_TEXT.test(value));
 
 /**
- * What may spell a secret's bytes in a list: its numbers or its numeric strings. Each is read apart,
- * so an offset written as text between two byte numbers doesn't keep them from being read.
+ * What may spell a secret's bytes: the numbers, the numeric strings, or both. Each is read apart, so
+ * an offset written as text between two byte numbers doesn't keep them from being read.
  */
-const NUMERIC: ReadonlyArray<IsNumeric> = [Predicate.isNumber, isNumberText];
+const READINGS: ReadonlyArray<(value: Numeric) => boolean> = [
+  Predicate.isNumber,
+  Predicate.isString,
+  () => true,
+];
 
-/** Bytes given partly as numbers and partly as text. */
-const isEither: IsNumeric = (value) => Predicate.isNumber(value) || isNumberText(value);
+/** Every number and numeric string in `value`, in order. */
+const numericIn = (value: Json): ReadonlyArray<Numeric> => {
+  if (isNumeric(value)) return [value];
 
-const numericIn = (value: Json, isNumeric: IsNumeric): ReadonlyArray<string> => {
-  if (isNumeric(value)) return [String(value)];
+  if (isArray(value)) return value.flatMap(numericIn);
 
-  if (isArray(value)) return value.flatMap((child) => numericIn(child, isNumeric));
+  return isObject(value) ? Object.values(value).flatMap(numericIn) : [];
+};
 
-  return isObject(value)
-    ? Object.values(value).flatMap((child) => numericIn(child, isNumeric))
-    : [];
+/** Where each of `kept` stands in `texts` when each takes the first place it can. */
+const firstPlaces = (texts: ReadonlyArray<string>, kept: ReadonlyArray<string>) => {
+  let at = -1;
+
+  return kept.map((line) => (at = texts.indexOf(line, at + 1)));
 };
 
 /**
- * The kinds of number in `value` whose texts, one a line, still hold a secret. Both together only
- * where neither does alone: beside byte numbers, a string that looks like hex is an id or a word.
+ * Which of `texts`, read one a line, `text` replaces. It returns only the lines it left, so one that
+ * could have stood in two places counts as replaced.
  */
-const spelling = (value: Json, text: (s: string) => string): ReadonlyArray<IsNumeric> => {
-  // Numbers and their strings often read alike: worked out once, but true of each kind.
-  const known = new Map<string, boolean>();
+const replacedIn = (
+  texts: ReadonlyArray<string>,
+  text: (s: string) => string
+): ReadonlyArray<number> => {
+  const shown = texts.join("\n");
+  const safe = text(shown);
 
-  const spells = (isNumeric: IsNumeric) => {
-    const shown = numericIn(value, isNumeric).join("\n");
-    const found = known.get(shown) ?? (shown !== "" && text(shown) !== shown);
-    known.set(shown, found);
+  if (safe === shown) return [];
+  const lines = safe.split("\n");
+  let start = 0;
+  let end = 0;
 
-    return found;
-  };
+  while (start < texts.length && lines[start] === texts[start]) start++;
 
-  const alone = NUMERIC.filter(spells);
+  while (end < texts.length - start && lines.at(-1 - end) === texts.at(-1 - end)) end++;
 
-  return alone.length > 0 || !spells(isEither) ? alone : [isEither];
+  const between = texts.slice(start, texts.length - end);
+  const known = new Set(between);
+  const kept = lines.slice(start, lines.length - end).filter((line) => known.has(line));
+  const first = firstPlaces(between, kept);
+
+  const last = firstPlaces(between.toReversed(), kept.toReversed())
+    .map((at) => between.length - 1 - at)
+    .toReversed();
+
+  const certain = new Set(first.filter((at, i) => at === last[i]));
+
+  return between.flatMap((_, at) => (certain.has(at) ? [] : [start + at]));
 };
 
-/** Which numbers directly in a list or object spell a secret together, as its bytes. */
-const spelledIn = (children: ReadonlyArray<Json>, text: (s: string) => string) => {
-  // One that holds a secret by itself is redacted alone, not with the numbers beside it.
-  const direct = children.filter(
-    (child) =>
-      (Predicate.isNumber(child) || Predicate.isString(child)) &&
-      text(String(child)) === String(child)
+/** Which of the numbers in `value`, by their order, spell a secret together in any reading. */
+const spelling = (value: Json, text: (s: string) => string): ReadonlySet<number> => {
+  const all = numericIn(value).map((number, at) => ({ number, at }));
+  const readings = READINGS.map((reads) => all.filter(({ number }) => reads(number)));
+
+  return new Set(
+    readings
+      // Where all are of one kind, reading both says nothing new.
+      .filter((_, i) => i < 2 || readings.every((other) => other.length > 0))
+      .flatMap((read) =>
+        replacedIn(
+          read.map(({ number }) => String(number)),
+          text
+        ).map((i) => read[i]!.at)
+      )
   );
-
-  const kinds = spelling(direct, text);
-
-  return (child: Json) => kinds.some((isNumeric) => isNumeric(child));
 };
 
 const redactNode = (value: Json, text: (s: string) => string, numbers: boolean): Json => {
@@ -145,42 +169,50 @@ const redactNode = (value: Json, text: (s: string) => string, numbers: boolean):
     return safe === shown ? value : safe;
   }
 
-  if (!isArray(value) && !isObject(value)) return value;
-
-  const isByte = numbers ? spelledIn(Object.values(value), text) : () => false;
-
-  const redacted = (child: Json) => (isByte(child) ? REDACTED : redactNode(child, text, numbers));
-
-  return isArray(value)
-    ? value.map(redacted)
-    : Object.fromEntries(Object.entries(value).map(([key, child]) => [text(key), redacted(child)]));
-};
-
-const hideNumbers = (value: Json, kinds: ReadonlyArray<IsNumeric>): Json => {
-  if (kinds.some((isNumeric) => isNumeric(value))) return REDACTED;
-
-  if (isArray(value)) return value.map((child) => hideNumbers(child, kinds));
+  if (isArray(value)) return value.map((child) => redactNode(child, text, numbers));
 
   return isObject(value)
     ? Object.fromEntries(
-        Object.entries(value).map(([key, child]) => [key, hideNumbers(child, kinds)])
+        Object.entries(value).map(([key, child]) => [text(key), redactNode(child, text, numbers)])
       )
     : value;
 };
 
+/** `value` with the numbers at these places in {@link numericIn} replaced by the marker. */
+const hideNumbers = (value: Json, places: ReadonlySet<number>): Json => {
+  let next = 0;
+
+  const hide = (node: Json): Json => {
+    if (isNumeric(node)) return places.has(next++) ? REDACTED : node;
+
+    if (isArray(node)) return node.map(hide);
+
+    return isObject(node)
+      ? Object.fromEntries(Object.entries(node).map(([key, child]) => [key, hide(child)]))
+      : node;
+  };
+
+  return hide(value);
+};
+
 /**
  * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
- * secret becomes the redacted text, and so do numbers, also as strings, that are its bytes together;
- * all are first checked at once, so long lists cost one pass.
+ * secret becomes the redacted text, and so do numbers, also as strings, that are its bytes together,
+ * in one list or over several (`[[115, 107], [95]]`). Those beside them stay.
  */
 export const redactDeep = (value: Json, text: (s: string) => string): Json => {
-  if (spelling(value, text).length === 0) return redactNode(value, text, false);
-  const redacted = redactNode(value, text, true);
+  if (spelling(value, text).size === 0) return redactNode(value, text, false);
+  // A number that holds a secret by itself is redacted alone, not with the numbers beside it.
+  let redacted = redactNode(value, text, true);
 
-  // Bytes spread over several lists (`[[115, 107], [95]]`): no one list accounts for them.
-  const left = spelling(redacted, text);
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const places = spelling(redacted, text);
 
-  return left.length > 0 ? hideNumbers(redacted, left) : redacted;
+    if (places.size === 0) break;
+    redacted = hideNumbers(redacted, places);
+  }
+
+  return redacted;
 };
 
 /** `value` with `change` applied to every string in it, but not to object keys. */
