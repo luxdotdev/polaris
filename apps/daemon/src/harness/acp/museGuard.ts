@@ -90,7 +90,8 @@ export const openInMuseWorkspace = <A, E, R>(
         );
 
         const onChange = (path: string) => {
-          const name = basename(path);
+          // Folders that ignore case report the name as it was written.
+          const name = basename(path).toLowerCase();
 
           if (name === PROJECT_MCP_FILE) Deferred.doneUnsafe(moved, Effect.fail(changed()));
           // A folder on the path also reports changes that leave it in place.

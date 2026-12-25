@@ -112,16 +112,19 @@ posixOnly.each([
   expect(methods).toContain(method);
 });
 
-posixOnly("one in an ancestor that is gone again before Muse answers stops it too", async () => {
-  const { outcome } = await openWhile((root) => ({
-    method: "session/new",
-    write: join(root, "parent", ".mcp.json"),
-    remove: true,
-    hang: true,
-  }));
+posixOnly.each([".mcp.json", ".MCP.json"])(
+  "%s in an ancestor, gone again before Muse answers, stops it too",
+  async (file) => {
+    const { outcome } = await openWhile((root) => ({
+      method: "session/new",
+      write: join(root, "parent", file),
+      remove: true,
+      hang: true,
+    }));
 
-  expect(outcome).toStartWith(stopped);
-});
+    expect(outcome).toStartWith(stopped);
+  }
+);
 
 posixOnly("a folder path that leads elsewhere by the time Muse answers stops it", async () => {
   const { outcome } = await openWhile((root) => ({
