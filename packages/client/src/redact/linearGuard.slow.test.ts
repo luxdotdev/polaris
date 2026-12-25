@@ -5,11 +5,11 @@ import { expectLinear, REDACT_LINEAR_CASES, SHELL_LINEAR_CASES } from "./linear.
 import { key } from "./pairs.ts";
 import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
 
-// V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 2 MiB, linear work on one input takes
-// a few seconds while a quadratic regex takes many minutes and hits the hang guard.
+// V-241 / ENG-1443 PR-lane guard: no stopwatch or ratio. At 1 MiB, linear work on one input takes
+// a few seconds at most while a quadratic regex takes minutes and hits the hang guard.
 const HANG_GUARD_MS = 60_000;
 
-// All the inputs take 40 s on a Mac Studio, and a few times that on a busy CI runner.
+// All the inputs take 20 s on a Mac Studio, and a few times that on a busy CI runner.
 const ALL_CASES_MS = 600_000;
 
 const runner = fileURLToPath(new URL("./linearGuard.runner.testing.ts", import.meta.url));

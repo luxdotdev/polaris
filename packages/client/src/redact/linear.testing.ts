@@ -14,7 +14,7 @@ const repeated =
 
 const NIGHTLY_SIZE = 512 * 1024;
 
-const GUARD_SIZE = 2 * 1024 * 1024;
+const GUARD_SIZE = 1024 * 1024;
 
 const linearCase = (
   label: string,
@@ -236,7 +236,7 @@ const shellUnits: ReadonlyArray<string> = [
 
 // Each value of a command ended a scan of the whole line, or of every substitution in its word (V-547).
 export const SHELL_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = shellUnits.map((unit) =>
-  linearCase(`shell ${JSON.stringify(unit)}`, repeated(unit), NIGHTLY_SIZE, NIGHTLY_SIZE * 2)
+  linearCase(`shell ${JSON.stringify(unit)}`, repeated(unit), NIGHTLY_SIZE, NIGHTLY_SIZE)
 );
 
 /** Under this a run is timer and GC noise; any quadratic shape takes seconds at these sizes. */

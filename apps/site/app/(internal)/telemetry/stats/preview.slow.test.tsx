@@ -15,7 +15,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { request } from "../../../../lib/telemetry/nextHeaders.testing";
 
 // Building fixture snapshots takes seconds each.
-setDefaultTimeout(60_000);
+// A 90-day export takes 10 s on a Mac Studio, and up to a minute on a busy CI runner.
+setDefaultTimeout(180_000);
 
 const { issueSession } = await import("../../../../lib/telemetry/adminSession");
 
@@ -67,7 +68,7 @@ const sessionFor = (personId: string) =>
 beforeAll(async () => {
   Object.assign(process.env, { NODE_ENV: "test" });
   await previewSnapshot("both");
-}, 120_000);
+}, 180_000);
 
 beforeEach(() => {
   Object.assign(process.env, { NODE_ENV: "test" });
