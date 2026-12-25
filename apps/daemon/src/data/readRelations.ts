@@ -11,7 +11,7 @@ import {
 } from "./closedViews.ts";
 import { functionCalls, type LexicalMode } from "./guard.ts";
 import { partialTables, type PartialTables } from "./partialTables.ts";
-import { isIdentifier } from "./readShape.ts";
+import { isIdentifier, symbol, word } from "./readShape.ts";
 import { readTokens, type ReadMode } from "./readTokens.ts";
 import { Credentials, type ReadCatalog, type ReadRelation } from "./readVisibility.ts";
 import { routineKey, storedCalls } from "./storedCalls.ts";
@@ -378,7 +378,8 @@ export async function mysqlRelations(
 
   const catalog = {
     relations: marked.relations,
-    catalogView: views.some(({ text, mode }) => namesIn(text, mode).some(mysqlSystemSchema)),
+    catalogView:
+      views.some(readsMysqlCatalog) || (await routinesReadCatalog(tx, statement, views, schema)),
     hiddenReads: calls.credential,
     closedReads: calls.closed.length > 0,
     closed: [...marked.closed, ...calls.closed],
@@ -387,16 +388,83 @@ export async function mysqlRelations(
   return schema === undefined ? catalog : { ...catalog, schema };
 }
 
-/** The stored functions with these names that the user may see. */
-const routinesNamed = async (tx: CatalogReader, names: ReadonlyArray<string>) =>
+/** Whether a view's definition, which the server wrote with every schema, names a system one. */
+const readsMysqlCatalog = ({ text, mode }: SqlText) => namesIn(text, mode).some(mysqlSystemSchema);
+
+/** Whether a routine's text reads a table of a system schema; a call to one of its functions is followed. */
+const bodyReadsCatalog = ({ text, mode }: SqlText) =>
+  readTokens(text, mode)?.some(
+    (token, i, tokens) =>
+      isIdentifier(token) &&
+      mysqlSystemSchema(token.lower) &&
+      symbol(tokens[i + 1], ".") &&
+      !symbol(tokens[i + 3], "(")
+  ) ?? true;
+
+/** Names a text calls that aren't MySQL's own, `CALL` without brackets too. */
+const routineNames = ({ text, mode }: SqlText) => {
+  const tokens = readTokens(text, mode) ?? [];
+
+  const called = tokens.flatMap((token, i) => {
+    if (!word(token, "call")) return [];
+    const name = tokens[symbol(tokens[i + 2], ".") ? i + 3 : i + 1];
+
+    return name !== undefined && isIdentifier(name) ? [name.lower] : [];
+  });
+
+  return [
+    ...called,
+    ...storedCalls(tokens, "", "person").map((key) => key.slice(key.indexOf("\0") + 1)),
+  ];
+};
+
+/** Whether a routine that a statement or its views start reads a catalog, itself or through others. */
+async function routinesReadCatalog(
+  tx: CatalogReader,
+  statement: SqlText,
+  views: ReadonlyArray<SqlText>,
+  schema: string | undefined
+) {
+  const asked = new Set<string>();
+  let texts: ReadonlyArray<SqlText> = [statement, ...views];
+
+  for (let depth = 0; depth < DEPTH; depth++) {
+    const names = [...new Set(texts.flatMap(routineNames))].filter((name) => !asked.has(name));
+
+    if (names.length === 0) return false;
+
+    for (const name of names) asked.add(name);
+    const rows = await routinesNamed(tx, names, ["FUNCTION", "PROCEDURE"]);
+
+    const bodies = rows.flatMap(({ sql_mode: sqlMode, definition: text }) =>
+      text === null ? [] : [{ text, mode: { engine: "mysql", sqlMode } as const }]
+    );
+
+    if (bodies.some(bodyReadsCatalog)) return true;
+    const schemas = [...rows.map((row) => row.schema_name), ...(schema ? [schema] : [])];
+    const { views: behind, cut } = await reach(tx, bodies, schemas, statement.mode);
+
+    if (cut || behind.some(readsMysqlCatalog)) return true;
+    texts = [...bodies, ...behind];
+  }
+
+  return true;
+}
+
+/** The stored routines of these kinds with these names that the user may see. */
+const routinesNamed = async (
+  tx: CatalogReader,
+  names: ReadonlyArray<string>,
+  kinds: ReadonlyArray<string>
+) =>
   Schema.decodeUnknownSync(Routines)(
     await tx.unsafe(
       `SELECT LOWER(CAST(ROUTINE_SCHEMA AS CHAR)) AS schema_name,
         LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(SQL_MODE AS CHAR) AS sql_mode,
         CAST(ROUTINE_DEFINITION AS CHAR) AS definition
       FROM information_schema.ROUTINES
-      WHERE ROUTINE_TYPE = 'FUNCTION' AND LOWER(ROUTINE_NAME) IN (${marks(names)})`,
-      [...names]
+      WHERE ROUTINE_TYPE IN (${marks(kinds)}) AND LOWER(ROUTINE_NAME) IN (${marks(names)})`,
+      [...kinds, ...names]
     )
   );
 
@@ -471,7 +539,7 @@ async function routineReads(
     );
 
     for (const name of names) asked.add(name);
-    const rows = names.length === 0 ? [] : await routinesNamed(tx, names);
+    const rows = names.length === 0 ? [] : await routinesNamed(tx, names, ["FUNCTION"]);
 
     for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
 

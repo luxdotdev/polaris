@@ -143,6 +143,11 @@ with SQL or procedural code that could read one whole: a function call, or a vie
 operator or domain that runs one. `postgresMixedRead.ts` counts only those the statement could use. The
 lock check can't see `pg_get_functiondef` and its like inside a routine (ADR 0091). When the login can't read
 `pg_locks`, an agent's read runs only over plain tables; anything that could reach a catalog is refused.
+A catalog behind a view or routine is refused before the statement runs (V-560). `postgresReadWatch.ts`
+checks the locks once the cursor is declared, before the first FETCH, and `postgresCatalogReach.ts` reads the text of
+the SQL and PL/pgSQL functions the statement could start. A function whose text can't say, such as one with
+dynamic SQL, still runs; if its statement then fails and could have read a catalog, the answer is the same
+refusal. On MySQL the views and routines are listed first, and one that names a system schema is refused.
 An alias that is also a catalog's name is refused. A catalog's own name may qualify its columns, not
 another relation.
 MySQL's basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table` use the same bounded
