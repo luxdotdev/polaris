@@ -32,7 +32,7 @@ type Answer = (
   url: string
 ) => Pick<AuthMessage, "key" | "sig" | "relay">;
 
-const newParty: Answer = proveToRelay;
+const newParty: Answer = (...challenge) => Option.getOrThrow(proveToRelay(...challenge));
 
 /** What released apps send: they sign any nonce, for no relay in particular. */
 const oldParty: Answer = (identity, nonce, role) => ({
@@ -48,8 +48,11 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const startRelay = (origins: ReadonlyArray<string>): TestRelay => {
-  const relay = startTestRelay({ origins });
+const startRelay = (
+  origins: ReadonlyArray<string>,
+  unboundProofs?: "take" | "refuse"
+): TestRelay => {
+  const relay = startTestRelay({ origins, ...(unboundProofs && { unboundProofs }) });
   cleanups.push(async () => void (await relay.stop()));
 
   return relay;
@@ -151,6 +154,42 @@ describe("a proof bound to the relay", () => {
   });
 });
 
+describe("a relay that refuses unbound proofs", () => {
+  test("takes a new party and closes an older one, and its log tells them apart", async () => {
+    const taking = startRelay([RELAY]);
+    await signIn(newParty, "device", taking.url, `${RELAY}/v1`);
+    await signIn(oldParty, "device", taking.url);
+    await taking.stop();
+
+    const bound = taking.events.flatMap((event) =>
+      event.event === "relay.connection" ? [event.bound] : []
+    );
+
+    expect([bound.length, bound.filter(Boolean).length]).toEqual([2, 1]);
+
+    const refusing = startRelay([RELAY], "refuse");
+
+    expect((await signIn(newParty, "host", refusing.url, `${RELAY}/v1`)).outcome).toBe("ready");
+    expect((await signIn(oldParty, "host", refusing.url)).outcome).toBe(
+      "the relay closed the socket: 4401 unbound-proof"
+    );
+  });
+});
+
+describe("a party that refuses unbound proofs", () => {
+  test.each([
+    ["an older relay's", [], false],
+    ["a new relay's", [RELAY], true],
+  ] as const)("answers %s challenge: %p", async (_name, origins, answers) => {
+    const party = await TestParty.open(startRelay(origins).url, generateRelayIdentity());
+    const nonce = Option.getOrThrow(decodeNonce((await party.control("challenge")).nonce));
+    const proof = proveToRelay(party.identity, nonce, "device", `${RELAY}/v1`, "refuse");
+    await party.close();
+
+    expect(Option.isSome(proof)).toBe(answers);
+  });
+});
+
 describe("a relay passing on another relay's challenge", () => {
   const tampers: ReadonlyArray<[string, (auth: AuthMessage) => AuthMessage, string]> = [
     ["as it came", (auth) => auth, "other-relay"],
@@ -173,10 +212,17 @@ describe("a relay passing on another relay's challenge", () => {
 
   // The stated limits of the transition (ADR 0154): when one of these is refused, update the ADR.
   test.each([
-    ["an old party's answer at a new relay", oldParty, [RELAY]],
-    ["a new party's answer at an old relay", newParty, []],
-  ] as const)("still signs in with %s", async (_name, answer, origins) => {
-    const victim = startRelay(origins);
+    ["an old party's answer at a new relay", oldParty, [RELAY], "take", "ready"],
+    ["a new party's answer at an old relay", newParty, [], "take", "ready"],
+    [
+      "an old party's answer at a relay that refuses unbound proofs",
+      oldParty,
+      [RELAY],
+      "refuse",
+      "the relay closed the socket: 4401 unbound-proof",
+    ],
+  ] as const)("with %s: %s", async (_name, answer, origins, unbound, outcome) => {
+    const victim = startRelay(origins, unbound);
 
     expect(
       (
@@ -186,7 +232,7 @@ describe("a relay passing on another relay's challenge", () => {
           startPipe(() => victim.url)
         )
       ).outcome
-    ).toBe("ready");
+    ).toBe(outcome);
   });
 });
 

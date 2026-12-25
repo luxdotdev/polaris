@@ -259,9 +259,13 @@ export class RelayLink {
   }
 
   private authenticate(nonce: string, limits: RelayLimits): void {
-    const bytes = decodeNonce(nonce);
+    const { identity, url } = this.options;
 
-    if (Option.isNone(bytes)) {
+    const proof = Option.flatMap(decodeNonce(nonce), (bytes) =>
+      proveToRelay(identity, bytes, "host", url)
+    );
+
+    if (Option.isNone(proof)) {
       this.ws?.close(1000, "bad challenge");
 
       return;
@@ -274,7 +278,7 @@ export class RelayLink {
       encodeControl({
         t: "auth",
         role: "host",
-        ...proveToRelay(this.options.identity, bytes.value, "host", this.options.url),
+        ...proof.value,
         peers: [...this.options.peers()],
       })
     );

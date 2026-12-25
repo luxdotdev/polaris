@@ -330,6 +330,15 @@ export const BOUND_NONCE_PREFIX: Uint8Array = encoder.encode("PLRBIND1");
 export const asksForBoundProof = (nonce: Uint8Array): boolean =>
   BOUND_NONCE_PREFIX.every((byte, i) => nonce[i] === byte);
 
+/** What a party does with a nonce that doesn't ask for a bound proof. */
+export type UnboundProofs = "sign" | "refuse";
+
+/**
+ * What every party does unless told otherwise. `sign` while relays older than bound proofs are
+ * in use: they take nothing else. ADR 0154 says what must hold before this is `refuse`.
+ */
+export const UNBOUND_PROOFS: UnboundProofs = "sign";
+
 /** A challenge's nonce, or none when it isn't exactly `NONCE_BYTES`: a party signs nothing else. */
 export const decodeNonce = (text: string): Option.Option<Uint8Array> =>
   Option.filter(fromBase64Url(text), (nonce) => nonce.byteLength === NONCE_BYTES);

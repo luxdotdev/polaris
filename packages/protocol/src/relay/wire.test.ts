@@ -106,7 +106,7 @@ describe("relay wire", () => {
     const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
     nonce.set(BOUND_NONCE_PREFIX);
     const url = "wss://Relay.Example.com:443/v1";
-    const { sig, relay } = proveToRelay(identity, nonce, "device", url);
+    const { sig, relay } = Option.getOrThrow(proveToRelay(identity, nonce, "device", url));
     const signature = Option.getOrThrow(fromBase64Url(sig));
 
     const verifies = (message: Uint8Array) => verifyEd25519(identity.publicKey, message, signature);
@@ -116,6 +116,19 @@ describe("relay wire", () => {
     expect(await verifies(boundAuthMessage(nonce, "device", "wss://evil.example.com"))).toBe(false);
     expect(await verifies(boundAuthMessage(nonce, "host", "wss://relay.example.com"))).toBe(false);
     expect(await verifies(authMessage(nonce, "device"))).toBe(false);
+  });
+
+  test("a party told to refuse unbound proofs signs only a nonce that asks for a bound one", () => {
+    const identity = generateRelayIdentity();
+    const url = "wss://relay.example.com/v1";
+    const unasked = new Uint8Array(NONCE_BYTES).fill(7);
+    const asked = Uint8Array.from([...BOUND_NONCE_PREFIX, ...unasked.subarray(8)]);
+
+    expect(Option.isNone(proveToRelay(identity, unasked, "device", url, "refuse"))).toBe(true);
+    expect(Option.isSome(proveToRelay(identity, unasked, "device", url, "sign"))).toBe(true);
+    expect(Option.getOrThrow(proveToRelay(identity, asked, "device", url, "refuse")).relay).toBe(
+      "wss://relay.example.com"
+    );
   });
 
   test.each([0, 31, 33, 64])("a nonce of %d bytes is not one to sign", (length) => {

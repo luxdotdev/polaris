@@ -76,18 +76,47 @@ from the party's own URL, never from anything the relay says.
 - **The offer is the nonce's first 8 bytes**, not a field, so a relay passing the challenge on
   can't take it out: a changed nonce is no use at the relay that made it.
 - **A party** that sees the prefix signs only the bound form, whichever relay sent it
-  (`proveToRelay` in `@polaris/protocol/relay/party`). Without it, it signs the unbound one.
+  (`proveToRelay` in `@polaris/protocol/relay/party`). Without it, it signs the unbound one, or
+  nothing when it is told to refuse (`unbound: "refuse"`; `UNBOUND_PROOFS` is the default, `sign`
+  today): it closes the socket instead.
 - **Older parties and relays** keep working. An older party signs any nonce unbound, and the
-  relay still takes an `auth` without `relay`. An older relay's nonce has no prefix (a random one
-  has it once in 2⁶⁴). ADR 0154 says what stays open until they are gone.
+  relay takes an `auth` without `relay` until it is told to refuse them
+  (`POLARIS_RELAY_UNBOUND_PROOFS=refuse`, close `4401 unbound-proof`). An older relay's nonce has
+  no prefix (a random one has it once in 2⁶⁴).
+- **Every party signs this way**: devices and the Web App (`packages/client`'s `RelaySocket`),
+  Hosts (the Daemon's `RelayLink`), the Polaris Gateway's links and the load generator.
 
 | Variable | Value |
 |---|---|
 | `POLARIS_RELAY_ORIGINS` | The origins parties dial, e.g. `wss://relay.example.com`. Default none: unbound proofs only. Anything that isn't a `wss://` or `ws://` origin stops the relay. |
+| `POLARIS_RELAY_UNBOUND_PROOFS` | `take` (default) or `refuse`. `refuse` without `POLARIS_RELAY_ORIGINS`, or any other value, stops the relay. |
 
 **List every name before setting it.** A new party that dialled a name left out is refused, while
 older ones still get in, so watch `relay.connection` for `"endedBy":"other-relay"`. If the host
 name isn't ASCII, give Hosts the relay's URL in its punycode form.
+
+### Rolling it out
+
+Relays, apps, Daemons and the Gateway update at different times. Every step keeps all of them
+connected except step 4, which is the point of it, and each has a way back.
+
+| Step | What changes | Who is protected after it | Way back |
+|---|---|---|---|
+| 1. Deploy this relay build, with neither variable | Nothing: no origins, so unbound proofs only | No one yet | Redeploy the build before |
+| 2. Set `POLARIS_RELAY_ORIGINS` to every name parties dial | Nonces ask for bound proofs. Updated parties sign bound; older ones sign unbound and still get in | Updated parties, at this relay | Unset it: parties remember nothing about a relay |
+| 3. Release apps, Daemons and the Gateway that sign bound | Any time, before or after steps 1 and 2: they sign unbound to a relay that doesn't ask | As step 2 | None needed |
+| 4. Set `POLARIS_RELAY_UNBOUND_PROOFS=refuse` | Parties older than bound proofs are closed with `4401 unbound-proof` until they update | Every party, at this relay | Unset it |
+| 5. Release parties with `UNBOUND_PROOFS` set to `refuse` | They no longer sign in to a relay that hasn't reached step 2, unless the user allows that relay | Updated parties, at every relay | Release with `sign` again |
+
+- **Before step 2**, check each name in the list against the relay URLs Hosts and links hold. Then
+  watch for `"endedBy":"other-relay"`: a name left out.
+- **Before step 4**, count `relay.connection` lines with `"authenticated":true,"bound":false`:
+  each is a party that would be closed. Go when they are few.
+- **Before step 5**, every relay the release's users dial must be at step 2, ours first. A user
+  who runs their own older relay must be able to allow it by name; that setting isn't built yet.
+- Until step 4 a party older than bound proofs is as open as before at this relay, and until
+  step 5 an updated party is at relays that haven't reached step 2 (ADR 0154 has the table). No
+  step lets a relay in the middle talk an updated party out of a bound proof for a relay at step 2.
 
 ## Control messages
 
@@ -380,7 +409,7 @@ keepalive).
 | Close code | Meaning |
 |---|---|
 | `4400` | Malformed or out-of-order message (the reason says which) |
-| `4401` | Key proof failed (`auth-failed`), or it was made for another relay (`other-relay`) |
+| `4401` | Key proof failed (`auth-failed`), it was made for another relay (`other-relay`), or it names no relay and the relay refuses those (`unbound-proof`) |
 | `4408` | No proof within the auth timeout |
 | `4409` | Replaced by a newer socket with the same key |
 | `4429` | Message or byte rate exceeded |
@@ -407,13 +436,13 @@ Sockets that have not upgraded are bounded too, before the relay has read a requ
 ## Logging
 
 One JSON line per socket on close (`relay.connection`): a random connection ID, role, whether
-it authenticated, duration, frame and byte counts in and out, `unreachable` and `dropped`
+it authenticated, whether its proof was bound to this relay (`bound`), duration, frame and byte counts in and out, `unreachable` and `dropped`
 counts, the close code and why the relay closed it. There are also `relay.start` and
 `relay.refused {reason}` lines. Lines never contain payloads, relay addresses, keys or network
 addresses. Network addresses are held in memory only while they have sockets open.
 
 `endedBy` in `relay.connection` is `peer` when the party closed the socket, and otherwise
-the relay's reason: `auth-failed`, `other-relay`, `auth-timeout`, `rate-limited`, `replaced` or what was
+the relay's reason: `auth-failed`, `other-relay`, `unbound-proof`, `auth-timeout`, `rate-limited`, `replaced` or what was
 malformed (the `44xx` codes above), `too-big` (1009), `protocol-error` (1002, a WebSocket
 fault such as an unmasked frame), `idle` and `backpressure` (both dropped without a close
 frame, 1006 to the party) or `shutdown` (1001, on SIGTERM). A line is written before its
@@ -498,7 +527,8 @@ cargo as well.
   is checked here too.
 - `boundProof.test.ts`: old and new parties sign in to old and new relays in every pairing, as
   host and device. A relay in the middle that passes on another's challenge can't use a new
-  party's answer there, and still can use an older party's or an older relay's.
+  party's answer there, and still can use an older party's or an older relay's, until the relay
+  refuses unbound proofs or the party refuses to sign them.
 - `push.test.ts`, `live.test.ts`: wakes and Live Activity updates reach a fake push service
   signed, only with the device's ticket for that host and within the rate (wakes across
   reconnects, Live Activity updates across tokens), and nothing they carry is logged.
@@ -512,7 +542,8 @@ cargo as well.
 `cargo test -p polaris-relay` runs the Rust tests: the units (wire, codec, hub, limits, Live
 Activities), and in `tests/sockets.rs` what a WebSocket client library won't send: fragments,
 frames cut across writes, protocol faults, pipelined HTTP and its bounds, a receiver that
-stops reading, the idle ping and timeout, and shutdown. `tests/push_tls.rs` reads the
+stops reading, the idle ping and timeout, shutdown, and bound proofs: one made for another relay
+is refused, and unbound ones are taken until the relay refuses them. `tests/push_tls.rs` reads the
 ClientHello the push client sends. Property tests use the fixed seed in
 `.cargo/config.toml`; `PBT_SEED` overrides it. CI's `relay` job runs them with `cargo fmt --check`
 and clippy with warnings as errors.
@@ -536,7 +567,8 @@ target/release/relay-bench compare results/before.json results/relay.json
 
 `--target` is `relay` (this workspace's release binary, the default) or any command that
 serves a relay on `$PORT`, run from the current directory. Each scenario starts a fresh relay
-with the connection gate opened wide, proves real Ed25519 keys, links pairs, and stamps every
+with the connection gate opened wide and its own origin listed, proves real Ed25519 keys bound to
+it (unbound to a `--target` that doesn't ask), links pairs, and stamps every
 frame with its send time; a frame lost, reordered or refused is a fault and fails the run.
 
 | Scenario | Load | Answers |
