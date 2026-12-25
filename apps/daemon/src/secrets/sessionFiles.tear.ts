@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionId } from "@polaris/protocol";
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
@@ -20,7 +20,9 @@ const segmentOf = (session: SKey) => Buffer.from(session, "utf8").toString("hex"
 type Act =
   | { op: "write"; session: SKey; slot: Slot }
   | { op: "discard"; session: SKey; slot: Slot }
-  | { op: "forget"; session: SKey };
+  | { op: "forget"; session: SKey }
+  /** The Daemon stops and starts again, with a file it didn't write put in the store meanwhile. */
+  | { op: "restart"; session: SKey };
 
 type Reply = { ok: boolean; error?: string };
 
@@ -38,7 +40,36 @@ interface App {
   scope: Scope.Closeable;
   files: SessionSecretFiles;
   paths: Map<string, string>;
+  /** The last restart; everything else waits for it, and it waits for everything before it. */
+  restarted: Promise<unknown>;
+  readonly running: Set<Promise<Reply>>;
 }
+
+const PLANTED = "k_planted_word";
+
+const openStore = async (root: string) => {
+  const scope = Effect.runSync(Scope.make());
+
+  const files = await Effect.runPromise(
+    sessionSecretFiles(root, { ttlMs: 60_000 }).pipe(Effect.provideService(Scope.Scope, scope))
+  );
+
+  return { scope, files };
+};
+
+const restart = async (app: App, session: SKey): Promise<Reply> => {
+  await Effect.runPromise(Scope.close(app.scope, Exit.void));
+  const dir = join(app.root, segmentOf(session));
+  const planted = join(dir, "d".repeat(32));
+  const isNew = !existsSync(dir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(planted, PLANTED, { mode: 0o600 });
+  Object.assign(app, await openStore(app.root));
+  const believed = app.files.redactText(PLANTED) !== PLANTED;
+  rmSync(isNew ? dir : planted, { recursive: true });
+
+  return believed ? { ok: false, error: "a planted file became a live secret" } : { ok: true };
+};
 
 const slotKey = (session: SKey, slot: Slot) => `${session}:${slot}`;
 
@@ -66,48 +97,77 @@ const inspectSession = (app: App, session: SKey): SessionSnap => {
   return { dirExists, diskValues, tmpFiles, liveValues };
 };
 
+/** Runs one action on the store that is open. */
+const perform = async (app: App, action: Exclude<Act, { op: "restart" }>): Promise<Reply> => {
+  if (action.op === "write") {
+    const sid = SessionId.make(action.session);
+    const path = app.files.reserve(sid);
+    app.paths.set(slotKey(action.session, action.slot), path);
+    const value = secretValue(action.session, action.slot);
+
+    try {
+      await Effect.runPromise(app.files.write(sid, path, Redacted.make(value)));
+
+      return { ok: true };
+    } catch (cause) {
+      const message = (cause instanceof Error ? cause.message : String(cause))
+        .replaceAll(app.root, "<root>")
+        .replace(/\/[0-9a-f]{32}(\.tmp)?/g, "/<file>$1");
+
+      return { ok: false, error: message };
+    }
+  }
+
+  if (action.op === "discard") {
+    const path = app.paths.get(slotKey(action.session, action.slot));
+
+    if (path !== undefined) await Effect.runPromise(app.files.discard(path));
+
+    return { ok: true };
+  }
+
+  await Effect.runPromise(app.files.forget(SessionId.make(action.session)));
+
+  return { ok: true };
+};
+
 const secretHost = host<App, Act, Reply, Snap>({
   open: async (ctx) => {
     const root = join(ctx.dataDir, "secrets");
-    const scope = Effect.runSync(Scope.make());
 
-    const files = await Effect.runPromise(
-      sessionSecretFiles(root, { ttlMs: 60_000 }).pipe(Effect.provideService(Scope.Scope, scope))
-    );
-
-    return { root, scope, files, paths: new Map() };
+    return {
+      root,
+      ...(await openStore(root)),
+      paths: new Map(),
+      restarted: Promise.resolve(),
+      running: new Set(),
+    };
   },
   act: async (app, action) => {
-    if (action.op === "write") {
-      const sid = SessionId.make(action.session);
-      const path = app.files.reserve(sid);
-      app.paths.set(slotKey(action.session, action.slot), path);
-      const value = secretValue(action.session, action.slot);
+    if (action.op === "restart") {
+      const before = app.restarted;
 
-      try {
-        await Effect.runPromise(app.files.write(sid, path, Redacted.make(value)));
+      const done = (async () => {
+        await before;
+        await Promise.allSettled(app.running);
 
-        return { ok: true };
-      } catch (cause) {
-        const message = (cause instanceof Error ? cause.message : String(cause))
-          .replaceAll(app.root, "<root>")
-          .replace(/\/[0-9a-f]{32}(\.tmp)?/g, "/<file>$1");
+        return restart(app, action.session);
+      })();
 
-        return { ok: false, error: message };
-      }
+      app.restarted = done;
+
+      return done;
     }
 
-    if (action.op === "discard") {
-      const path = app.paths.get(slotKey(action.session, action.slot));
+    await app.restarted;
+    const done = perform(app, action);
+    app.running.add(done);
 
-      if (path !== undefined) await Effect.runPromise(app.files.discard(path));
-
-      return { ok: true };
+    try {
+      return await done;
+    } finally {
+      app.running.delete(done);
     }
-
-    await Effect.runPromise(app.files.forget(SessionId.make(action.session)));
-
-    return { ok: true };
   },
   observe: (app) => ({
     s1: inspectSession(app, "s1"),
@@ -170,6 +230,9 @@ const registered = (m: Frozen, round: ReadonlyArray<Act>) => {
 };
 
 const execute = (m: Model, a: Act, target: number | undefined) => {
+  // A restart keeps every live secret, and adds none.
+  if (a.op === "restart") return;
+
   if (a.op === "forget") for (const t of m.tokens[a.session]) t.live = false;
   else if (target !== undefined) m.tokens[a.session][target]!.live = a.op === "write";
 };
@@ -223,6 +286,7 @@ export default test<Act, State, { store: typeof secretHost }>({
       choice<Act>({ op: "forget", session: "s1" }, 3),
       choice<Act>({ op: "write", session: "s2", slot: 0 }, 1),
       choice<Act>({ op: "forget", session: "s2" }, 1),
+      choice<Act>({ op: "restart", session: "s1" }, 2),
     ];
   },
   act(w, a) {
@@ -240,7 +304,7 @@ export default test<Act, State, { store: typeof secretHost }>({
   reply(_w, _sent, raw) {
     // SAFETY: secretHost.act always returns a Reply object.
     const reply = raw as Reply;
-    assert(reply.ok, "write-succeeds", reply.error ?? "write failed");
+    assert(reply.ok, "action-succeeds", reply.error ?? "the action failed");
   },
   check(w) {
     const snap = w.snapshots.store;

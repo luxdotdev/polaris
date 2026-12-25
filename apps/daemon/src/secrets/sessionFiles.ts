@@ -4,23 +4,9 @@
  * by one timer per live secret (and a sweep on start), so an idle Daemon never wakes.
  */
 import { randomBytes } from "node:crypto";
-import {
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
-import { join } from "node:path";
-import {
-  createPrivateDirectory,
-  setPrivateDacl,
-  writePrivateFile,
-} from "../platform/windowsNative.ts";
+import { existsSync, type Stats } from "node:fs";
+import { lstat, readdir, readFile, rm, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { SECRET_MAX_BYTES, SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
 import { Duration, Effect, Exit, Option, Redacted, Schema, Semaphore } from "effect";
 import { rewriteCallOutput } from "../cli/mcpGateway/callFrames.ts";
@@ -34,6 +20,7 @@ import {
   type TextRedaction,
 } from "./redaction.ts";
 import { registerLiveRedaction } from "./liveRedaction.ts";
+import { isIndexFile, openWrittenIndex, privateDirectory, writePrivately } from "./writtenIndex.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
   "SessionSecretError",
@@ -128,6 +115,9 @@ const SECRET_FILE = /^[0-9a-f]{32}(?<temporary>\.tmp|\.[0-9a-f]{16})?$/;
 /** The longest wait between retries of a failed delete. */
 const MAX_RETRY_MS = 10 * 60 * 1000;
 
+/** Whether only this user may read it, as the store makes everything; Windows has no such modes. */
+const isPrivate = (info: Stats) => process.platform === "win32" || (info.mode & 0o077) === 0;
+
 const lstatOrNull = (path: string) => Effect.promise(() => lstat(path).catch(() => null));
 
 const namesIn = (dir: string) => Effect.promise(() => readdir(dir).catch(() => []));
@@ -159,6 +149,15 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   /** Writes, discards and forgets run one at a time, so none removes what another is writing. */
   const lock = Semaphore.makeUnsafe(1);
   const serial = lock.withPermits(1);
+  const index = yield* Effect.promise(() => openWrittenIndex(root));
+
+  /** Saves the index after a delete; a file it still lists is gone, so failing changes nothing. */
+  const saveIndex = Effect.tryPromise({
+    try: () => index.save(),
+    catch: failed("could not save the index of the secret store"),
+  }).pipe(
+    Effect.catchTag("SessionSecretError", (error) => Effect.logWarning(error.message, { root }))
+  );
 
   const drop = (sessionId: SessionId, path: string) => {
     const paths = live.get(sessionId);
@@ -180,6 +179,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   ): Effect.Effect<void> =>
     remove(path, how).pipe(
       Effect.andThen(Effect.sync(forget)),
+      Effect.andThen(saveIndex),
       Effect.catchTag("SessionSecretError", (error) =>
         Effect.logError("A secret file couldn't be deleted; it stays redacted until it is", {
           path,
@@ -203,6 +203,8 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
           path,
           secretFile,
           () => {
+            index.remove(path);
+
             for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
           },
           (next) => discardAttempt(path, next),
@@ -219,7 +221,10 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
         removeThen(
           join(root, segmentOf(sessionId)),
           sessionDirectory,
-          () => live.delete(sessionId),
+          () => {
+            index.prune((path) => dirname(path) !== join(root, segmentOf(sessionId)));
+            live.delete(sessionId);
+          },
           (next) => forgetAttempt(sessionId, next),
           attempt
         )
@@ -243,36 +248,60 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       );
     });
 
+  /** Whether a file with a name of the store's is its own: listed, or from before there was a list. */
+  const isOwn = (path: string, info: Stats, dirInfo: Stats) =>
+    index.found ? index.knows(path) : isPrivate(info) && isPrivate(dirInfo);
+
   /**
-   * One file found on start. An expired or partly written one is deleted before start-up returns;
-   * if that fails it stays redacted and is retried. A live one is re-armed.
+   * One file found on start. An expired, partly written or rewritten one is deleted before start-up
+   * returns; if that fails it stays redacted and is retried. A live one is re-armed.
    */
-  const sweepFile = (sessionId: SessionId, dir: string, file: string) =>
+  const sweepFile = (sessionId: SessionId, dir: string, dirInfo: Stats, file: string) =>
     Effect.gen(function* () {
       const path = join(dir, file);
       const info = yield* lstatOrNull(path);
 
       if (info === null) return;
 
-      const own = SECRET_FILE.exec(file);
+      const temporary = SECRET_FILE.exec(file)?.groups?.temporary ?? "";
+      const written = path.slice(0, path.length - temporary.length);
 
-      // Any agent can write here, so only a file `write` could have made is read or deleted.
-      if (!info.isFile() || own === null || info.size > SECRET_MAX_BYTES)
+      // Any agent can write here, so only a file `write` made is read or deleted.
+      if (
+        !info.isFile() ||
+        !SECRET_FILE.test(file) ||
+        info.size > SECRET_MAX_BYTES ||
+        !isOwn(written, info, dirInfo)
+      )
         return yield* leaveUnknown(path, info.isSymbolicLink());
 
       const expires = info.mtimeMs + ttlMs - now();
-      const remaining = own.groups?.temporary === undefined ? Math.min(ttlMs, expires) : 0;
+      const remaining = temporary === "" ? Math.min(ttlMs, expires) : 0;
       const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
 
       if (value === null) return yield* discard(path);
 
-      if (remaining > 0) return yield* arm(sessionId, path, value, remaining);
+      if (index.found && temporary === "" && !index.matches(path, value)) {
+        yield* Effect.logWarning("A secret file no longer holds what was written; it is deleted", {
+          path,
+        });
+
+        return yield* discard(path);
+      }
+
+      if (remaining > 0) {
+        if (!index.found) index.add(path, value);
+
+        return yield* arm(sessionId, path, value, remaining);
+      }
+
       track(sessionId, path, value);
       yield* discard(path);
     });
 
   // Sweep: delete what expired while the Daemon was down; re-arm the rest.
   for (const name of yield* namesIn(root)) {
+    if (isIndexFile(name)) continue;
     const sessionId = sessionOf(name);
     const dir = join(root, name);
     const info = yield* lstatOrNull(dir);
@@ -284,8 +313,17 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       continue;
     }
 
-    for (const file of yield* namesIn(dir)) yield* sweepFile(sessionId, dir, file);
+    for (const file of yield* namesIn(dir)) yield* sweepFile(sessionId, dir, info, file);
   }
+
+  // Saved on the first start too: from then on a file not listed isn't the store's.
+  yield* serial(
+    Effect.suspend(() => {
+      index.prune((path) => existsSync(path));
+
+      return saveIndex;
+    })
+  );
 
   /** The redaction for the live secrets, rebuilt only when they change. */
   let cachedKey = "[]";
@@ -314,28 +352,12 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     write: (sessionId, path, value) =>
       Effect.tryPromise({
         try: async () => {
-          const dir = join(root, segmentOf(sessionId));
-
-          if (process.platform === "win32") {
-            await mkdir(root, { recursive: true, mode: 0o700 });
-
-            if (!setPrivateDacl(root, "directory"))
-              throw new Error("could not protect secret root");
-
-            if (!createPrivateDirectory(dir) && !setPrivateDacl(dir, "directory"))
-              throw new Error("could not protect secret directory");
-
-            writePrivateFile(path, Redacted.value(value));
-
-            return;
-          }
-
-          await mkdir(dir, { recursive: true, mode: 0o700 });
-          await chmod(root, 0o700);
-          await chmod(dir, 0o700);
-          const temporary = `${path}.tmp`;
-          await writeFile(temporary, Redacted.value(value), { mode: 0o600, flag: "wx" });
-          await rename(temporary, path);
+          await privateDirectory(root);
+          await privateDirectory(join(root, segmentOf(sessionId)));
+          // Listed first, so whatever a crash leaves of the file is known as the store's.
+          index.add(path, Redacted.value(value));
+          await index.save();
+          await writePrivately(path, Redacted.value(value));
         },
         catch: failed("could not save the secret"),
       }).pipe(Effect.andThen(arm(sessionId, path, Redacted.value(value), ttlMs)), serial),
