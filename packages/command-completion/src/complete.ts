@@ -58,8 +58,11 @@ export const complete = async (
 
   if (spec === null || ctx.signal?.aborted) return [];
 
+  // Where the shells may read the line differently, no escaping is right for all of them.
+  const unsure = tokenized.substitution === "unsure";
+
   const guardedRunGenerator =
-    ctx.runGenerator !== undefined
+    ctx.runGenerator !== undefined && !unsure
       ? createGuardedRunGenerator(ctx.runGenerator, ctx.signal)
       : undefined;
 
@@ -70,19 +73,24 @@ export const complete = async (
 
   if (ctx.signal?.aborted) return [];
 
-  const dynamicCandidates = await runActiveGenerators(
-    resolved.activeArgs,
-    resolved.tokens,
-    resolved.parentSubcommand,
-    ctx,
-    guardedRunGenerator
-  );
+  const dynamicCandidates = unsure
+    ? []
+    : await runActiveGenerators(
+        resolved.activeArgs,
+        resolved.tokens,
+        resolved.parentSubcommand,
+        ctx,
+        guardedRunGenerator
+      );
 
   if (ctx.signal?.aborted) return [];
 
-  const insertable = tokenized.inBackticks
-    ? dynamicCandidates.filter((candidate) => isSafeInBackticks(candidate.insertValue))
-    : dynamicCandidates;
+  const candidates = [...resolved.staticCandidates, ...dynamicCandidates];
 
-  return rankSuggestions([...resolved.staticCandidates, ...insertable], ctx.maxSuggestions);
+  return rankSuggestions(
+    tokenized.substitution === "backticks"
+      ? candidates.filter(({ insertValue }) => isSafeInBackticks(insertValue))
+      : candidates,
+    ctx.maxSuggestions
+  );
 };

@@ -1,3 +1,4 @@
+import { substitutionAt } from "./shellContext.ts";
 import type { EnvAssignment, QuoteKind, Token, TokenizedCommand } from "./types.ts";
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -128,6 +129,33 @@ const readDoubleQuoted = (text: string, start: number): ReadSingleResult => {
   return { value, pos: i, open: true, trailingEscape: false };
 };
 
+const ANSI_C_ESCAPES = new Set(["'", '"', "\\"]);
+
+/** Reads `$'...'`, where a backslash escapes a quote. Other escapes keep their raw text. */
+const readAnsiQuoted = (text: string, start: number): ReadSingleResult => {
+  let value = "";
+  let i = start + 2;
+
+  while (i < text.length) {
+    const ch = text[i] ?? "";
+
+    if (ch === "'") return { value, pos: i + 1, open: false, trailingEscape: false };
+
+    if (ch === "\\") {
+      if (i + 1 >= text.length) return { value, pos: i + 1, open: true, trailingEscape: true };
+      const next = text[i + 1] ?? "";
+      value += ANSI_C_ESCAPES.has(next) ? next : `\\${next}`;
+      i += 2;
+      continue;
+    }
+
+    value += ch;
+    i += 1;
+  }
+
+  return { value, pos: i, open: true, trailingEscape: false };
+};
+
 const isTokenBoundary = (text: string, pos: number): boolean => {
   const ch = text[pos] ?? "";
 
@@ -152,42 +180,44 @@ interface TokenPiece {
   readonly trailingEscape: boolean;
 }
 
+const quotedPiece = (inner: ReadSingleResult, quote: "'" | '"'): TokenPiece => ({
+  text: inner.value,
+  nextPos: inner.pos,
+  openQuote: inner.open ? quote : null,
+  quoted: true,
+  trailingEscape: inner.trailingEscape,
+});
+
 const readTokenPiece = (text: string, pos: number): TokenPiece => {
   const ch = text[pos] ?? "";
+  const pair = text.slice(pos, pos + 2);
 
-  if (ch === "'") {
-    const inner = readSingleQuoted(text, pos);
+  if (ch === "'") return quotedPiece(readSingleQuoted(text, pos), "'");
 
-    return {
-      text: inner.value,
-      nextPos: inner.pos,
-      openQuote: inner.open ? "'" : null,
-      quoted: true,
-      trailingEscape: false,
-    };
-  }
+  if (ch === '"') return quotedPiece(readDoubleQuoted(text, pos), '"');
 
-  if (ch === '"') {
-    const inner = readDoubleQuoted(text, pos);
-
-    return {
-      text: inner.value,
-      nextPos: inner.pos,
-      openQuote: inner.open ? '"' : null,
-      quoted: true,
-      trailingEscape: inner.trailingEscape,
-    };
-  }
+  if (pair === "$'") return quotedPiece(readAnsiQuoted(text, pos), "'");
 
   if (ch === "\\") {
-    const hasNext = pos + 1 < text.length;
-    const escaped = hasNext ? (text[pos + 1] ?? "") : "";
-    const nextPos = hasNext ? pos + 2 : pos + 1;
-
-    return { text: escaped, nextPos, openQuote: null, quoted: true, trailingEscape: !hasNext };
+    return {
+      text: pair.slice(1),
+      nextPos: pos + pair.length,
+      openQuote: null,
+      quoted: true,
+      trailingEscape: pair.length === 1,
+    };
   }
 
-  return { text: ch, nextPos: pos + 1, openQuote: null, quoted: false, trailingEscape: false };
+  // `$$` is one parameter, so a quote after it is an ordinary one.
+  const plain = pair === "$$" ? pair : ch;
+
+  return {
+    text: plain,
+    nextPos: pos + plain.length,
+    openQuote: null,
+    quoted: false,
+    trailingEscape: false,
+  };
 };
 
 interface MutableToken {
@@ -271,7 +301,6 @@ interface ScanResult {
   readonly endedOnBoundary: boolean;
   readonly atRedirectOperand: boolean;
   readonly trailingEscape: boolean;
-  readonly inBackticks: boolean;
 }
 
 const scanActiveSegment = (slice: string): ScanResult => {
@@ -282,7 +311,6 @@ const scanActiveSegment = (slice: string): ScanResult => {
   let pendingRedirect = false;
   let lastTokenWasRedirect = false;
   let trailingEscape = false;
-  let inBackticks = false;
 
   while (i < slice.length) {
     if (isWhitespace(slice[i] ?? "")) {
@@ -307,7 +335,6 @@ const scanActiveSegment = (slice: string): ScanResult => {
     const sepLen = separatorLength(slice, i);
 
     if (sepLen > 0) {
-      inBackticks = inBackticks !== (slice[i] === "`");
       tokens.length = 0;
       i += sepLen;
       segmentStart = i;
@@ -339,7 +366,6 @@ const scanActiveSegment = (slice: string): ScanResult => {
     endedOnBoundary,
     atRedirectOperand: pendingRedirect || lastTokenWasRedirect,
     trailingEscape,
-    inBackticks,
   };
 };
 
@@ -397,7 +423,6 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
     endedOnBoundary,
     atRedirectOperand,
     trailingEscape,
-    inBackticks,
   } = scanActiveSegment(slice);
 
   const allTokens: Array<Token> = [...rawTokens];
@@ -464,7 +489,7 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
     envAssignments,
     segmentStart,
     atCommandPosition: currentTokenIndex === 0,
-    inBackticks,
+    substitution: substitutionAt(slice, currentToken),
   };
 
   return atRedirectOperand ? { ...result, atRedirectOperand: true } : result;

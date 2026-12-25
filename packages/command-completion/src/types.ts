@@ -3,6 +3,9 @@ import type { FigSpec, FigSubcommand } from "./figTypes.ts";
 /** Quote state active at the end of a scanned shell token. */
 export type QuoteKind = "'" | '"' | null;
 
+/** Where the cursor is: outside `` `...` ``, inside it, or somewhere the shells may disagree about. */
+export type ShellSubstitution = "none" | "backticks" | "unsure";
+
 /** One parsed shell token with its raw slice and character offsets in the input line. */
 export interface Token {
   readonly value: string;
@@ -44,8 +47,8 @@ export interface TokenizedCommand {
   readonly atCommandPosition: boolean;
   /** True when the cursor is awaiting or editing a redirection target (e.g. `>out`). */
   readonly atRedirectOperand?: boolean;
-  /** True when the cursor is inside an open `` `...` `` command substitution. */
-  readonly inBackticks: boolean;
+  /** Whether the cursor is inside an open `` `...` `` command substitution. */
+  readonly substitution: ShellSubstitution;
 }
 
 /** Request passed to `runGenerator`, mirroring `terminal.completionGenerate` in `@polaris/protocol`. */

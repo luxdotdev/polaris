@@ -32,12 +32,42 @@ describe("inside a backtick command substitution (V-184)", () => {
     ["echo $(echo `ref ", true],
     ["echo `date`; ref ", false],
     ["echo \\`; ref ", false],
+    ["echo $'it\\'s'; ref ", false],
+    ["echo $'it\\'s' `ref ", true],
+    ["echo $'`'; ref ", false],
+    ["echo $'`' `ref ", true],
+    ["echo $$'a'; ref ", false],
+    ["echo '`' `ref ", true],
+    ["echo hi # a note\nref ", false],
+    ["echo a#`ref ", true],
+    ['echo "$(echo "a b")"; ref ', false],
+    ['git commit -m "fix: x"; ref "', false],
   ])("%s withholds values the shell would unescape: %p", async (line, withheld) => {
     const live = ["fix`id`", "fix$IFS", "fix\\x"];
     const names = (await suggest(line, ["feat/it's ok", ...live])).map(({ name }) => name);
 
     expect(names).toContain("feat/it's ok");
     expect(names.filter((name) => live.includes(name))).toHaveLength(withheld ? 0 : live.length);
+  });
+
+  test.each([
+    ["a comment zsh reads as words", "echo hi # it's\nref "],
+    ["a comment with a backtick", "echo hi # `\nref "],
+    ["a quote fish escapes", "echo 'a\\' `ref "],
+    ["a string still open in $'", "ref $'"],
+    ["the same word as a $' string", "ref $'a\\'b'"],
+    ["a substitution inside double quotes", 'ref "`x '],
+    ["a backtick in a string in a substitution in a string", 'echo "$(echo "x `ref '],
+    ["a nested backtick", "echo `echo \\`; ref "],
+    ["a here-document", "cat <<x\n`\nx\nref "],
+    ["a case pattern", "echo $(case x in x) ref "],
+    ["a history expansion", "!! ; ref "],
+    ["an old-style arithmetic expansion", "echo $[ ; ref '"],
+    ["an old-style arithmetic expansion in a string", 'echo "$[ " ; ref '],
+  ])("offers no generated value after %s", async (_, line) => {
+    const names = (await suggest(line, ["main"])).map(({ name }) => name);
+
+    expect(names).not.toContain("main");
   });
 
   test("every suggestion offered there reaches the command as its own text and runs nothing", async () => {
