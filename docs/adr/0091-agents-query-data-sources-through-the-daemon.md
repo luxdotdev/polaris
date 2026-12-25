@@ -234,7 +234,16 @@ credential to it. Statements over tables without credential columns are unaffect
   would get. An error in the statement's own wording is still shown. The cost: such a function's ordinary
   failures read as a catalog refusal, and a local read takes about 3 ms more, one that calls a written
   function about 12 ms. MySQL shows no locks, so the views and routines behind a statement are listed
-  first; a routine that reads a system schema is now refused, where only its result was hidden.
+  first; a routine that reads a system schema is now refused, where only its result was hidden. One stored
+  in a system schema may name its tables alone, so they are read as that schema's.
+- What a MySQL user can't read counts as reading a catalog (V-560), because hiding the result still leaves
+  row counts and errors that depend on it. So an agent's read is refused before it runs, with the grant
+  that lets Polaris check it, when anything behind it is: a view without SHOW VIEW, a routine whose text is
+  kept back (EXECUTE without SHOW_ROUTINE), or a table, view or routine that isn't listed. The cost: a
+  user with only SELECT can read tables through an agent and no views, and an ordinary function needs
+  SHOW_ROUTINE. MySQL shows such a user nothing that tells an ordinary view from one over a catalog
+  (`VIEW_TABLE_USAGE` is empty too). Views nested more than eight deep, and a read whose views and
+  routines can't be listed, are refused as well.
 - A PostgreSQL login may be unable to read `pg_locks`, so nothing shows which catalogs a statement
   reached (ENG-1643). An agent's read is then refused before it runs, and the error names the grant.
   One exception keeps plain table reads working for such a login: the statement names no catalog,
@@ -255,15 +264,16 @@ credential to it. Statements over tables without credential columns are unaffect
   with children does not prove the result safe. These decisions feed the same view and result origins
   as ordinary columns.
 - MySQL keeps a view's definition from a user without SHOW VIEW, who can still select from the view. Such a view
-  is closed: all its columns are hidden from an agent, and so are those of any view or function that reads it, or
-  that reads something the catalog doesn't list. Judging it by its own column names showed `password AS p` (V-521).
-  The result names the grant that lets Polaris check the view.
+  is closed, and so is any view or function that reads it, or that reads something the catalog doesn't list.
+  Judging it by its own column names showed `password AS p` (V-521). Its columns were hidden at first; now the
+  read is refused, as above. A view that takes a column the catalog keeps back from this user still has its
+  columns hidden, and the result names the grant that lets Polaris check it.
 - MySQL lists only the columns a user has a privilege on, and a stored function or a view runs with its definer's.
   So a function whose body, or anything behind it, reads a table with an unlisted column has its result hidden, and the
   result names the grant (V-527). Which columns the body takes isn't decided: it was written by a person, with
   aliases, `*` and variables that share a column's name, and a wrong guess shows a credential. The cost is that a
   function reading only listed columns of such a table is hidden too. Functions over tables listed in full are
-  unaffected. A call in a body that is neither listed nor one of MySQL's own functions hides the result as well.
+  unaffected. A call in a body that is neither listed nor one of MySQL's own functions refuses the read (V-560).
 - Only agents' reads are redacted this way; the user's own Data reads show what the database returns.
 
 ### Errors (V-525)

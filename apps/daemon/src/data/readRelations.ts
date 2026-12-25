@@ -2,9 +2,12 @@
 import type { SQL } from "bun";
 import { Array as Arrays, Schema } from "effect";
 import {
+  bodyRefs,
   bodyTables,
   doubtedTables,
   markClosed,
+  NEEDS_ROUTINES,
+  unreadViews,
   unseenIn,
   type Body,
   type Closed,
@@ -16,7 +19,7 @@ import { readTokens, type ReadMode } from "./readTokens.ts";
 import { Credentials, type ReadCatalog, type ReadRelation } from "./readVisibility.ts";
 import { routineKey, storedCalls } from "./storedCalls.ts";
 import { credentialColumn } from "./writeRedaction.ts";
-import { mysqlCatalogColumns, mysqlSystemSchema } from "./mysqlCatalogFacts.ts";
+import { foldMysql, mysqlCatalogColumns, mysqlSystemSchema } from "./mysqlCatalogFacts.ts";
 import { postgresSystemSchema } from "./postgresCatalogFacts.ts";
 
 const PostgresRows = Schema.Array(
@@ -311,7 +314,7 @@ async function reach(
     if (depth === DEPTH) return { relations, views, cut: true };
 
     const names = [
-      ...new Set(texts.slice(from).flatMap((item) => namesIn(item.text, item.mode))),
+      ...new Set(texts.slice(from).flatMap((item) => namesIn(item.text, item.mode).map(foldMysql))),
     ].filter(
       // MySQL's catalog holds no name past U+FFFF, and comparing one is an error.
       (name) => !asked.has(name) && !/[\u{10000}-\u{10ffff}]/u.test(name)
@@ -371,15 +374,18 @@ export async function mysqlRelations(
   schema?: string
 ): Promise<ReadCatalog> {
   const statement = { text: sql, mode };
-  const { relations, views, cut } = await reach(tx, [statement], [], mode);
+  const reached = await reach(tx, [statement], [], mode);
+  const { relations, views, cut } = reached;
   const partial = partialTables(tx, mode);
   const marked = await traced([...relations.values()], partial, mode);
   const calls = cut ? READS_CREDENTIAL : await routineReads(tx, statement, views, partial);
 
+  const { reads, unchecked } = await catalogsReached(tx, statement, reached, schema);
+
   const catalog = {
     relations: marked.relations,
-    catalogView:
-      views.some(readsMysqlCatalog) || (await routinesReadCatalog(tx, statement, views, schema)),
+    catalogView: reads || unchecked.length > 0,
+    ...(reads ? undefined : { unchecked }),
     hiddenReads: calls.credential,
     closedReads: calls.closed.length > 0,
     closed: [...marked.closed, ...calls.closed],
@@ -389,84 +395,162 @@ export async function mysqlRelations(
 }
 
 /** Whether a view's definition, which the server wrote with every schema, names a system one. */
-const readsMysqlCatalog = ({ text, mode }: SqlText) => namesIn(text, mode).some(mysqlSystemSchema);
+const readsMysqlCatalog = ({ text, mode }: SqlText) =>
+  readTokens(text, mode)?.some((token) => isIdentifier(token) && mysqlSystemSchema(token.lower)) ??
+  true;
 
-/** Whether a routine's text reads a table of a system schema; a call to one of its functions is followed. */
-const bodyReadsCatalog = ({ text, mode }: SqlText) =>
-  readTokens(text, mode)?.some(
+/**
+ * Whether a routine's text reads a table of a system schema, which one stored there names alone; a
+ * call to one of its functions is followed.
+ */
+const bodyReadsCatalog = (body: RoutineBody) =>
+  bodyRefs(body).some((ref) => mysqlSystemSchema(ref.schema)) ||
+  (readTokens(body.text, body.mode)?.some(
     (token, i, tokens) =>
       isIdentifier(token) &&
       mysqlSystemSchema(token.lower) &&
       symbol(tokens[i + 1], ".") &&
       !symbol(tokens[i + 3], "(")
-  ) ?? true;
+  ) ??
+    true);
 
-/** Names a text calls that aren't MySQL's own, `CALL` without brackets too. */
-const routineNames = ({ text, mode }: SqlText) => {
+/** The routines a text calls that aren't MySQL's own, by `routineKey`; `CALL` without brackets too. */
+const routineCalls = ({ text, schema, mode }: ViewText, writer: "server" | "person") => {
   const tokens = readTokens(text, mode) ?? [];
 
   const called = tokens.flatMap((token, i) => {
     if (!word(token, "call")) return [];
-    const name = tokens[symbol(tokens[i + 2], ".") ? i + 3 : i + 1];
+    const qualified = symbol(tokens[i + 2], ".");
+    const name = tokens[qualified ? i + 3 : i + 1];
 
-    return name !== undefined && isIdentifier(name) ? [name.lower] : [];
+    if (name === undefined || !isIdentifier(name)) return [];
+
+    return [routineKey(qualified ? tokens[i + 1]!.lower : schema, name.lower)];
   });
 
+  return [...called, ...storedCalls(tokens, schema, writer)];
+};
+
+/** What a statement reaches of the system schemas; `unchecked` may reach them, and can't be read. */
+interface CatalogsReached {
+  readonly reads: boolean;
+  readonly unchecked: ReadonlyArray<Closed>;
+}
+
+const READS_CATALOG: CatalogsReached = { reads: true, unchecked: [] };
+
+const NONE: ReadonlySet<string> = new Set();
+
+/** The views and tables behind these texts that this user can't read or isn't shown. */
+const unreadBehind = ({ relations, views }: Reached, bodies: ReadonlyArray<RoutineBody>) => {
+  const listed = [...relations.values()];
+
   return [
-    ...called,
-    ...storedCalls(tokens, "", "person").map((key) => key.slice(key.indexOf("\0") + 1)),
+    ...unreadViews(listed),
+    ...[...views, ...bodies].flatMap((source) => unseenIn(source, listed, NONE)),
   ];
 };
 
-/** Whether a routine that a statement or its views start reads a catalog, itself or through others. */
-async function routinesReadCatalog(
-  tx: CatalogReader,
-  statement: SqlText,
-  views: ReadonlyArray<SqlText>,
-  schema: string | undefined
-) {
-  const asked = new Set<string>();
-  let texts: ReadonlyArray<SqlText> = [statement, ...views];
-
-  for (let depth = 0; depth < DEPTH; depth++) {
-    const names = [...new Set(texts.flatMap(routineNames))].filter((name) => !asked.has(name));
-
-    if (names.length === 0) return false;
-
-    for (const name of names) asked.add(name);
-    const rows = await routinesNamed(tx, names, ["FUNCTION", "PROCEDURE"]);
-
-    const bodies = rows.flatMap(({ sql_mode: sqlMode, definition: text }) =>
-      text === null ? [] : [{ text, mode: { engine: "mysql", sqlMode } as const }]
-    );
-
-    if (bodies.some(bodyReadsCatalog)) return true;
-    const schemas = [...rows.map((row) => row.schema_name), ...(schema ? [schema] : [])];
-    const { views: behind, cut } = await reach(tx, bodies, schemas, statement.mode);
-
-    if (cut || behind.some(readsMysqlCatalog)) return true;
-    texts = [...bodies, ...behind];
-  }
-
-  return true;
+/** The routines asked for and listed so far, by `routineKey`. */
+interface Followed {
+  readonly asked: Set<string>;
+  readonly listed: Set<string>;
 }
 
-/** The stored routines of these kinds with these names that the user may see. */
-const routinesNamed = async (
+/** The routines that a statement (`direct`), and the views and bodies `behind` it, start for the first time. */
+const routinesStarted = async (
   tx: CatalogReader,
-  names: ReadonlyArray<string>,
-  kinds: ReadonlyArray<string>
-) =>
+  direct: ReadonlyArray<string>,
+  behind: ReadonlyArray<string>,
+  { asked, listed }: Followed
+) => {
+  const calls = [...new Set([...direct, ...behind])].filter((call) => !asked.has(call));
+
+  for (const call of calls) asked.add(call);
+  const rows = calls.length === 0 ? [] : await routinesCalled(tx, calls);
+
+  for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
+  const bodies = rows.flatMap(routineBody);
+
+  // MySQL itself refuses a statement that calls a routine this user may not run.
+  return {
+    bodies,
+    unread: bodies.length < rows.length || behind.some((call) => !listed.has(call)),
+  };
+};
+
+/** Whether a statement, its views or a routine they start reads a catalog, itself or through others. */
+async function catalogsReached(
+  tx: CatalogReader,
+  statement: SqlText,
+  first: Reached,
+  schema = ""
+): Promise<CatalogsReached> {
+  const followed: Followed = { asked: new Set(), listed: new Set() };
+  const unchecked: Closed[] = [];
+  let direct = routineCalls({ ...statement, schema }, "person");
+  let reached = first;
+  let bodies: ReadonlyArray<RoutineBody> = [];
+
+  for (let depth = 0; depth < DEPTH; depth++) {
+    if (reached.cut || reached.views.some(readsMysqlCatalog)) return READS_CATALOG;
+    unchecked.push(...unreadBehind(reached, bodies));
+
+    const behind = [
+      ...reached.views.flatMap((view) => routineCalls(view, "server")),
+      ...bodies.flatMap((body) => routineCalls(body, "person")),
+    ];
+
+    const started = await routinesStarted(tx, direct, behind, followed);
+    [bodies, direct] = [started.bodies, []];
+
+    if (bodies.some(bodyReadsCatalog)) return READS_CATALOG;
+
+    if (started.unread) unchecked.push(NEEDS_ROUTINES);
+
+    if (bodies.length === 0) return { reads: false, unchecked };
+    const schemas = bodies.map((body) => body.schema);
+    reached = await reach(tx, bodies, schemas, statement.mode);
+  }
+
+  return READS_CATALOG;
+}
+
+const ROUTINES = `SELECT LOWER(CAST(ROUTINE_SCHEMA AS CHAR)) AS schema_name,
+    LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(SQL_MODE AS CHAR) AS sql_mode,
+    CAST(ROUTINE_DEFINITION AS CHAR) AS definition
+  FROM information_schema.ROUTINES`;
+
+/** The stored functions with these names that the user may see. */
+const functionsNamed = async (tx: CatalogReader, names: ReadonlyArray<string>) =>
   Schema.decodeUnknownSync(Routines)(
     await tx.unsafe(
-      `SELECT LOWER(CAST(ROUTINE_SCHEMA AS CHAR)) AS schema_name,
-        LOWER(CAST(ROUTINE_NAME AS CHAR)) AS name, CAST(SQL_MODE AS CHAR) AS sql_mode,
-        CAST(ROUTINE_DEFINITION AS CHAR) AS definition
-      FROM information_schema.ROUTINES
-      WHERE ROUTINE_TYPE IN (${marks(kinds)}) AND LOWER(ROUTINE_NAME) IN (${marks(names)})`,
-      [...kinds, ...names]
+      `${ROUTINES} WHERE ROUTINE_TYPE = 'FUNCTION' AND LOWER(ROUTINE_NAME) IN (${marks(names)})`,
+      [...names]
     )
   );
+
+/** The routines with these `routineKey`s that the user may see; no schema is the connection's own. */
+const routinesCalled = async (tx: CatalogReader, calls: ReadonlyArray<string>) =>
+  Schema.decodeUnknownSync(Routines)(
+    await tx.unsafe(
+      `${ROUTINES} WHERE ${calls
+        .map(
+          () =>
+            "(LOWER(ROUTINE_SCHEMA) = LOWER(COALESCE(NULLIF(?, ''), DATABASE())) AND LOWER(ROUTINE_NAME) = ?)"
+        )
+        .join(" OR ")}`,
+      calls.flatMap((call) => call.split("\0"))
+    )
+  );
+
+/** A routine's text; none when this user may run it and not read it. */
+const routineBody = ({
+  schema_name: schema,
+  sql_mode: sqlMode,
+  definition: text,
+}: (typeof Routines.Type)[number]): ReadonlyArray<RoutineBody> =>
+  text === null ? [] : [{ schema, text, mode: { engine: "mysql", sqlMode } }];
 
 interface RoutineReads {
   readonly credential: boolean;
@@ -539,7 +623,7 @@ async function routineReads(
     );
 
     for (const name of names) asked.add(name);
-    const rows = names.length === 0 ? [] : await routinesNamed(tx, names, ["FUNCTION"]);
+    const rows = names.length === 0 ? [] : await functionsNamed(tx, names);
 
     for (const row of rows) listed.add(routineKey(row.schema_name, row.name));
 
@@ -553,9 +637,7 @@ async function routineReads(
 
     if (rows.length === 0) return { credential: false, closed };
 
-    bodies = rows.flatMap(({ schema_name: schema, sql_mode: sqlMode, definition: text }) =>
-      text === null ? [] : [{ schema, text, mode: { engine: "mysql", sqlMode } as const }]
-    );
+    bodies = rows.flatMap(routineBody);
 
     if (bodies.length < rows.length || bodies.some(opaque)) return READS_CREDENTIAL;
 

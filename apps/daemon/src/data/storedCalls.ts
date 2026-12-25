@@ -1,18 +1,19 @@
 /** The calls in MySQL text that can only be of a stored or loadable function. */
+import { foldMysql } from "./mysqlCatalogFacts.ts";
 import { closing, isIdentifier, symbol, word } from "./readShape.ts";
 import type { ReadToken } from "./readTokens.ts";
 
 type Tokens = ReadonlyArray<ReadToken>;
 
-/** The functions MySQL 8.4 has built in. One missing here only hides more. */
+/** The functions MySQL 8.4 and 9 have built in. One missing here only hides or refuses more. */
 const BUILT_IN = (
   "abs acos adddate addtime aes_decrypt aes_encrypt any_value ascii asin atan atan2 avg " +
   "benchmark bin bin_to_uuid bit_and bit_count bit_length bit_or bit_xor cast ceil ceiling " +
   "char_length character_length charset coalesce coercibility collation compress concat " +
   "concat_ws connection_id conv convert_tz cos cot count crc32 curdate current_role curtime " +
   "date date_add date_format date_sub datediff day dayname dayofmonth dayofweek dayofyear " +
-  "degrees elt exp export_set extract extractvalue field find_in_set floor format format_bytes " +
-  "format_pico_time found_rows from_base64 from_days from_unixtime geomcollection " +
+  "degrees distance elt exp export_set extract extractvalue field find_in_set floor format format_bytes " +
+  "format_pico_time found_rows from_base64 from_days from_unixtime from_vector geomcollection " +
   "geometrycollection get_format get_lock greatest group_concat gtid_subset gtid_subtract hex " +
   "hour icu_version ifnull inet6_aton inet6_ntoa inet_aton inet_ntoa instr is_free_lock is_ipv4 " +
   "is_ipv4_compat is_ipv4_mapped is_ipv6 is_used_lock is_uuid isnull json_array " +
@@ -47,11 +48,11 @@ const BUILT_IN = (
   "st_pointfromtext st_pointfromwkb st_pointn st_polyfromtext st_polyfromwkb st_polygonfromtext " +
   "st_polygonfromwkb st_simplify st_srid st_startpoint st_swapxy st_symdifference st_touches " +
   "st_transform st_union st_validate st_within st_x st_y statement_digest statement_digest_text " +
-  "std stddev stddev_pop stddev_samp str_to_date strcmp subdate substr substring " +
+  "std stddev stddev_pop stddev_samp str_to_date strcmp subdate string_to_vector substr substring " +
   "substring_index subtime sum sysdate system_user tan time time_format time_to_sec timediff " +
-  "timestamp timestampadd timestampdiff to_base64 to_days to_seconds trim truncate ucase " +
+  "timestamp timestampadd timestampdiff to_base64 to_days to_seconds to_vector trim truncate ucase " +
   "uncompress uncompressed_length unhex unix_timestamp updatexml upper user uuid uuid_short " +
-  "uuid_to_bin validate_password_strength var_pop var_samp variance version " +
+  "uuid_to_bin validate_password_strength var_pop var_samp variance vector_dim vector_distance vector_to_string version " +
   "wait_for_executed_gtid_set wait_until_sql_thread_after_gtids week weekday weekofyear " +
   "weight_string year yearweek"
 ).split(" ");
@@ -90,7 +91,7 @@ const SYNTAX =
 
 const NOT_STORED = new Set([...BUILT_IN, ...RESERVED, ...SYNTAX]);
 
-export const routineKey = (schema: string, name: string) => `${schema}\0${name}`.toLowerCase();
+export const routineKey = (schema: string, name: string) => foldMysql(`${schema}\0${name}`);
 
 /** `c(a, b) AS (`: a CTE's own column list. */
 const namesColumns = (tokens: Tokens, i: number) => {

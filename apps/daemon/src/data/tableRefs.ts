@@ -25,6 +25,12 @@ const tablePlace = (tokens: Tokens, i: number) => {
 
   if (tokens[i]!.clause !== "from") return false;
 
+  // `FETCH FROM c` and `FETCH NEXT FROM c` name a cursor; `{oj a LEFT JOIN b}` starts with a table.
+  if (word(before, "from") && word(tokens[word(tokens[i - 2], "next") ? i - 3 : i - 2], "fetch"))
+    return false;
+
+  if (word(before, "oj")) return symbol(tokens[i - 2], "{");
+
   if (symbol(before, "(")) return !word(tokens[i - 2], "index", "key", "partition");
 
   return symbol(before, ",") || word(before, "from", "join", "straight_join");

@@ -317,7 +317,10 @@ test.each([
   ["a function", "SELECT direct()", true],
   ["a function that calls one", "SELECT outer_one()", true],
   ["a function over a view", "SELECT by_view()", true],
+  ["an ODBC join in a function", "SELECT joined()", true],
   ["an ordinary view", "SELECT id FROM paid", false],
+  ["a function of MySQL 9's own", "SELECT vectors()", false],
+  ["a cursor", "SELECT cursors()", false],
   ["an ordinary function", "SELECT total(1), count(*) FROM orders", false],
 ])("%s that reaches a system schema is told before the read (V-560)", async (_, sql, reaches) => {
   const tx = catalogOf(
@@ -330,6 +333,11 @@ test.each([
       direct: "RETURN (SELECT count(*) FROM performance_schema.threads)",
       outer_one: "RETURN direct()",
       by_view: "RETURN (SELECT count(*) FROM facts)",
+      vectors:
+        "RETURN vector_dim(string_to_vector('[1,2]')) + distance(to_vector('[1]'), to_vector('[2]'), 'DOT')",
+      cursors:
+        "BEGIN DECLARE n int; DECLARE c CURSOR FOR SELECT id FROM orders; OPEN c; FETCH NEXT FROM c INTO n; FETCH FROM c INTO n; CLOSE c; RETURN n; END",
+      joined: "RETURN (SELECT count(*) FROM {oj hidden h LEFT JOIN orders o ON o.id = h.id})",
       total: "BEGIN DECLARE sys int DEFAULT 1; RETURN sys + (SELECT count(*) FROM orders); END",
     }
   );

@@ -2,6 +2,7 @@
  * MySQL views and functions an agent's read can't trace: the database user lacks SHOW VIEW, or can't
  * see something they read. What they return may be a credential under any name (ADR 0091, V-521, V-527).
  */
+import { catalogReadRefused } from "./catalogRead.ts";
 import { isIdentifier, symbol } from "./readShape.ts";
 import { readTokens, type ReadMode, type ReadToken } from "./readTokens.ts";
 import type { ReadRelation } from "./readVisibility.ts";
@@ -12,8 +13,11 @@ type Tokens = ReadonlyArray<ReadToken>;
 /** What the database user would need to see, to trace a view or function. */
 export interface Closed {
   readonly name: string;
-  readonly grant: "SELECT" | "SHOW VIEW" | "SELECT, SHOW VIEW";
+  readonly grant: "SELECT" | "SHOW VIEW" | "SELECT, SHOW VIEW" | "SHOW_ROUTINE";
 }
+
+/** For a routine this user may run and not read, or that isn't listed. */
+export const NEEDS_ROUTINES: Closed = { name: "*.*", grant: "SHOW_ROUTINE" };
 
 const nameOf = (relation: { readonly schema?: string; readonly name: string }) =>
   relation.schema === undefined ? relation.name : `${relation.schema}.${relation.name}`;
@@ -156,7 +160,9 @@ export interface Body {
   readonly mode: ReadMode;
 }
 
-const bodyRefs = ({ schema, text, mode }: Body) => tableRefs(readTokens(text, mode) ?? [], schema);
+/** The tables a function's body, or a view's own text, reads. */
+export const bodyRefs = ({ schema, text, mode }: Body) =>
+  tableRefs(readTokens(text, mode) ?? [], schema);
 
 /** The listed tables a function's body reads. */
 export const bodyTables = (body: Body, relations: ReadonlyArray<ReadRelation>) => {
@@ -183,20 +189,34 @@ export const unseenIn = (
   });
 };
 
+/** The views whose text this user can't read, before `markClosed` adds those over them. */
+export const unreadViews = (relations: ReadonlyArray<ReadRelation>): ReadonlyArray<Closed> =>
+  relations.flatMap((relation) =>
+    relation.closed === true ? [{ name: nameOf(relation), grant: "SHOW VIEW" }] : []
+  );
+
 const distinct = (closed: ReadonlyArray<Closed>) => [
   ...new Map(closed.map((item) => [`${item.name}\0${item.grant}`, item])).values(),
 ];
 
 const SHOWN = 3;
 
-/** Why an agent's read hid values, and what the user can do about it. */
-export const closedNote = (closed: ReadonlyArray<Closed>): string => {
+const askFor = (closed: ReadonlyArray<Closed>) => {
   const all = distinct(closed);
   const names = all.slice(0, SHOWN).map((item) => `${item.grant} on ${item.name}`);
   const more = all.length > SHOWN ? ` and the same on ${all.length - SHOWN} more` : "";
 
-  return (
-    "Some values are [redacted] because this database user can't see everything a view or function reads, so Polaris can't tell which values are a credential. " +
-    `Ask a database admin to grant this user ${names.join(", ")}${more}, so Polaris can check it and show what is safe.`
-  );
+  return `Ask a database admin to grant this user ${names.join(", ")}${more}`;
 };
+
+/** Why an agent's read hid values, and what the user can do about it. */
+export const closedNote = (closed: ReadonlyArray<Closed>): string =>
+  "Some values are [redacted] because this database user can't see everything a view or function reads, so Polaris can't tell which values are a credential. " +
+  `${askFor(closed)}, so Polaris can check it and show what is safe.`;
+
+/** Why an agent's read was refused: something behind it may read a catalog. */
+export const uncheckedRefused = (closed: ReadonlyArray<Closed>) =>
+  catalogReadRefused(
+    "Polaris can't check whether this statement reads a database catalog: this database user can't see everything a view or function in it reads.",
+    `${askFor(closed)}, or read the tables directly.`
+  );
