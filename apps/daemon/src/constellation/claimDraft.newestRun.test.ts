@@ -131,7 +131,7 @@ test.each([
 ] as const)(
   "a command sent to the worktree from outside it: the newest run %s",
   async (_, end, expected) => {
-    const command = `cd ${worktree} && bun test`;
+    const command = `cd '${worktree}' && bun test`;
 
     const entries = await recordedIn([
       ...run("older", command, PASSED),
@@ -143,7 +143,7 @@ test.each([
 );
 
 test("a run still in flight isn't passed over for an older pass", async () => {
-  const command = `cd ${worktree} && bun test`;
+  const command = `cd '${worktree}' && bun test`;
   const entries = await recordedIn(run("older", command, PASSED));
   const sent = { cwd: worktree, realCwd: worktree };
 
@@ -152,7 +152,7 @@ test("a run still in flight isn't passed over for an older pass", async () => {
 });
 
 test("a run that ends while the claim is looked up isn't missed", async () => {
-  const command = `cd ${worktree} && bun test`;
+  const command = `cd '${worktree}' && bun test`;
 
   const [older, newer] = await recordedIn([
     ...run("older", command, PASSED),
@@ -203,15 +203,15 @@ test("a newer failed run counts unless it surely stayed out of the worktree", as
   };
 
   expect(await after("bun test")).toBe("older");
-  expect(await after(`cd ${staging} && bun test`)).toBe("older");
-  expect(await after(`cd ${worktree} && bun test`)).toBe("E-RECEIPT-FAILED");
+  expect(await after(`cd '${staging}' && bun test`)).toBe("older");
+  expect(await after(`cd '${worktree}' && bun test`)).toBe("E-RECEIPT-FAILED");
   expect(await after("cd ../worktree && bun test")).toBe("E-RECEIPT-FAILED");
   expect(await after("cd $TREE && bun test")).toBe(UNKNOWN);
-  expect(await after(`bun lint && cd ${worktree} && bun test`)).toBe(UNKNOWN);
+  expect(await after(`bun lint && cd '${worktree}' && bun test`)).toBe(UNKNOWN);
 });
 
 test("a failed run recorded without where it ran counts when its text may have led there", async () => {
-  const command = `cd ${worktree} && bun test`;
+  const command = `cd '${worktree}' && bun test`;
 
   const old = (id: string, fields: Partial<Command>) =>
     completed(T, row(id, command, { realCwd: staging, ...fields }));
@@ -227,7 +227,7 @@ test("a failed run recorded without where it ran counts when its text may have l
 });
 
 test("a Claude Code command shortened in its row counts where it was sent, without its hook", async () => {
-  const sent = `cd ${worktree} && bun test`;
+  const sent = `cd '${worktree}' && bun test`;
   const events = claudeRun("older", sent, "bun test", { shell: null });
   const entries = await recordedIn(events, "claude");
 
@@ -239,7 +239,7 @@ test("a Claude Code command shortened in its row counts where it was sent, witho
 });
 
 test("a Claude Code command stopped as it ran isn't passed over for an older pass", async () => {
-  const sent = `cd ${worktree} && bun test`;
+  const sent = `cd '${worktree}' && bun test`;
 
   const entries = await recordedIn(
     [
@@ -254,7 +254,7 @@ test("a Claude Code command stopped as it ran isn't passed over for an older pas
 });
 
 test("a run that completes again keeps where it ran", async () => {
-  const command = `cd ${worktree} && bun test`;
+  const command = `cd '${worktree}' && bun test`;
   const again = row("newer", command, { ...FAILED, output: "1 fail" });
 
   const entries = await recordedIn([

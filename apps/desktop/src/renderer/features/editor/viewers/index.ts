@@ -39,4 +39,6 @@ export interface BinaryFile {
 export interface ViewerProps {
   readonly file: BinaryFile;
   readonly onClose: () => void;
+  /** What closing it closes: the Editor's tab unless a dialog holds it. */
+  readonly closeLabel?: string;
 }

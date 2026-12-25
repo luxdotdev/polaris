@@ -6,6 +6,10 @@ import { Option, Predicate, Schema } from "effect";
 import type { ItemView } from "../items.ts";
 import type { ToolOutput } from "../toolCalls/index.ts";
 
+export { pageKey, sourceList, sourcesLabel } from "./pages.ts";
+
+export type { SourceGroup, SourceList, SourcePage } from "./pages.ts";
+
 export interface SourceLink {
   readonly title: string;
   readonly url: string;
@@ -96,14 +100,3 @@ const fromTool = (item: ToolView): Source | null => {
 
   return null;
 };
-
-/** The pill's label: "1 source", "3 sources". */
-export const sourcesLabel = (sources: ReadonlyArray<Source>): string =>
-  sources.length === 1 ? "1 source" : `${sources.length} sources`;
-
-/** The distinct domains the sources came from, in first-use order: the pill's dots. */
-export const sourceDomains = (sources: ReadonlyArray<Source>): ReadonlyArray<string> => [
-  ...new Set(
-    sources.flatMap((s) => (s.kind === "fetch" ? [s.domain] : s.links.map((l) => l.domain)))
-  ),
-];

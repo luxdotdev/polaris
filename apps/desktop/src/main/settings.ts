@@ -100,6 +100,8 @@ export const Settings = Schema.Struct({
   ),
   /** The main window's bounds and state; windowPlacement.ts parses it, so bad data resets only it. */
   window: Schema.optionalKey(Schema.Unknown),
+  /** A popped-out Browser window's, parsed the same way (ADR 0170). */
+  browserWindow: Schema.optionalKey(Schema.Unknown),
   /** Set once "Get started" is pressed on the welcome (onboarding O1). */
   welcomeSeen: Schema.optionalKey(Schema.Boolean),
   commandInstallDismissed: Schema.optionalKey(Schema.Boolean),

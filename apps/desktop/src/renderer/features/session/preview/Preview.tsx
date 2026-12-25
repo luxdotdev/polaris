@@ -63,6 +63,7 @@ import { polarisTools, PREVIEW_NOTICE } from "./polarisScene.ts";
 import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
 import { question, questionMarkdown } from "./questionScene.ts";
 import { secret, secretPair } from "./secretScene.ts";
+import { sources } from "./sourcesScene.ts";
 import { startTurnWork, turnWork, turnWorkLive } from "./turnWorkScene.ts";
 import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
@@ -244,6 +245,7 @@ const SCENES = {
   "todos-long": todosLong,
   "turn-work": turnWork,
   "turn-work-live": turnWorkLive,
+  sources,
   ...SHARED_CHECKOUT,
   ...Object.fromEntries(LOW_USAGE_SCENES.map((name) => [name, () => lowUsage(name)])),
 } as const;
@@ -289,6 +291,7 @@ const SCENE_NAMES = [
   "todos-long",
   "turn-work",
   "turn-work-live",
+  "sources",
   ...SHARED_CHECKOUT_SCENES,
   ...LOW_USAGE_SCENES,
   "new",
@@ -314,7 +317,7 @@ const SCENE_NAMES = [
 type Scene = (typeof SCENE_NAMES)[number];
 
 /** These open every Turn; the long one so scrolling crosses thousands of rows. */
-const OPEN_SCENES = /^(attachments|background|polaris|shared|long|turn-work(-live)?)$/;
+const OPEN_SCENES = /^(attachments|background|polaris|shared|sources|long|turn-work(-live)?)$/;
 
 /** The Session context card's footer: "3.8M tokens · ~$4.12 · 91% read from cache". */
 const SESSION_BUCKET = {
@@ -496,8 +499,8 @@ const answerData = (
 const bridgeFor = (scene: Scene): PolarisApi => ({
   // SAFETY: fixture answers match RequestOutputs for the methods the session feature calls.
   request: (method, input) =>
-    // Frames load through the real main process when there is one, under its frame CSP.
-    (method === "visualization.serve" && "polaris" in window
+    // Frames and favicons come from the real main process when there is one.
+    ((method === "visualization.serve" || method === "favicon.get") && "polaris" in window
       ? window.polaris.request(method, input)
       : method === "files.read" && "path" in input && input.path.endsWith(".png")
         ? fixtureImage(input.path)

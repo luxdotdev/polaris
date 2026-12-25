@@ -97,6 +97,12 @@ const mount = async (hosts: ReadonlyArray<HostView>) => {
   return store;
 };
 
+/** Opens the Plan limits card's Checks menu, where the switches are. */
+const openChecks = () =>
+  act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Plan limit checks" }));
+  });
+
 const figures = () => screen.getByTestId("usage-figures").textContent;
 
 test("choosing a host in By host narrows the figures to it, and choosing it again shows every host", async () => {
@@ -134,9 +140,10 @@ describe("Read limits from CodexBar", () => {
   test("shows only where CodexBar is found, reads on while unset, and writes nothing until flipped", async () => {
     bridge.answerOk("usage.codexbar", null);
     await mount([usageHost("mac", "Vega Studio", true), usageHost("vm", "Linux VM", true)]);
+    await openChecks();
 
     expect(screen.getAllByRole("switch", { name: /Read limits from CodexBar/ })).toHaveLength(1);
-    expect(screen.getByTestId("usage-codexbar").textContent).toContain("Vega Studio");
+    expect(screen.getByTestId("usage-limit-tools").textContent).toContain("Vega Studio");
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(bridge.sent("usage.setCodexbar")).toEqual([]);
 
@@ -159,6 +166,7 @@ describe("Read limits from CodexBar", () => {
         })
     );
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
 
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(true);
     fireEvent.click(codexbarSwitch() ?? document.body);
@@ -174,6 +182,7 @@ describe("Read limits from CodexBar", () => {
     bridge.answerOk("usage.codexbar", null);
     bridge.refuse("usage.setCodexbar", { code: "NotGranted", message: "only the user can" });
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
 
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
@@ -199,6 +208,7 @@ describe("Read limits from CodexBar", () => {
         })
     );
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
 
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
@@ -252,6 +262,7 @@ describe("Read limits from CodexBar", () => {
 
     const mac = usageHost("mac", "Vega Studio", true);
     const store = await mount([mac]);
+    await openChecks();
 
     await release();
     await act(async () => {
@@ -298,11 +309,13 @@ describe("Read limits from CodexBar", () => {
       () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: null })))
     );
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
     cleanup();
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
 
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(true);
@@ -325,6 +338,7 @@ describe("Read limits from CodexBar", () => {
       () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: null })))
     );
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
@@ -342,6 +356,7 @@ describe("Read limits from CodexBar", () => {
 
     bridge.answerOk("usage.codexbar", false);
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
   });
 
@@ -349,11 +364,13 @@ describe("Read limits from CodexBar", () => {
     bridge.answerOk("usage.codexbar", null);
     bridge.refuse("usage.setCodexbar", { code: "NotGranted", message: "only the user can" });
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
     cleanup();
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
 
     expect(bridge.sent("usage.codexbar")).toHaveLength(2);
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("true");
@@ -394,6 +411,7 @@ describe("Read limits from CodexBar", () => {
   test("a write whose reply is lost across a reconnect ends on what the host stored", async () => {
     const host = lossyHost();
     const store = await mount([reconnected(1)]);
+    await openChecks();
 
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
@@ -415,6 +433,8 @@ describe("Read limits from CodexBar", () => {
     const host = lossyHost();
 
     await mount([reconnected(1)]);
+
+    await openChecks();
     await act(async () => {
       fireEvent.click(codexbarSwitch() ?? document.body);
     });
@@ -423,6 +443,8 @@ describe("Read limits from CodexBar", () => {
     expect(bridge.sent("usage.codexbar")).toHaveLength(1);
 
     await mount([reconnected(2)]);
+
+    await openChecks();
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
     expect(codexbarSwitch()?.hasAttribute("disabled")).toBe(false);
   });
@@ -430,12 +452,14 @@ describe("Read limits from CodexBar", () => {
   test("reads off only when the host's setting is false", async () => {
     bridge.answerOk("usage.codexbar", false);
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
 
     expect(codexbarSwitch()?.getAttribute("aria-checked")).toBe("false");
   });
 
   test("is hidden on a Daemon without plan limit sources, even with CodexBar found", async () => {
     await mount([usageHost("mac", "Vega Studio")]);
+    await openChecks();
 
     expect(codexbarSwitch()).toBeNull();
     expect(bridge.sent("usage.codexbar")).toEqual([]);
@@ -461,6 +485,7 @@ describe("plan limits for many providers", () => {
 
   const report = async (providers: ReadonlyArray<string>) => {
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     const [feed] = bridge.feeds("usage");
 
     await act(async () => {
@@ -480,6 +505,7 @@ describe("plan limits for many providers", () => {
 
   test("a PlanLimitRemoved drops that account's five-hour window and keeps the rest", async () => {
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     const [feed] = bridge.feeds("usage");
 
     const claude = (account: string, kind: "five-hour" | "weekly"): Limit => ({
@@ -513,6 +539,7 @@ describe("plan limits for many providers", () => {
     bridge.answerOk("usage.codexbar", null);
     bridge.answerOk("usage.setCodexbar", null);
     await mount([usageHost("mac", "Vega Studio", true)]);
+    await openChecks();
     const [feed] = bridge.feeds("usage");
     const own: Limit = { ...reading("codex"), source: "harness", harness: "codex" };
 

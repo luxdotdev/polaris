@@ -14,6 +14,7 @@ import { standInBridge } from "../bridge.ts";
 import { bars } from "./bar.ts";
 import { BrowserPane } from "./BrowserPane.tsx";
 import { useBrowserFeed } from "./feed.ts";
+import { setBrowsersOut } from "./out.ts";
 import { clearBrowserUi } from "./state.ts";
 
 // SAFETY: test ids.
@@ -40,6 +41,7 @@ const navigations: Array<(ok: boolean) => void> = [];
 beforeEach(() => {
   fake = installFakeBridge();
   picks = [];
+  setBrowsersOut([]);
   // SAFETY: a fresh test session per test, so the module stores start clean.
   sessionId = `s-${++sessions}` as SessionId;
   fake.answer(
@@ -55,6 +57,7 @@ afterEach(async () => {
   cleanup();
   bars.clear();
   clearBrowserUi();
+  setBrowsersOut(null);
   standInBridge(null);
 });
 
@@ -82,8 +85,9 @@ const Pane = () => {
       workspaceId={"ws" as WorkspaceId}
       sessionId={sessionId}
       harness={null}
+      sessionTitle="Fix the login form"
       hostLabel="Vega Studio"
-      canAttach
+      onPicked={() => undefined}
     />
   );
 };

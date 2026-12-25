@@ -95,3 +95,13 @@ export const applyDevCsp = (session: Session, devUrl: string) => {
     });
   });
 };
+
+/** What every window of the app may use: nothing it would ask for, and a frame nothing at all. */
+export const limitPermissions = (partition: Session) => {
+  partition.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // A Visualization frame (an opaque origin) holds no permission at all, media included.
+  partition.setPermissionCheckHandler(
+    (_wc, _permission, origin, details) =>
+      origin !== "null" && !isFrameUrl(details.requestingUrl ?? "")
+  );
+};

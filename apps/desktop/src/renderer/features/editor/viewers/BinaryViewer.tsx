@@ -15,11 +15,13 @@ export const BinaryViewer = ({
   path,
   status,
   onClose,
+  closeLabel,
 }: {
   readonly hostKey: string;
   readonly path: string;
   readonly status: Pick<BinaryFile, "size" | "mimeType">;
   readonly onClose: () => void;
+  readonly closeLabel?: string;
 }) => {
   const file = useMemo(() => binaryFile({ hostKey, path, ...status }), [hostKey, path, status]);
   const kind = viewerFor(file);
@@ -27,7 +29,12 @@ export const BinaryViewer = ({
 
   return (
     <Suspense fallback={<FileNotice buffer={null} path={path} onClose={onClose} />}>
-      <Viewer key={path} file={file} onClose={onClose} />
+      <Viewer
+        key={path}
+        file={file}
+        onClose={onClose}
+        {...(closeLabel === undefined ? {} : { closeLabel })}
+      />
     </Suspense>
   );
 };

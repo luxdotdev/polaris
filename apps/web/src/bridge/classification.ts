@@ -445,6 +445,7 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "memory.forget": forwarded("memory.forget"),
   "voice.settings": forwarded("voice.settings"),
   "voice.setKey": forwarded("voice.setKey", "Daemon `voice.setKey` (Redacted)"),
+  "favicon.get": mainHidden("Main asks the site over pinned HTTPS; a browser can't (ADR 0169)"),
   "aside.ask": forwarded("aside.ask"),
   "aside.stop": forwarded("aside.stop"),
   "aside.clear": forwarded("aside.clear"),
@@ -466,6 +467,9 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "browser.cancelPick": mainHidden("Main Electron WebContentsView picker cancel", "browser"),
   "browser.forget": mainHidden("Main Electron WebContentsView session cleanup", "browser"),
   "browser.working": mainHidden("Main Electron WebContentsView working badge state", "browser"),
+  "browser.popOut": mainHidden("Main Electron Browser window", "browser"),
+  "browser.bringBack": mainHidden("Main Electron Browser window back to Output", "browser"),
+  "browser.describe": mainHidden("Main Electron Browser window title and session", "browser"),
 
   // ── Data, Traces, Requests, Vulnerabilities, Exposure (Daemon-forwarded) ───
   "data.schemaDiff": forwarded("data.schemaDiff"),
@@ -607,6 +611,8 @@ export const SUBSCRIPTION_CLASSIFICATION: Readonly<Record<SubscriptionKind, Entr
     "sharing.withMe": mainHidden("Main DesktopSharing incoming Shares store", "accounts"),
     "sharing.presence": mainHidden("Main DesktopSharing session presence stream", "accounts"),
     "browser.tabs": mainHidden("Main Electron Browser registry event stream", "browser"),
+    "browser.window": mainHidden("Main Electron Browser window's own state", "browser"),
+    "browser.windows": mainHidden("Main Electron popped-out Browser sessions", "browser"),
 
     // ── Git, Data, Traces, Requests, Vulnerabilities, Exposure (Daemon-forwarded)
     "git.commit": forwarded("git.commit"),

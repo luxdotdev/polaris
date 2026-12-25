@@ -1,22 +1,17 @@
 /** Electron wiring for the Client Settings relay, shared with the Settings handlers. */
-import { BrowserWindow } from "electron";
-import { CHANNELS, type AppEvent } from "../shared/api.ts";
+import { broadcast } from "./appWindows.ts";
 import { createClientSettingsBridge } from "./clientSettings.ts";
 import { clientPreferenceApplier } from "./clientSettingsApply.ts";
 import type { Settings } from "./settings.ts";
 import { productTelemetryChanged } from "./telemetry/consent.ts";
 import { DEFAULT_VIEWS } from "../shared/views.ts";
 
-const publish = (event: AppEvent) => {
-  for (const win of BrowserWindow.getAllWindows()) win.webContents.send(CHANNELS.app, event);
-};
-
 /** Settings → Product telemetry changed: every window hears it and pushes it to its Hosts. */
 const publishProductTelemetry = (before: Settings, after: Settings) => {
   if (before.productTelemetry === after.productTelemetry || after.productTelemetry === undefined)
     return;
   productTelemetryChanged();
-  publish({ kind: "product-telemetry", productTelemetry: after.productTelemetry });
+  broadcast({ kind: "product-telemetry", productTelemetry: after.productTelemetry });
 };
 
 /** What windows hear when the settings file changes outside the Client Settings relay. */
@@ -32,7 +27,7 @@ const publishClientPrediction = (before: Settings, after: Settings) => {
     before.predictionClientEndpoints === after.predictionClientEndpoints
   )
     return;
-  publish({
+  broadcast({
     kind: "client-prediction",
     enabled: after.predictionEnabled ?? false,
     configured: after.predictionConfigured ?? false,
@@ -54,8 +49,8 @@ export const desktopClientSettings = (get: () => Settings, input: ApplyInput) =>
     },
     apply: clientPreferenceApplier({
       ...input,
-      keybindings: () => publish({ kind: "keybindings", keybindings: get().keybindings ?? {} }),
-      views: () => publish({ kind: "views", views: get().views ?? DEFAULT_VIEWS }),
+      keybindings: () => broadcast({ kind: "keybindings", keybindings: get().keybindings ?? {} }),
+      views: () => broadcast({ kind: "views", views: get().views ?? DEFAULT_VIEWS }),
     }),
-    publish,
+    publish: broadcast,
   });

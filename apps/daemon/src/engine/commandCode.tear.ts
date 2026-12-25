@@ -3,7 +3,8 @@
  * one the command passed on, a recorded directory the one the link led to as it started, and the
  * newest run that may have been in the worktree decides a claim's receipt.
  */
-import { mkdirSync, realpathSync, renameSync, symlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { TurnItem } from "@polaris/protocol";
@@ -84,7 +85,6 @@ interface App {
   readonly link: string;
   /** Where the link leads: the worktree or elsewhere. */
   leadsTo: string;
-  relinked: number;
   readonly places: CommandPlaces;
   readonly tree: HeldTree;
   readonly codes: CommandCodes;
@@ -176,10 +176,10 @@ const claim = async (app: App) => {
   });
 };
 
-const pointLink = (app: Pick<App, "link">, to: string, version: number) => {
-  const next = `${app.link}-${version}`;
-  symlinkSync(to, next, "junction");
-  renameSync(next, app.link);
+/** Windows won't rename over a directory link, so an old one is moved aside first. */
+const pointLink = (link: string, to: string) => {
+  if (existsSync(link)) renameSync(link, `${link}-${randomUUID()}`);
+  symlinkSync(to, link, "junction");
 };
 
 const complete = async (app: App, run: Run) => {
@@ -218,7 +218,7 @@ const act = async (app: App, action: Act) => {
 
   if (action.op === "relink") {
     app.leadsTo = app.leadsTo === app.cwd ? app.elsewhere : app.cwd;
-    pointLink(app, app.leadsTo, ++app.relinked);
+    pointLink(app.link, app.leadsTo);
 
     return;
   }
@@ -288,7 +288,7 @@ const daemon = host<App, Act, null, Snap>({
     const tree = new HeldTree();
     const cwd = realpathSync.native(at);
     const link = join(ctx.dataDir, "link");
-    pointLink({ link }, cwd, 0);
+    pointLink(link, cwd);
     const scope = await Effect.runPromise(Scope.make());
 
     const store = await Effect.runPromise(
@@ -306,7 +306,6 @@ const daemon = host<App, Act, null, Snap>({
       elsewhere: realpathSync.native(other),
       link,
       leadsTo: cwd,
-      relinked: 0,
       places: new CommandPlaces(),
       tree,
       codes: new CommandCodes(tree.snapshots, 1),

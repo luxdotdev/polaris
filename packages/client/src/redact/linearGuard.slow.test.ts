@@ -78,6 +78,7 @@ const SUSPECT_MS = 25;
 
 const CONFIRM_SIZE = 40 * 1024;
 
+// The ratio finds a quadratic rule, so these tests' time limit only has to outlast a slow runner.
 const expectRuleLinear = (input: RuleInput, run: (text: string) => void) => {
   const text = ruleText(input, SCREEN_SIZE);
   const started = performance.now();
@@ -95,7 +96,7 @@ test(
   () => {
     for (const input of ruleInputs()) expectRuleLinear(input, redactText);
   },
-  HANG_GUARD_MS
+  ALL_CASES_MS
 );
 
 test(
@@ -103,7 +104,7 @@ test(
   () => {
     for (const input of ruleInputs()) expectRuleLinear(input, redactCommand);
   },
-  HANG_GUARD_MS
+  ALL_CASES_MS
 );
 
 test(
@@ -115,7 +116,7 @@ test(
       expectRuleLinear({ head: `https://x.test/${head.trim()}`, unit: unit.trim() }, redactUrls);
     }
   },
-  HANG_GUARD_MS
+  ALL_CASES_MS
 );
 
 test(
@@ -129,5 +130,5 @@ test(
       for (const input of inputs) expectRuleLinear(input, (text) => redactWith(text, tokens));
     }).toThrow("chars");
   },
-  HANG_GUARD_MS
+  ALL_CASES_MS
 );

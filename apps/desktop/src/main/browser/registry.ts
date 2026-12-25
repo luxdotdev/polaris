@@ -1,11 +1,13 @@
 /**
  * Every Agent Session's Browser in main: its tabs (`tabs.ts`), the views behind them (`ViewHost`,
- * Electron in `views.ts`), which session is on screen and claimed on its Host, and what is kept
- * across restarts. Tabs are resolved only here, always with the session the caller named.
+ * Electron in `views.ts`), where each session's Browser shows (`places.ts`) and which are claimed
+ * on their Hosts, and what is kept across restarts. Tabs are resolved only here, always with the session the caller named.
  */
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { Predicate } from "effect";
 import {
+  type BrowserAbout,
+  type BrowserAt,
   type BrowserBounds,
   type BrowserPickResult,
   type BrowserTab,
@@ -15,6 +17,19 @@ import {
   type BrowserTabOpener,
 } from "../../shared/browserContract.ts";
 import { urlFromInput } from "./navigation.ts";
+import {
+  broughtBack,
+  hiddenAt,
+  keyAt,
+  layoutOf,
+  NOWHERE,
+  type Places,
+  poppedOut,
+  shownAt,
+  type Surface,
+  surfaceOf,
+  windowVisible,
+} from "./places.ts";
 import {
   activated,
   changed,
@@ -40,10 +55,19 @@ export class BrowserRefused extends Error {
 
 export type TabChange = typeof BrowserTabChange.Type;
 
+/** The window a view sits in: null is the main one, else the `sessionKey` of a popped-out one. */
+export type ViewHome = string | null;
+
 /** The views behind tabs: Electron in the app, a fake in tests. */
 export interface ViewHost {
-  /** Creates the tab's view in its Workspace's partition and loads `tab.url`; once per tab. */
-  readonly create: (tab: BrowserTab, place: { hostKey: string; workspaceId: WorkspaceId }) => void;
+  /** Creates the tab's view in its Workspace's partition, hidden in `home`, and loads `tab.url`; once per tab. */
+  readonly create: (
+    tab: BrowserTab,
+    place: { hostKey: string; workspaceId: WorkspaceId },
+    home: ViewHome
+  ) => void;
+  /** Moves the tab's live view into another window, hidden there until `show`; nothing reloads. */
+  readonly move: (tabId: BrowserTabId, home: ViewHome) => void;
   readonly load: (tabId: BrowserTabId, url: string) => void;
   readonly back: (tabId: BrowserTabId) => void;
   readonly forward: (tabId: BrowserTabId) => void;
@@ -53,10 +77,8 @@ export interface ViewHost {
   readonly pick: (tabId: BrowserTabId) => Promise<BrowserPickResult | null>;
   /** Ends the tab's pick mode; its `pick` answers null. */
   readonly cancelPick: (tabId: BrowserTabId) => void;
-  /** Puts the tab on screen at `bounds` (empty bounds cover it), every other view off it. */
-  readonly show: (tabId: BrowserTabId, bounds: BrowserBounds) => void;
-  /** Takes every view off screen. */
-  readonly hideAll: () => void;
+  /** Puts exactly these tabs on screen, each in its window (empty bounds cover it). */
+  readonly show: (tabs: ReadonlyMap<BrowserTabId, BrowserBounds>) => void;
   readonly destroy: (tabId: BrowserTabId) => void;
 }
 
@@ -66,8 +88,26 @@ export interface Hosting {
   readonly release: (hostKey: string, sessionId: SessionId) => void;
 }
 
+/** A session to pop out, as the main window's renderer describes it. */
+export interface PopOut extends BrowserAt {
+  readonly workspaceId: WorkspaceId;
+  readonly about: BrowserAbout;
+}
+
+/** The windows of popped-out sessions, by `sessionKey`: Electron in the app, a fake in tests. */
+export interface WindowHost {
+  /** Opens the session's window at once; throws when it can't. */
+  readonly open: (key: string, input: PopOut) => void;
+  readonly focus: (key: string) => void;
+  /** Closes the window; a no-op once it is gone. */
+  readonly close: (key: string) => void;
+  /** The session's active tab, or none, for the window's title. */
+  readonly showing: (key: string, tab: BrowserTab | null) => void;
+}
+
 export interface RegistryDeps {
   readonly views: ViewHost;
+  readonly windows: WindowHost;
   readonly hosting: Hosting;
   /** Kept sessions as last saved, the least recently changed first. */
   readonly kept: ReadonlyArray<KeptSession>;
@@ -94,14 +134,20 @@ export const createRegistry = (deps: RegistryDeps) => {
   const created = new Set<BrowserTabId>();
   let keptSessions = deps.kept;
 
-  let shown: {
-    readonly key: string;
-    readonly hostKey: string;
-    readonly sessionId: SessionId;
-    readonly bounds: BrowserBounds;
-  } | null = null;
+  let places: Places = NOWHERE;
+  /** What the Hosts were last told, by `sessionKey`. */
+  let claimed = new Map<string, BrowserAt>();
+  const windowListeners = new Set<(windows: ReadonlyArray<BrowserAt>) => void>();
+
+  const activeOf = (key: string) => {
+    const state = sessions.get(key);
+
+    return state === undefined || state.active === null ? null : findTab(state, state.active);
+  };
 
   const emit = (key: string, event: BrowserTabEvent) => {
+    if (places.windows.has(key)) deps.windows.showing(key, activeOf(key));
+
     for (const listener of listeners.get(key) ?? []) listener(event);
   };
 
@@ -133,22 +179,51 @@ export const createRegistry = (deps: RegistryDeps) => {
     keep(state);
   };
 
+  const homeOf = (key: string): ViewHome => (surfaceOf(places, key) === "window" ? key : null);
+
   const ensureView = (state: SessionTabs, tab: BrowserTab) => {
     if (created.has(tab.tabId)) return;
     created.add(tab.tabId);
-    deps.views.create(tab, { hostKey: state.hostKey, workspaceId: state.workspaceId });
+    deps.views.create(
+      tab,
+      { hostKey: state.hostKey, workspaceId: state.workspaceId },
+      homeOf(keyOf(state))
+    );
   };
 
-  /** Puts the shown session's active tab on screen, creating its view on first sight. */
+  /** Puts each shown session's active tab on screen, creating its view on first sight. */
   const paint = () => {
-    if (shown === null) return deps.views.hideAll();
+    const onScreen = new Map<BrowserTabId, BrowserBounds>();
 
-    const state = sessions.get(shown.key);
-    const tab = state?.active == null ? null : findTab(state, state.active);
+    for (const at of layoutOf(places).shown) {
+      const state = sessions.get(keyAt(at));
+      const tab = activeOf(keyAt(at));
 
-    if (state === undefined || tab === null) return deps.views.hideAll();
-    ensureView(state, tab);
-    deps.views.show(tab.tabId, shown.bounds);
+      if (state === undefined || tab === null) continue;
+      ensureView(state, tab);
+      onScreen.set(tab.tabId, at.bounds);
+    }
+
+    deps.views.show(onScreen);
+  };
+
+  /** Tells the Hosts which Browsers left the screen, then which came onto it. */
+  const claim = () => {
+    const now = new Map(layoutOf(places).claimed.map((at) => [keyAt(at), at]));
+
+    for (const [key, at] of claimed)
+      if (!now.has(key)) deps.hosting.release(at.hostKey, at.sessionId);
+
+    for (const [key, at] of now)
+      if (!claimed.has(key)) deps.hosting.claim(at.hostKey, at.sessionId);
+
+    claimed = now;
+  };
+
+  const place = (next: Places) => {
+    places = next;
+    claim();
+    paint();
   };
 
   /** The tab, only when it belongs to the session the caller named. */
@@ -247,28 +322,71 @@ export const createRegistry = (deps: RegistryDeps) => {
     }
   };
 
-  /** Shows the session's Browser; claims it on its Host when it wasn't the one on screen. */
-  const show = (hostKey: string, sessionId: SessionId, bounds: BrowserBounds) => {
-    const key = sessionKey(hostKey, sessionId);
-
+  /** Shows the session's Browser at `bounds` of the window that asks, and claims it on its Host. */
+  const show = (
+    hostKey: string,
+    sessionId: SessionId,
+    bounds: BrowserBounds,
+    surface: Surface = "output"
+  ) => {
     stateOf(hostKey, sessionId);
-
-    if (shown?.key !== key) {
-      if (shown !== null) deps.hosting.release(shown.hostKey, shown.sessionId);
-      deps.hosting.claim(hostKey, sessionId);
-    }
-
-    shown = { key, hostKey, sessionId, bounds };
-    paint();
+    place(shownAt(places, surface, { hostKey, sessionId }, bounds));
   };
 
-  const hide = (hostKey: string, sessionId: SessionId) => {
-    const key = sessionKey(hostKey, sessionId);
+  const hide = (hostKey: string, sessionId: SessionId, surface: Surface = "output") =>
+    place(hiddenAt(places, surface, { hostKey, sessionId }));
 
-    if (shown?.key !== key) return;
-    deps.hosting.release(hostKey, sessionId);
-    shown = null;
-    paint();
+  const windowsNow = (): ReadonlyArray<BrowserAt> =>
+    [...places.windows.values()].map(({ hostKey, sessionId }) => ({ hostKey, sessionId }));
+
+  /** Moves the session's views to the window `places` now says, and tells the main window. */
+  const rehome = (key: string, next: Places) => {
+    const from = homeOf(key);
+
+    places = next;
+    const to = homeOf(key);
+
+    if (from === to) return;
+
+    for (const { tabId } of sessions.get(key)?.tabs ?? [])
+      if (created.has(tabId)) deps.views.move(tabId, to);
+
+    place(places);
+
+    for (const listener of windowListeners) listener(windowsNow());
+  };
+
+  /** Moves the session's Browser into its own window, or brings that window forward. */
+  const popOut = (input: PopOut) => {
+    const key = keyAt(input);
+
+    if (places.windows.has(key)) return deps.windows.focus(key);
+
+    stateOf(input.hostKey, input.sessionId);
+    deps.windows.open(key, input);
+    deps.windows.showing(key, activeOf(key));
+    rehome(key, poppedOut(places, input));
+  };
+
+  /** The session's window closed, or is about to: its live views go back to the main window first. */
+  const windowClosed = (key: string) => rehome(key, broughtBack(places, key));
+
+  const bringBack = (at: BrowserAt) => {
+    windowClosed(keyAt(at));
+    deps.windows.close(keyAt(at));
+  };
+
+  const bringBackWhere = (which: (at: BrowserAt) => boolean) => {
+    for (const at of windowsNow()) if (which(at)) bringBack(at);
+  };
+
+  /** Brings a popped-out session's window forward; false when its Browser is in Output. */
+  const focusWindow = (at: BrowserAt) => {
+    const out = places.windows.has(keyAt(at));
+
+    if (out) deps.windows.focus(keyAt(at));
+
+    return out;
   };
 
   /** Closes archived sessions' tabs and forgets them. */
@@ -277,11 +395,12 @@ export const createRegistry = (deps: RegistryDeps) => {
       const key = sessionKey(hostKey, sessionId);
       const state = sessions.get(key);
 
+      bringBack({ hostKey, sessionId });
+
       for (const tab of state?.tabs ?? [])
         if (created.delete(tab.tabId)) deps.views.destroy(tab.tabId);
       sessions.delete(key);
-
-      if (shown?.key === key) hide(hostKey, sessionId);
+      hide(hostKey, sessionId);
 
       if (state !== undefined || keptSessions.some((s) => keyOf(s) === key)) {
         keptSessions = remembered(keptSessions, key, null);
@@ -382,6 +501,21 @@ export const createRegistry = (deps: RegistryDeps) => {
     tabChanged,
     show,
     hide,
+    popOut,
+    bringBack,
+    /** A removed Host's sessions leave their windows; an exiting app closes them all. */
+    bringBackWhere,
+    windowClosed,
+    windowVisible: (key: string, visible: boolean) => place(windowVisible(places, key, visible)),
+    focusWindow,
+    /** The main window's renderer went (a reload, a crash): nothing of Output is on screen. */
+    outputGone: () => place({ ...places, output: null }),
+    subscribeWindows: (listener: (windows: ReadonlyArray<BrowserAt>) => void) => {
+      windowListeners.add(listener);
+      listener(windowsNow());
+
+      return () => void windowListeners.delete(listener);
+    },
     forget,
     subscribe,
     sessionOfTab,
