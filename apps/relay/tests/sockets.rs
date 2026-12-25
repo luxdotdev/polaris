@@ -175,6 +175,34 @@ impl Client {
         client
     }
 
+    /// Opens a socket and answers its challenge as a device: bound to `origin` when given,
+    /// and named as `claimed` in `auth.relay`. Returns before the relay replies.
+    async fn answer(port: u16, origin: Option<&str>, claimed: Option<&str>) -> Self {
+        let mut client = Self::open(port).await;
+        let challenge = client.control().await;
+        let nonce = wire::from_base64url(challenge["nonce"].as_str().unwrap()).unwrap();
+
+        let message = match origin {
+            Some(origin) => wire::bound_auth_message(&nonce, Role::Device, origin),
+            None => wire::auth_message(&nonce, Role::Device),
+        };
+
+        let mut auth = json!({
+            "t": "auth",
+            "role": "device",
+            "key": wire::to_base64url(client.key.verifying_key().as_bytes()),
+            "sig": wire::to_base64url(&client.key.sign(&message).to_bytes()),
+        });
+
+        if let Some(claimed) = claimed {
+            auth["relay"] = json!(claimed);
+        }
+
+        client.send(FIN | TEXT, auth.to_string().as_bytes()).await;
+
+        client
+    }
+
     fn address(&self) -> Address {
         Address::of_key(self.key.verifying_key().as_bytes())
     }
@@ -700,6 +728,85 @@ async fn stopping_closes_every_socket_and_logs_each_before_it_returns() {
     assert_eq!(ended.len(), 3);
     assert!(ended.iter().all(|event| event["endedBy"] == "shutdown" && event["closeCode"] == 1001));
     assert!(TcpStream::connect(("127.0.0.1", relay.port)).await.is_err());
+}
+
+const HERE: &str = "wss://relay.example.com";
+const ELSEWHERE: &str = "wss://relay.example.net";
+
+fn named(origin: &'static str) -> TestRelay {
+    start(|config| config.origins = vec![origin.to_owned()])
+}
+
+#[tokio::test]
+async fn a_proof_made_for_one_relay_is_refused_by_another() {
+    let relay = named(HERE);
+
+    let mut own = Client::answer(relay.port, Some(HERE), Some(HERE)).await;
+    assert_eq!(own.control().await, json!({ "t": "ready", "address": own.address() }));
+
+    let mut other = Client::answer(relay.port, Some(ELSEWHERE), Some(ELSEWHERE)).await;
+    assert_eq!(other.closed().await, (4401, "other-relay".to_owned()));
+
+    // The same answer renamed to this relay, or stripped of its name, is not a proof here.
+    for claimed in [Some(HERE), None] {
+        let mut renamed = Client::answer(relay.port, Some(ELSEWHERE), claimed).await;
+        assert_eq!(renamed.closed().await, (4401, "auth-failed".to_owned()));
+    }
+}
+
+#[tokio::test]
+async fn a_relay_that_names_itself_asks_for_bound_proofs_in_every_nonce() {
+    for (relay, asks) in [(named(HERE), true), (start(|_| {}), false)] {
+        let mut client = Client::open(relay.port).await;
+        let challenge = client.control().await;
+        let nonce = wire::from_base64url(challenge["nonce"].as_str().unwrap()).unwrap();
+
+        assert_eq!(nonce.len(), wire::NONCE_BYTES);
+        assert_eq!(nonce.starts_with(&wire::BOUND_NONCE_PREFIX), asks);
+    }
+}
+
+#[tokio::test]
+async fn a_proof_that_names_no_relay_is_taken_until_the_relay_refuses_them() {
+    let taking = named(HERE);
+    let mut older = Client::answer(taking.port, None, None).await;
+    assert_eq!(older.control().await, json!({ "t": "ready", "address": older.address() }));
+
+    let refusing = start(|config| {
+        config.origins = vec![HERE.to_owned()];
+        config.unbound_proofs = false;
+    });
+
+    let mut refused = Client::answer(refusing.port, None, None).await;
+    assert_eq!(refused.closed().await, (4401, "unbound-proof".to_owned()));
+    let mut bound = Client::answer(refusing.port, Some(HERE), Some(HERE)).await;
+    assert_eq!(bound.control().await, json!({ "t": "ready", "address": bound.address() }));
+}
+
+#[tokio::test]
+async fn a_connection_line_says_whether_its_proof_named_the_relay() {
+    let mut relay = named(HERE);
+    let mut bound = Client::answer(relay.port, Some(HERE), Some(HERE)).await;
+    bound.control().await;
+    let mut unbound = Client::answer(relay.port, None, None).await;
+    unbound.control().await;
+    let mut refused = Client::answer(relay.port, Some(ELSEWHERE), Some(ELSEWHERE)).await;
+    refused.closed().await;
+
+    relay.stop.take().unwrap().send(()).unwrap();
+    drop((bound, unbound, refused));
+    timeout(WAIT, relay.served).await.unwrap().unwrap().unwrap();
+
+    let mut lines: Vec<(bool, bool)> = relay
+        .log
+        .events()
+        .iter()
+        .filter(|event| event["event"] == "relay.connection")
+        .map(|event| (event["authenticated"].as_bool().unwrap(), event["bound"].as_bool().unwrap()))
+        .collect();
+
+    lines.sort_unstable();
+    assert_eq!(lines, [(false, false), (true, false), (true, true)]);
 }
 
 mod prop_tests {
