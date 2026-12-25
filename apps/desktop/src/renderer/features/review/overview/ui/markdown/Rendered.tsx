@@ -6,6 +6,7 @@
 import "../../../../session/ui/markdown/markdown.css";
 import "./review-md.css";
 import { type ComponentProps, type ReactNode, useId, useMemo } from "react";
+import { TABLE_CELLS } from "../../../../session/ui/markdown/cells.tsx";
 import { CodeBlock } from "../../../../session/ui/markdown/code/CodeBlock.tsx";
 import {
   type Components,
@@ -45,6 +46,7 @@ const Rendered = ({ markdown, paths, renderLink }: RenderedProps) => {
   );
 
   const components: Components = {
+    ...TABLE_CELLS,
     pre: CodeBlock,
     table: ({ node: _node, ...props }: ComponentProps<"table"> & { readonly node?: unknown }) => (
       <div data-md="table-wrapper">
