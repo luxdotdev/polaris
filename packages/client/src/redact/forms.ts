@@ -25,7 +25,13 @@ import {
 export const userinfo =
   /(?:(?<![\w.:/@-])\/\/[^\s/?#@:]{0,256}:|(?:(?<![\w.:/@-])|(?<=\bmailto:))[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w[-]))/;
 
-const userinfoHost = /[^\s@/?#:]{1,256}@[\w-]+(?:\.[\w-]+)*(?::\d|\/)/y;
+// `[2001:db8::7]` and `[fe80::1%en0]`: a colon after the first group tells it from `[12]` or `[abc]`.
+const ipv6 = String.raw`\[(?=[\da-fA-F]{0,4}:)[\da-fA-F:.]{2,45}(?:%[\w.~-]{1,64})?\]`;
+
+const userinfoHost = new RegExp(
+  String.raw`[^\s@/?#:]{1,256}@(?:[\w-]+(?:\.[\w-]+)*|${ipv6})(?::\d|\/)`,
+  "y"
+);
 
 // A command or driver message whose argument is a login at a host.
 const connects =
@@ -43,7 +49,7 @@ const recordLabel =
 
 const octet = String.raw`(?:25[0-5]|2[0-4]\d|1?\d?\d)`;
 
-const address = String.raw`${octet}(?:\.${octet}){3}(?!\.?[\w@=(-])|\[[\da-fA-F:.]{2,45}\]`;
+const address = String.raw`${octet}(?:\.${octet}){3}(?!\.?[\w@=(-])|\[[\da-fA-F:.]{2,45}\]|${ipv6}`;
 
 // A password and a host: letters and digits, or a symbol, before an address or a name that is no digest
 // or version.
@@ -69,12 +75,15 @@ export const isPlainLogin = (label: string, text: string, offset: number): boole
     (!numberLabel.test(label) && endOf(digitsAhead, text, offset) > offset));
 
 // `a:b@c.d/e`: one character is a placeholder, not a password.
-const placeholder = /[A-Za-z]@[\w.-]+\//y;
+const placeholder = new RegExp(String.raw`[A-Za-z]@(?:[\w.-]+|${ipv6})\/`, "y");
 
 // `node:20-alpine@sha256:0a1b…`: an image's tag and digest.
 const imageDigest = /[\w.-]{1,128}@sha(?:256|512):[0-9a-f]{8,}/y;
 
-const hostAhead = /[^\s@/?#:]{1,256}@(?=[A-Za-z]|\d{1,3}\.\d{1,3}\.)/y;
+const hostAhead = new RegExp(
+  String.raw`[^\s@/?#:]{1,256}@(?=[A-Za-z]|\d{1,3}\.\d{1,3}\.|${ipv6})`,
+  "y"
+);
 
 /** Whether a `userinfo` match is a login: a port or path follows its host, or a command connects to it. */
 export const isUserinfo = (text: string, match: RegExpExecArray, offset: number): boolean => {

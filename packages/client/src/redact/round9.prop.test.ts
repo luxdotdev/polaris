@@ -68,6 +68,41 @@ propTest(
   )
 );
 
+const ipv6 = gen.constantFrom("[::1]", "[2001:db8::7]", "[::ffff:10.0.0.1]", "[fe80::1%en0]");
+
+const ipv6Logins = gen
+  .tuple(
+    gen.constantFrom<Rule>(
+      ["bob:", ":5432"],
+      ["bob:", ":22, retrying"],
+      ["bob:", "/app"],
+      ['host: "to:', ':5432/app"'],
+      ["ssh bob:", ""],
+      ["ssh -p 22 user:", " ls"],
+      ["scp 'bob:", ":/f' ."],
+      ["connecting to app:", ""],
+      ["mailto:bob:", ""]
+    ),
+    ipv6
+  )
+  .map(([[before, after], host]): Rule => [before, `@${host}${after}`]);
+
+propTest(
+  "a login's password is hidden before a bracketed IPv6 host with a port, a path or a connecting command",
+  prOptions,
+  property(
+    ipv6Logins,
+    gen.oneOf(
+      gen.constantFrom("hunter", "abc", "p4ss-w0rd", "$1"),
+      characters("0123456789", 2, 16)
+    ),
+    (rule, password) => {
+      expectHidden(rule, password);
+      expect(redactCommand(`${rule[0]}${password}${rule[1]}`)).toBe(rule.join("[redacted]"));
+    }
+  )
+);
+
 const oracles = gen.constantFrom<Rule>(
   ["sqlplus 'scott/", "@db'"],
   ['sqlplus -s "scott/', '@db" @run.sql'],
@@ -155,6 +190,14 @@ test.each([
   "2026-12-25T10:30:123456@db.internal",
   "app:stable1@120.0.0.1.2",
   "ping:admin@10.0.0.1",
+  "ping:admin@[::1]",
+  "to:bob@[::1]",
+  "ssh to:bob@[::1",
+  "a:b@[::1]/e",
+  "see note:word@[12]/x",
+  "see note:word@[abc]:1",
+  "connect note:word@[later]",
+  "note:word@[a:b]c/d",
   // V-529: prose, types, files, records and paths.
   "refresh_token rotated",
   "access_token expired",

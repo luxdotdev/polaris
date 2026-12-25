@@ -33,7 +33,8 @@ then, so without a written scope every such case looked like an open flaw.
 
 A login without a scheme, `name:password@host`, is one of these when:
 
-- a port or a path follows the host, or a command that connects stands before it; or
+- a port or a path follows the host, or a command that connects stands before it, also when the host is
+  an IPv6 address in brackets, with or without a zone (`[fe80::1%en0]`); or
 - the password has at least 6 characters, with a letter and a digit or one of `!$%^&*~+`, and the host
   is a name, an IPv4 address or an IPv6 address in brackets; or
 - the password has at least 6 digits or those symbols and no letter, and the host is an address or a
