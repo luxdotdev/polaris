@@ -356,8 +356,9 @@ opaquely; the Notification Service Extension opens it.
 
 - `modules/polaris-push`: a local Expo module. `pushKey()` makes the P-256 push key on first use
   and keeps it in the Keychain group `HWD6374DUX.dev.lux.polaris.shared`, which the extension
-  shares (accessible after first unlock, this device only). `rotatePushKey()` replaces it;
-  re-register afterwards. `apnsEnvironment()` reads the provisioning profile: sandbox for
+  shares (accessible after first unlock, this device only). `rotatePushKey()` replaces it in one
+  Keychain update, so the extension reads the old key or the new one; only `src/push/pushKeys.ts`
+  calls it. `apnsEnvironment()` reads the provisioning profile: sandbox for
   development builds and the simulator, production otherwise.
 - `targets/notification-service`: the extension (@bacons/apple-targets). It opens the payload
   with CryptoKit (`P256_SHA256_AES_GCM_256`), sets title, subtitle, body, thread and category, and
@@ -387,9 +388,24 @@ opaquely; the Notification Service Extension opens it.
     sat on the Host sheet), as `automatic`: off, each Host stops sending Polaris's own
     constellation notifications here.
 
-Unlinking this iPhone asks each Host to drop its registration (`devices.unregisterPush`, up to
-3 s) before the connections close, and rotates the push key, so a Host that missed it can't be
-read here.
+Unlinking asks each Host it covers to drop its registration (`devices.unregisterPush`, up to 3 s)
+before the connection closes. Then the push key is replaced, whether one Host was unlinked or all
+of them, so nothing sealed to the old key opens here (V-555):
+
+- **When.** `src/push/pushKeys.ts` records the relay address of each Host before sending it the key
+  (Keychain, `polaris.push.key-holders`). Once a recorded Host is no longer linked, the key is
+  rotated. The app closing midway loses nothing: the next launch compares the record with the
+  linked Hosts, and coming back to the front retries what the Keychain refused. An install with no
+  record yet rotates once.
+- **The Hosts that remain** are registered with the new key, for push and the Live Activity, over
+  their open connections (`useHostRegistrations.ts`). `registrar.ts` sends a Host one registration
+  at a time, so an earlier one never lands after the new key's.
+- **A Host offline then** gets the new key when the app next connects to it. Until that, and for a
+  push already on its way, the notification keeps the generic alert ("Open Polaris to see what
+  changed.") and the Live Activity shows that Host's slice as one it can't open.
+
+`pushKeys.tear.ts` runs unlinks, links, Hosts going offline, refused writes and relaunches in any
+order, and checks who ends up with the current key.
 
 An unlink survives the app closing (ENG-1630, `src/relay/linked.ts` and `linkStore.ts`). A Host
 that revoked this iPhone is marked in the Keychain (`polaris.relay.revoked`: Host ids only,

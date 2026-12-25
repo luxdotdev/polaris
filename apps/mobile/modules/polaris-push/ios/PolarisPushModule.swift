@@ -32,13 +32,18 @@ private enum PushKeychain {
     return try P256.KeyAgreement.PrivateKey(rawRepresentation: data)
   }
 
+  /// Replaces the key in one step: the extension reads the old one or the new one, never none.
   static func store(_ key: P256.KeyAgreement.PrivateKey) throws {
-    SecItemDelete(query() as CFDictionary)
-    var item = query()
-    item[kSecValueData as String] = key.rawRepresentation
-    // The extension decrypts while the phone is locked, so not WhenUnlocked.
-    item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    let status = SecItemAdd(item as CFDictionary, nil)
+    let value: [String: Any] = [
+      kSecValueData as String: key.rawRepresentation,
+      // The extension decrypts while the phone is locked, so not WhenUnlocked.
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    var status = SecItemUpdate(query() as CFDictionary, value as CFDictionary)
+
+    if status == errSecItemNotFound {
+      status = SecItemAdd(query().merging(value) { $1 } as CFDictionary, nil)
+    }
 
     guard status == errSecSuccess else {
       throw Exception(name: "PushKeyUnavailable", description: "Keychain write failed: \(status)")

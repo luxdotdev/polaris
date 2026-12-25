@@ -2,10 +2,9 @@
  * Push in the app: the notification categories, a registration with every linked Host as it
  * comes live, and answers from approval notifications (apps/mobile/README.md: Push).
  */
-import type { RelayAddress } from "@polaris/protocol/relay";
 import type { RelayIdentity } from "@polaris/protocol/relay/party";
 import * as Notifications from "expo-notifications";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PolarisPush } from "../../modules/polaris-push/index.ts";
 import { useHosts } from "../runtime/hosts.tsx";
 import { refreshWidgets } from "../widgets/WidgetSync.ts";
@@ -15,13 +14,13 @@ import { askedKey, askedOf, browserUnlinkOf, PUSH_CATEGORIES, routeOf } from "./
 import { answerHost, deliverAnswer, requestData, unlinkNotice, unsentNotice } from "./deliver.ts";
 import { useConstellationNotifications } from "./constellations.ts";
 import { hostNotifications, useHostNotificationsKey } from "./hostNotifications.ts";
+import { pushKeys, useKeyRotation, usePushKey } from "./pushKey.ts";
 import { type PushDevice, registerPush } from "./registration.ts";
-
-/** A Host linked over the relay: where its registration's ticket points. */
-export interface PushLinkedHost {
-  readonly hostId: string;
-  readonly hostAddress: RelayAddress;
-}
+import {
+  type DeviceRegistration,
+  type PushLinkedHost,
+  useHostRegistrations,
+} from "./useHostRegistrations.ts";
 
 const setCategories = () =>
   Promise.all(
@@ -31,7 +30,7 @@ const setCategories = () =>
   );
 
 /** The device's push identity, or null when notifications aren't allowed. */
-const pushDevice = async (identity: RelayIdentity): Promise<PushDevice | null> => {
+const pushDevice = async (identity: RelayIdentity): Promise<Omit<PushDevice, "pushKey"> | null> => {
   const permission = await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowSound: true, allowBadge: false },
   });
@@ -42,7 +41,6 @@ const pushDevice = async (identity: RelayIdentity): Promise<PushDevice | null> =
   return {
     token: String(token.data).toLowerCase(),
     environment: PolarisPush.apnsEnvironment(),
-    pushKey: await PolarisPush.pushKey(),
     identity,
   };
 };
@@ -140,58 +138,36 @@ const useRegistrations = (
   linked: ReadonlyArray<PushLinkedHost>
 ) => {
   const hosts = useHosts();
-  const [device, setDevice] = useState<PushDevice | null>(null);
+  const pushKey = usePushKey();
+  const [device, setDevice] = useState<Omit<PushDevice, "pushKey"> | null>(null);
   const automatic = useConstellationNotifications();
   const switchedOff = useHostNotificationsKey();
-  // Per Host, the connection epoch and switches it was registered with: a change registers again.
-  const registered = useRef(new Map<string, string>());
-
-  const hadIdentity = useRef(false);
 
   useEffect(() => {
-    if (identity === null) {
-      // Unlinked: a new push key, so a Host that still holds the old one can't be read here.
-      if (hadIdentity.current) void PolarisPush.rotatePushKey();
-      hadIdentity.current = false;
-      registered.current.clear();
-      setDevice(null);
+    if (identity === null) return setDevice(null);
 
-      return;
-    }
-
-    hadIdentity.current = true;
     void setCategories()
       .then(() => pushDevice(identity))
       .then(setDevice);
   }, [identity]);
 
-  useEffect(() => {
-    if (device === null) return;
+  const registration = useMemo(
+    (): DeviceRegistration | null =>
+      device === null || pushKey === null
+        ? null
+        : {
+            pushKey,
+            as: `${device.token}:${automatic}:${switchedOff}`,
+            send: (host, hostAddress) =>
+              registerPush(host, { ...device, pushKey }, hostAddress, {
+                automatic,
+                notifications: hostNotifications.get(host.hostId),
+              }),
+          },
+    [device, pushKey, automatic, switchedOff]
+  );
 
-    const sync = () => {
-      for (const { hostId, hostAddress } of linked) {
-        const host = hosts.find((h) => h.hostId === hostId);
-        const live = host?.live() ?? null;
-
-        if (host === undefined || live === null) continue;
-        const notifications = hostNotifications.get(hostId);
-        const key = `${live.epoch}:${automatic}:${notifications}`;
-
-        if (registered.current.get(hostId) === key) continue;
-        registered.current.set(hostId, key);
-        void registerPush(host, device, hostAddress, { automatic, notifications }).catch(() =>
-          registered.current.delete(hostId)
-        );
-      }
-    };
-
-    sync();
-    const unsubscribes = hosts.map((host) => host.subscribe(sync));
-
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  }, [device, hosts, linked, automatic, switchedOff]);
+  useHostRegistrations(hosts, linked, registration, pushKeys);
 };
 
 /**
@@ -204,6 +180,7 @@ export const usePush = (
   loaded: boolean
 ) => {
   useAnswers(loaded);
+  useKeyRotation(linked, loaded);
   useRegistrations(identity, linked);
 };
 
