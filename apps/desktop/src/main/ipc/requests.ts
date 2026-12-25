@@ -70,6 +70,7 @@ import { exposureHandlers } from "./exposure.ts";
 import { usageHandlers } from "./usage.ts";
 import { voiceHandlers } from "./voice.ts";
 import { asideHandlers } from "./aside.ts";
+import type { Favicons } from "../favicons/index.ts";
 import { browserHandlers } from "../browser/ipc.ts";
 import { simulatorHandlers } from "../simulator/ipc.ts";
 import type { Registry as Browsers } from "../browser/registry.ts";
@@ -143,6 +144,8 @@ export interface RequestContext extends CrashPromptsContext {
   readonly needsYou: (summary: NeedsYouSummary) => void;
   /** Agent Sessions' Browsers; absent where there are no windows (tests). */
   readonly browser?: Browsers;
+  /** Sites' icons for the sources pill (ADR 0169); absent where nothing may be asked (tests). */
+  readonly favicons?: Pick<Favicons, "get">;
   /** Whether Self-Traces are on (ADR 0095); off when absent. */
   readonly selfTracesEnabled?: () => boolean;
   /** This app's own Telemetry Reports (`main/telemetry`); absent in tests that don't need it. */
@@ -347,6 +350,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...exposureHandlers,
   ...voiceHandlers,
   ...asideHandlers,
+  "favicon.get": ({ host }) => Effect.promise(async () => (await ctx.favicons?.get(host)) ?? null),
   ...browserHandlers(ctx.browser),
   ...secretHandlers,
   ...dataHandlers,

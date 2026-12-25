@@ -99,6 +99,7 @@ import {
   whenHostRemoved,
 } from "./hostAddress/open.ts";
 import { openPrices } from "./prices.ts";
+import { openFavicons } from "./favicons/electron.ts";
 import { openSnapshotCache, type SnapshotCache } from "./snapshotCache.ts";
 import type { SessionPrefsPatch } from "../shared/contract.ts";
 import {
@@ -669,6 +670,7 @@ const start = async () => {
       settings: () => settings,
       cache,
       prices: openPrices(app.getPath("userData")),
+      favicons: openFavicons(app.getPath("userData"), env),
       setAppearance,
       publishSessionDefaults,
       clientSettings,

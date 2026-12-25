@@ -445,6 +445,7 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   "memory.forget": forwarded("memory.forget"),
   "voice.settings": forwarded("voice.settings"),
   "voice.setKey": forwarded("voice.setKey", "Daemon `voice.setKey` (Redacted)"),
+  "favicon.get": mainHidden("Main asks the site over pinned HTTPS; a browser can't (ADR 0169)"),
   "aside.ask": forwarded("aside.ask"),
   "aside.stop": forwarded("aside.stop"),
   "aside.clear": forwarded("aside.clear"),
