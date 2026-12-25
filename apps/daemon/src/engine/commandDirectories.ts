@@ -77,10 +77,10 @@ const BETWEEN: ReadonlyMap<string, string> = new Map([
 
 const CD_OPTIONS = /^-[LPe]+$/;
 
-const CLIMBS = /(?:^|\/)\.\.(?:\/|$)/;
+const CLIMBS = /(?:^|[/\\])\.\.(?:[/\\]|$)/;
 
 /** `a/../b`: whether `a` has to exist, and where its `..` leads, is up to the shell. */
-const DETOURS = /(?:^|\/)(?!\.{1,2}\/)[^/]+\/+(?:\.\/+)*\.\.(?:\/|$)/;
+const DETOURS = /(?:^|[/\\])(?!\.{1,2}[/\\])[^/\\]+[/\\]+(?:\.[/\\]+)*\.\.(?:[/\\]|$)/;
 
 /** The shell's own directory at a point of the text. */
 interface Place {

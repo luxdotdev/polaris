@@ -177,7 +177,7 @@ test("a pass in another directory is recorded with that directory and no tree", 
   const elsewhere = join(dir, "elsewhere");
   mkdirSync(elsewhere);
   const codes = codesOf();
-  const fields = { command: `cd ${elsewhere} && bun test` };
+  const fields = { command: `cd '${elsewhere}' && bun test` };
   await codes.seen(commandItem(cwd, fields));
   const { item } = await codes.completed(passedItem(cwd, fields));
 
@@ -194,7 +194,7 @@ test("a Lead's pass elsewhere names its directory while every Attempt runs on an
 
 test("a pass that started elsewhere and went on into a checkout isn't said to be elsewhere", async () => {
   const codes = codesOf();
-  const fields = { command: `bun lint && cd ${cwd} && bun test` };
+  const fields = { command: `bun lint && cd '${cwd}' && bun test` };
   await codes.seen(commandItem(dir, fields));
   const { item } = await codes.completed(passedItem(dir, fields));
 

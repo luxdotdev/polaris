@@ -68,7 +68,11 @@ const FORMS: ReadonlyArray<readonly [string, string, ReadonlyArray<string> | nul
   ["an expansion elsewhere", 'cd a && echo "$(date) ${X} $?"', ["a"]],
   ["an absolute cd in a branch", "if x; then cd /a; else cd /b; fi; bun test", ["", "/a", "/b"]],
   ["an absolute cd in a group", "{ cd /a && x; } | tail", ["", "/a"]],
+  ["a backslash double quotes keep", 'cd "/a\\b" && bun test', ["/a\\b"]],
   // Unknown.
+  ["a backslash double quotes take", 'cd "/a\\$b" && bun test', null],
+  ["a .. after a backslash", "cd 'a\\..' && bun test", null],
+  ["a cd another shell reads out of a backslash", 'sh -c "x; \\cd .."; bun test', null],
   ["popd", "pushd sub && popd && cd .. && bun test", null],
   ["a cd in the background", "cd sub & cd .. && bun test", null],
   ["a list in the background", "cd sub && x & cd .. && bun test", null],

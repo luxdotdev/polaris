@@ -35,6 +35,9 @@ const EXPANSION = /\$(?:\w+|[?!#@*$-]|\{[\w[\]@*#:%/.?+=-]*\}|\([^()"'`\\<#]*\)|
 
 const EXPANDS_FILES = /[*?[\]{}~]|^=/;
 
+/** A backslash double quotes keep as it is, as in a Windows path. */
+const KEPT_BACKSLASH = /\\(?![$`"\\\n])/y;
+
 const FILE_DESCRIPTOR = /^\d+$/;
 
 class Scanner {
@@ -96,7 +99,7 @@ class Scanner {
       word.text += piece.text;
       word.quoted ||= c !== "$";
       word.expands ||= piece.expands;
-      word.plain &&= !piece.expands;
+      word.plain &&= piece.plain;
     }
   }
 
@@ -105,7 +108,7 @@ class Scanner {
     if (c === "'") {
       const single = this.take(SINGLE);
 
-      return single === null ? null : { text: single.slice(1, -1), expands: false };
+      return single === null ? null : { text: single.slice(1, -1), expands: false, plain: true };
     }
 
     if (c === "$") {
@@ -114,33 +117,37 @@ class Scanner {
       // `$'…'` and `$"…"` are quotes of their own.
       return text === null || (text === "$" && /["']/.test(this.source.charAt(this.at)))
         ? null
-        : { text, expands: true };
+        : { text, expands: true, plain: false };
     }
 
     if (c === "`" || this.at + 1 >= this.source.length) return null;
     const escaped = this.source.charAt(this.at + 1);
     this.at += 2;
 
-    return { text: escaped === "\n" ? "" : escaped, expands: false };
+    return { text: escaped === "\n" ? "" : escaped, expands: false, plain: true };
   }
 
   private double() {
     let text = "";
     let expands = false;
+    let plain = true;
     this.at += 1;
 
     while (this.source.charAt(this.at) !== '"') {
-      const plain = this.take(IN_DOUBLE);
-      const piece = plain ?? this.take(EXPANSION) ?? this.escapedInDouble();
+      const literal = this.take(IN_DOUBLE);
+      const kept = literal ?? this.take(KEPT_BACKSLASH);
+      const piece = kept ?? this.take(EXPANSION) ?? this.escapedInDouble();
 
       if (piece === null) return null;
       text += piece;
-      expands ||= plain === null;
+      // `sh -c` reads a kept backslash again, so the word isn't settled for it.
+      expands ||= literal === null;
+      plain &&= kept !== null;
     }
 
     this.at += 1;
 
-    return { text, expands };
+    return { text, expands, plain };
   }
 
   private escapedInDouble() {

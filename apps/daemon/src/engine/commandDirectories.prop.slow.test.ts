@@ -30,7 +30,7 @@ beforeAll(() => {
 
   // Every relative step of the generators below exists from most places.
   for (const place of [cwd, join(root, "x"), root])
-    for (const path of ["a/b", "a/a", "b/a", "b/b", "my app/a"])
+    for (const path of ["a/b", "a/a", "b/a", "b/b", "my app/a", "my\\app/a"])
       mkdirSync(join(place, path), { recursive: true });
   symlinkSync(join(cwd, "a"), join(cwd, "link"));
   symlinkSync(cwd, join(cwd, "b", "top"));
@@ -84,6 +84,7 @@ const target = gen.constantFrom(
   "'my app'",
   "ROOT/x/wt",
   '"ROOT/x"',
+  '"my\\app"',
   "./a"
 );
 
