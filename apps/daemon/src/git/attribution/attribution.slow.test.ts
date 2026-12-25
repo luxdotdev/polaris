@@ -714,6 +714,30 @@ describe("a Teammate's Share of one session", () => {
     expect(other).toEqual({ files: [], more: spelled.length * 2 });
   });
 
+  it("so is one that names this folder through the symlink the session started below", async () => {
+    const checkout = await SharedCheckout.make(FILES);
+    open.push(checkout);
+    const dir = tempDir("polaris-link-");
+    dirs.push(dir);
+    const link = join(dir, "orchard");
+    symlinkSync(checkout.root, link);
+    const mine = await (await checkout.session("Pears", { cwd: join(link, "src") })).start();
+    const [tool, shell] = [await fromElsewhere(checkout), await fromElsewhere(checkout)];
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    tool.rootAs = link;
+    await tool.create("docs/tool.md", "secret plan\n");
+    await shell.blindCommand(() => checkout.write("docs/shell.md", "secret plan\n"), {
+      command: `cp plan.md ${link}/docs/shell.md`,
+    });
+    await mine.end();
+    await tool.end();
+    await shell.end();
+
+    const { files, other } = await read(mine);
+    expect(files).toEqual(["src/pears.ts"]);
+    expect(other).toEqual({ files: [], more: 2 });
+  });
+
   it("so is one whose command was seen to change nothing in its own repository", async () => {
     const { checkout, mine } = await alone();
     const away = await fromElsewhere(checkout);

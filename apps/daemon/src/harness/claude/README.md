@@ -55,6 +55,10 @@ Polaris leaves tool search to Claude Code. With `ENABLE_TOOL_SEARCH=false`, Opus
 
 A description ending ` (user)`/` (project)` gives the source (stripped); it is a Skill when `~/.claude/skills/<name>` (or `.claude/skills/<name>` from `cwd` up to the git root) exists, else a command. A `plugin:name` name or alias makes it a plugin's (`(plugin) ` prefix stripped); a command when the plugin's install path (`~/.claude/plugins/installed_plugins.json`) has `commands/<name>.md`. Anything else is a Skill: the user's or project's when its folder exists, else bundled (`built-in`). The table was checked against Claude Code 2.1.286 (`fixtures/supported-commands-2.1.286.json`); a newer built-in that isn't in it is offered as `text`.
 
+### Where a command starts (`commandStarts.ts`)
+
+The shell keeps a `cd` between Bash calls, so an item's `cwd` comes from the PreToolUse hook, not the session. The hook only reads: it resolves the directory before the call runs, emits the row again with it and answers `{}`. It may come before or after the call's `tool_use`; until it does, `realCwd` is null. In Terminal, the HTTP PreToolUse hook gives it, and a PostToolUse hook's `cwd`, which is where the shell went, is ignored (ADR 0011).
+
 ### Terminal handoff (`hooks.ts`)
 
 Sequential (`liveCoAttach = false`): the engine closes the session, then runs `terminalCommand` = `claude --resume <session id> [--permission-mode <mode>] [--settings <file>]` (flags checked against `claude --help` 2.1.283).
@@ -70,7 +74,7 @@ Engine wiring: with a hook receiver the driver offers `terminalFollow` (`receive
 ## Known gaps / TODO
 
 - Claude Code doesn't report Bash exit codes: a successful foreground result records exit 0; a failure `status: failed` with a null `exitCode` (so it can't back a Verified receipt), and an interrupted run, one with a `returnCodeInterpretation` (a non-zero exit Claude Code didn't count as an error) or one in the background null.
-- Claude Code drops a leading `cd <its current directory> &&` from the Bash input it reports (2.1.355), though the streamed input keeps it. The item's `command` is the reported one and `sentCommand` the streamed one (`sentCommands.ts`), so a worker's receipt matches the command it sent (ENG-1744).
+- Claude Code drops a leading `cd <its current directory> &&` from the Bash input it reports (2.1.355), though the streamed input keeps it. The item's `command` is the reported one and `sentCommand` the streamed one (`sentCommands.ts`), so a worker's receipt matches the command it sent (ENG-1744). Every row has it from the first, while the block may still be open, since a leading `cd` says where the command runs (ADR 0011).
 - Steer was verified against a real mid-Turn run (`apps/daemon/scripts/e2e-claude-steer.ts`, gated by `POLARIS_E2E_CLAUDE_STEER=1`, `haiku`): a Turn counting to 10 with one `sleep 1; echo N` Bash call per number was steered "stop at 5" after 2; Claude folded it in between tool calls, echoed 1–5, replied "I stopped at 5 as requested.", and the Polaris Turn ended once, `completed`, with no second Turn.
 - In Terminal, permission prompts are informational only; answering them from a Client would need a `PermissionRequest` hook that blocks the TUI, which we chose not to do.
 - A user setting `allowedHttpHookUrls` without a loopback entry, or `disableAllHooks`, silently disables follow-along.

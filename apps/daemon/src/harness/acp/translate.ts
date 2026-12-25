@@ -6,10 +6,12 @@
  */
 import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
 import { Option } from "effect";
+import { directoryFields, directoryFrom } from "../commandDirectory.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { agyGatewayItems, agyMcpItem } from "./agyItems.ts";
 import {
   type FxCommandOutput,
+  fxCollects,
   fxCommandResult,
   fxResultCommand,
   fxStillRuns,
@@ -119,6 +121,16 @@ const fxExitCode = (
   return exit_code;
 };
 
+/** Where the call was sent; null when that isn't known. Cursor CLI's input never says. */
+const sentTo = (fields: P.ToolCallFields, cwd: string, harness: AcpKind | undefined) => {
+  if (harness === "fx" && fxCollects(fields)) return null;
+  const given = P.givenDirectory(fields);
+
+  if (given === undefined) return harness === "cursor" ? null : cwd;
+
+  return given === null ? null : directoryFrom(cwd, given);
+};
+
 const commandItem = (
   fields: P.ToolCallFields,
   status: ToolItemStatus,
@@ -137,6 +149,11 @@ const commandItem = (
       ? (source.fxOutput?.(native.result) ?? null)
       : null;
 
+  const directory =
+    native !== null && native.backgroundTaskId !== null
+      ? { cwd: native.result.cwd }
+      : directoryFields(sentTo(fields, cwd, source.harness), cwd);
+
   const item = {
     id: fields.toolCallId,
     command:
@@ -144,7 +161,8 @@ const commandItem = (
       (fx ? fxResultCommand(fields) : null) ??
       P.shellCommand(fields) ??
       (fields.title || fields.name || "command"),
-    cwd: result?.cwd ?? cwd,
+    ...directory,
+    ...(result !== undefined && { cwd: result.cwd }),
     output: replay ?? contentText(fields.content),
     backgroundTaskId: native?.backgroundTaskId ?? null,
     exitCode: fx ? (native === null ? null : fxExitCode(native, replay)) : P.exitCode(fields),

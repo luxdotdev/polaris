@@ -301,9 +301,20 @@ const memoryTools = (
     let applied = false;
 
     const change: Effect.Effect<McpToolResult> = Effect.gen(function* () {
-      const mutation = yield* run(actor, input, key, guardFor()).pipe(
-        Effect.catch(refusedChange(ports, sessionId))
-      );
+      const attempt = (as: MemoryAgent) =>
+        run(as, input, key, guardFor()).pipe(Effect.catch(refusedChange(ports, sessionId)));
+
+      const first = yield* attempt({ ...actor, unfenced: true });
+
+      // The answer names a saved lesson: fence before the change applies, as a recall does (V-568).
+      const mutation =
+        first.kind === "fence-required"
+          ? yield* ports.eligibility
+              .recordExposure(sessionId)
+              .pipe(Effect.mapError(memoryRefusal), Effect.andThen(attempt(actor)))
+          : first;
+
+      if (mutation.kind === "fence-required") return yield* ineligible();
 
       const receipt =
         mutation.kind !== "approval-required"

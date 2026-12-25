@@ -25,15 +25,15 @@ import { memoryError } from "./errors.ts";
 import { readLesson, renderBrief, searchLessons, workspaceOf } from "./lessons.ts";
 import { applyApproved, create, forget, revise } from "./mutations.ts";
 import { type MutationStore, type StoreBudget, storeBudget } from "./quota.ts";
-import { approvalFingerprint } from "./requests.ts";
+import { approvalFingerprint, pruneRequests } from "./requests.ts";
 
 const lazyDatabase = (root: string) => {
   let database: Database | undefined;
 
   return {
-    get: (write: boolean) => {
+    get: (write: boolean, now: number) => {
       if (database === undefined && (write || existingLessonDatabase(root))) {
-        database = openLessonDatabase(root);
+        database = openLessonDatabase(root, now);
       }
 
       return database;
@@ -56,11 +56,13 @@ const checkedRevision = Schema.decodeUnknownSync(ReviseLessonInput);
 
 const checkedForget = Schema.decodeUnknownSync(ForgetLessonInput);
 
-const storageEffect = <A>(run: () => A): Effect.Effect<A, SharedMemoryError> =>
-  Effect.try({
-    try: run,
-    catch: (cause) => (cause instanceof SharedMemoryError ? cause : memoryError("storage")),
-  });
+const storageEffect = <A>(run: (now: number) => A): Effect.Effect<A, SharedMemoryError> =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.try({
+      try: () => run(now),
+      catch: (cause) => (cause instanceof SharedMemoryError ? cause : memoryError("storage")),
+    })
+  );
 
 const nowIso = Clock.currentTimeMillis.pipe(Effect.map((now) => new Date(now).toISOString()));
 
@@ -78,10 +80,10 @@ export const sharedMemoryLayer = (root: string, limits?: Partial<StoreBudget>) =
       const fingerprint = approvalFingerprint();
 
       const search = Effect.fnUntraced(function* (reader: MemoryReader, input: LessonSearchInput) {
-        return yield* storageEffect(() => {
+        return yield* storageEffect((now) => {
           const checked = checkedSearch(input);
           const limit = checked.limit ?? SHARED_MEMORY_LIMITS.defaultResults;
-          const db = database.get(false);
+          const db = database.get(false, now);
           const rows = db ? searchLessons(db, workspaceOf(reader), checked.query, limit + 1) : [];
 
           return { lessons: rows.slice(0, limit), truncated: rows.length > limit };
@@ -89,8 +91,8 @@ export const sharedMemoryLayer = (root: string, limits?: Partial<StoreBudget>) =
       });
 
       const read = Effect.fnUntraced(function* (reader: MemoryReader, { id }: LessonIdInput) {
-        return yield* storageEffect(() => {
-          const db = database.get(false);
+        return yield* storageEffect((now) => {
+          const db = database.get(false, now);
           const lesson = db ? readLesson(db, id, reader) : null;
 
           if (lesson === null) throw memoryError("not-found");
@@ -100,8 +102,8 @@ export const sharedMemoryLayer = (root: string, limits?: Partial<StoreBudget>) =
       });
 
       const brief = Effect.fnUntraced(function* (reader: MemoryReader) {
-        return yield* storageEffect(() => {
-          const db = database.get(false);
+        return yield* storageEffect((now) => {
+          const db = database.get(false, now);
 
           return db ? renderBrief(db, workspaceOf(reader)) : { markdown: "" };
         });
@@ -109,16 +111,18 @@ export const sharedMemoryLayer = (root: string, limits?: Partial<StoreBudget>) =
 
       const write = <A>(guard: MemoryWriteGuard, operation: (store: MutationStore) => A) =>
         guard((verify) =>
-          storageEffect(() => {
-            const db = database.get(true);
+          storageEffect((now) => {
+            const db = database.get(true, now);
 
             if (!db) throw memoryError("storage");
+            const store = { db, budget, now };
+            db.transaction(pruneRequests).immediate(store);
 
             return db
               .transaction(() => {
                 verify();
 
-                return operation({ db, budget });
+                return operation(store);
               })
               .immediate();
           })

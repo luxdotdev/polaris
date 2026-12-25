@@ -46,6 +46,10 @@ export type FxCommandResult = typeof Result.Type;
 
 export type FxCommandOutput = (result: FxCommandResult) => string | null;
 
+/** Whether a shell call waits for a process an earlier one launched: its input names no directory. */
+export const fxCollects = (fields: ToolCallFields) =>
+  Option.exists(decodeAction(fields.rawInput), ({ action }) => action === "interact");
+
 /** fx reports the original command on the shell call that collects the process's result. */
 export const fxCommandResult = (fields: ToolCallFields) => {
   if (fields.name !== "shell") return null;

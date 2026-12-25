@@ -6,18 +6,18 @@ Classification of every request method and subscription kind in `apps/desktop/sr
 
 | Surface | Total | Daemon-forwarded (enabled) | Daemon-forwarded (hidden v1) | Computed in main (browser-local) | Computed in main (hidden / unsupported) |
 |---|---:|---:|---:|---:|---:|
-| Requests (`RequestInputs`) | 338 | 36 | 140 | 20 | 142 |
+| Requests (`RequestInputs`) | 340 | 38 | 140 | 20 | 142 |
 | Subscriptions (`SubscriptionInputs`) | 51 | 6 | 28 | 1 | 16 |
 | Optional `PolarisApi.languages` requests | 44 | 0 | 44 | 0 | 0 |
 | Optional `PolarisApi.languages` subscriptions | 5 | 0 | 5 | 0 | 0 |
 
-Totals across `RequestInputs` + `SubscriptionInputs`: **389** entries (**210** Daemon-forwarded: 42 active over Relay, 168 hidden in Web App v1; **179** computed in main: 21 browser-local, 158 hidden/unsupported).
+Totals across `RequestInputs` + `SubscriptionInputs`: **391** entries (**212** Daemon-forwarded: 44 active over Relay, 168 hidden in Web App v1; **179** computed in main: 21 browser-local, 158 hidden/unsupported).
 
 The Web App connects as a Linked Device (ADR 0148). `localHostRpcs` hides methods whose underlying RPCs are local-only in `DEVICE_RPCS`. The Daemon still checks each command in `dispatch` and each action in `constellation.set_state`. A Host may support fewer methods.
 
 Visualizations (ADR 0101) need a frame document on its own origin with its own CSP, which only the Desktop App's main process serves. Under the Web App's policy (ADR 0149: script and style pinned to the entry) a sandboxed `srcdoc` frame inherits that policy and its scripts never run, so the Web App turns `visualizationFrames` off: each Visualization card keeps its title and says it is in the Desktop App, and no frame is mounted. The parent policy is not relaxed.
 
-## Requests (`RequestInputs`, 338)
+## Requests (`RequestInputs`, 340)
 
 | Method | Desktop main | Web App v1 | Notes |
 |---|---|---|---|
@@ -341,8 +341,10 @@ Visualizations (ADR 0101) need a frame document on its own origin with its own C
 | `updates.setChannel` | Computed in main | Hidden (`updates`) | Main Electron Stable/Nightly channel |
 | `updates.showInFinder` | Computed in main | Hidden (`updates`) | Main Finder/Explorer reveal of downloaded app |
 | `usage.codexbar` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (usage.codexbar) |
+| `usage.planLimitTools` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.get` (usage.planLimitTools) |
 | `usage.query` | Daemon-forwarded | Hidden (`localHostRpcs`) | Daemon `usage.query` (reported cost; estimates empty without main prices) |
 | `usage.setCodexbar` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (usage.codexbar) |
+| `usage.setPlanLimitTools` | Daemon-forwarded | Forwarded over Relay | Daemon `settings.set` (usage.planLimitTools) |
 | `userAccess.allow` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.allow` (Web App never holds User access per ADR 0148) |
 | `userAccess.deny` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.deny` (Web App never holds User access per ADR 0148) |
 | `userAccess.revoke` | Daemon-forwarded | Hidden (`accounts`) | Daemon `userAccess.revoke` (Web App never holds User access per ADR 0148) |

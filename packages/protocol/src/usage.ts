@@ -9,6 +9,7 @@ import { Timestamp } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { SessionId } from "./ids.ts";
 import { addedNullable, ModelId } from "./models.ts";
+import { setting } from "./settings.ts";
 
 /** Tokens, normalized across Harnesses: the four kinds a price list prices apart. */
 export class TokenCounts extends Schema.Class<TokenCounts>("TokenCounts")({
@@ -91,6 +92,19 @@ export class UsageReport extends Schema.Class<UsageReport>("UsageReport")({
 /** Unset uses CodexBar if found; only an explicit false disables it. */
 export const codexBarEnabled = (found: boolean, setting: boolean | null | undefined): boolean =>
   found && setting !== false;
+
+/** The Host has `usage.planLimitTools`; an older Daemon always asks the tools it finds. */
+export const PLAN_LIMIT_TOOLS_CAPABILITY = "usage.plan-limit-tools";
+
+export const PLAN_LIMIT_TOOLS_KEY = "usage.planLimitTools";
+
+/** The tools run with the user's own sign-ins, so an agent can't turn them back on (V-29). */
+export const PlanLimitToolsSetting = setting(Schema.Boolean, {
+  description:
+    "Run providers' own tools on this host, such as agy and CodexBar, to check plan limits. Off, none of them runs for limits.",
+  default: true,
+  userOnly: true,
+});
 
 /**
  * A Plan Limit's window as the Harness reports it: `five-hour` and `weekly`

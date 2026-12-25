@@ -59,7 +59,14 @@ export const SETTING_TITLES: Titles = {
     "Workers at once",
     "Permissions",
   ],
-  usage: ["Plan limits", "Tokens", "By constellation", "By host", "Read limits from CodexBar"],
+  usage: [
+    "Plan limits",
+    "Tokens",
+    "By constellation",
+    "By host",
+    "Check plan limits",
+    "Read limits from CodexBar",
+  ],
   hosts: [
     "Capacity",
     "Workers at once",

@@ -1,31 +1,16 @@
 /**
- * Settings → Usage (DESIGN.md, SR-05): Plan limits (every provider, per account; the CodexBar
- * switch on Hosts where it is found) and Tokens over 7 / 30 / 90 days as in 0.5.0
+ * Settings → Usage (DESIGN.md, SR-05): Plan limits (every provider, per account; its Checks
+ * menu in `PlanLimitTools.tsx`) and Tokens over 7 / 30 / 90 days as in 0.5.0
  * (`UsageTokens.tsx`), then By host (`UsageByHost.tsx`) and By constellation
  * (`UsageByConstellation.tsx`). With two Hosts or more, the scope pill narrows it all to one Host.
  */
-import {
-  cn,
-  Dither,
-  hueVar,
-  InstrumentCard,
-  SettingsCard,
-  SettingsPage,
-  SettingsToggleRow,
-  SettingsWell,
-  Tile,
-} from "@polaris/ui";
-import { Match } from "effect";
-import { useMemo, useState } from "react";
+import { cn, Dither, hueVar, InstrumentCard, SettingsPage, Tile } from "@polaris/ui";
+import { type ReactNode, useMemo, useState } from "react";
+import { useApp } from "../../../shell/hooks.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { useRunningHarnesses } from "../../harness/index.ts";
-import {
-  byHost,
-  chosenHost,
-  type CodexBarError,
-  type CodexBarSwitch,
-  scopeOf,
-} from "../model/byHost.ts";
+import { byHost, chosenHost, scopeOf } from "../model/byHost.ts";
+import { checksOffLine, toolsOn } from "../model/planLimitTools.ts";
 import {
   type LimitRow,
   type LimitWindow,
@@ -36,6 +21,8 @@ import {
 } from "../model/planLimits.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { pricedEstimate, type RangeDays, usageSummary } from "../model/usage.ts";
+import { usePlanLimitTools } from "../planLimitTools.ts";
+import { PlanLimitChecks } from "./PlanLimitTools.tsx";
 import { UsageByConstellation } from "./UsageByConstellation.tsx";
 import { HostFilter, UsageByHost, useHostLabels } from "./UsageByHost.tsx";
 import { CARD_CAPTION, TokensCard } from "./UsageTokens.tsx";
@@ -161,108 +148,89 @@ const LimitRowView = ({ row }: { readonly row: LimitRow }) => (
 /** OpenCode reports a limit only when a provider refuses work, so its absence needs saying (Paper S2). */
 const OPENCODE_ASIDE = "OpenCode reports a limit only once you reach it";
 
+const LimitRows = ({ rows }: { readonly rows: ReadonlyArray<LimitRow> }) => {
+  const scrolls = providerCount(rows) > VISIBLE_PROVIDERS;
+
+  return (
+    <div
+      className={cn(
+        "divide-hairline flex flex-col divide-y",
+        scrolls && "max-h-[520px] overflow-y-auto overscroll-contain"
+      )}
+      data-testid="plan-limit-rows"
+      data-scrolls={scrolls}
+      role={scrolls ? "region" : undefined}
+      aria-label={scrolls ? "Plan limits by provider" : undefined}
+    >
+      {rows.map((row) => (
+        <LimitRowView key={row.key} row={row} />
+      ))}
+    </div>
+  );
+};
+
+const HARNESS_REPORTS = "A harness reports its limits as it runs";
+
+/** The card with no limits to show: what is so, then what changes it. */
+const NoLimits = ({ title, detail }: { readonly title: string; readonly detail?: string }) => (
+  <div className="px-panel flex flex-col gap-0.5 py-5 text-center" data-testid="plan-limits-none">
+    <span className="text-body text-text-default">{title}</span>
+    {detail === undefined ? null : <span className={CARD_CAPTION}>{detail}</span>}
+  </div>
+);
+
 const PlanLimits = ({
   rows,
   harnesses,
   heard,
+  off,
+  checks,
 }: {
   readonly rows: ReadonlyArray<LimitRow>;
   /** A Host in the scope was heard from, for any range: an empty list then means none. */
   readonly heard: boolean;
+  /** Says which Hosts have their checks off; null when none does. */
+  readonly off: string | null;
   /** Harnesses with Usage in the range. */
   readonly harnesses: ReadonlyArray<string>;
+  /** The Checks menu, there whatever the body says. */
+  readonly checks: ReactNode;
 }) => {
   const quietOpenCode =
     harnesses.includes("opencode") && !rows.some((r) => r.provider === "opencode");
 
-  const scrolls = providerCount(rows) > VISIBLE_PROVIDERS;
-
-  const body = planLimitsBodyOf(heard, rows.length);
-
-  if (PlanLimitsBody.$is("Reading")(body)) return null;
-
-  if (PlanLimitsBody.$is("Empty")(body)) {
-    return (
-      <p className={CARD_CAPTION}>
-        No plan limits reported yet. A harness reports its limits as it runs.
-      </p>
-    );
-  }
+  const body = planLimitsBodyOf(heard, rows.length, off !== null);
+  const limits = PlanLimitsBody.$is("Limits")(body);
 
   return (
     <InstrumentCard
       aria-label="Plan limits"
       className="w-full"
-      header={{
-        title: "Plan limits",
-        control: <span className={CARD_CAPTION}>What's left in each window, counting down</span>,
-      }}
+      header={{ title: "Plan limits", control: checks }}
       wells={[
-        <div
-          key="rows"
-          className={cn(
-            "divide-hairline flex flex-col divide-y",
-            scrolls && "max-h-[520px] overflow-y-auto overscroll-contain"
-          )}
-          data-testid="plan-limit-rows"
-          data-scrolls={scrolls}
-          role={scrolls ? "region" : undefined}
-          aria-label={scrolls ? "Plan limits by provider" : undefined}
-        >
-          {rows.map((row) => (
-            <LimitRowView key={row.key} row={row} />
-          ))}
-        </div>,
+        PlanLimitsBody.$match(body, {
+          Reading: () => <NoLimits key="reading" title="Reading plan limits…" />,
+          Empty: () => (
+            <NoLimits key="empty" title="No plan limits reported yet" detail={HARNESS_REPORTS} />
+          ),
+          Off: () => <NoLimits key="off" title={off ?? ""} detail={HARNESS_REPORTS} />,
+          Limits: () => <LimitRows key="rows" rows={rows} />,
+        }),
       ]}
       footer={
-        quietOpenCode
-          ? { status: null, action: <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> }
+        limits && (quietOpenCode || off !== null)
+          ? {
+              status:
+                off === null ? null : (
+                  <span className={CARD_CAPTION} data-testid="plan-limits-off">
+                    {off}
+                  </span>
+                ),
+              action: quietOpenCode ? <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> : null,
+            }
           : undefined
       }
     />
-  );
-};
-
-const codexBarErrorText = (error: CodexBarError, host: string) =>
-  Match.value(error).pipe(
-    Match.discriminator("kind")("read", () => `Couldn't read this setting from ${host}`),
-    Match.discriminator("kind")("write", ({ message }) => `Couldn't save on ${host}: ${message}`),
-    Match.exhaustive
-  );
-
-/** On unless the user turned it off; the Host keeps no value until then (ADR 0128). */
-const CodexBarCard = ({
-  switches,
-  onChange,
-}: {
-  readonly switches: ReadonlyArray<CodexBarSwitch>;
-  readonly onChange: (hostKey: string, enabled: boolean) => void;
-}) => {
-  const labelOf = useHostLabels();
-
-  if (switches.length === 0) return null;
-
-  return (
-    <SettingsCard title="CodexBar" data-testid="usage-codexbar">
-      <SettingsWell>
-        {switches.map((s) => (
-          <SettingsToggleRow
-            key={s.key}
-            title="Read limits from CodexBar"
-            caption={
-              s.error === null ? (
-                `Plan limits for every provider CodexBar tracks on ${labelOf(s.key).label}`
-              ) : (
-                <span role="alert">{codexBarErrorText(s.error, labelOf(s.key).label)}</span>
-              )
-            }
-            checked={s.checked}
-            disabled={s.disabled}
-            onCheckedChange={(on) => onChange(s.key, on)}
-          />
-        ))}
-      </SettingsWell>
-    </SettingsCard>
   );
 };
 
@@ -289,6 +257,18 @@ export const UsagePage = () => {
 
   const several = data.hosts.length > 1;
   const labelOf = useHostLabels();
+  const appHosts = useApp((s) => s.hosts);
+
+  const tools = usePlanLimitTools(
+    useMemo(() => {
+      const shown = new Set(data.hosts.map((h) => h.key));
+
+      return appHosts.filter((h) => shown.has(h.key));
+    }, [appHosts, data.hosts])
+  );
+
+  const scopeTools = Object.entries(tools).filter(([key]) => scopeKeys.includes(key));
+  const checksOff = scopeTools.flatMap(([key, row]) => (toolsOn(row) ? [] : [key]));
 
   const limitHosts = scope.limitHosts.map((h) => ({ ...h, label: labelOf(h.key).label }));
 
@@ -317,11 +297,15 @@ export const UsagePage = () => {
           <PlanLimits
             rows={limitRows(limitHosts, now, running)}
             harnesses={summary.harnesses}
+            off={checksOffLine(checksOff.map((key) => labelOf(key).label))}
             heard={scopeKeys.some((key) => data.heard[key] === true)}
-          />
-          <CodexBarCard
-            switches={data.codexbar.filter((s) => chosen === null || s.key === chosen)}
-            onChange={data.setCodexbar}
+            checks={
+              <PlanLimitChecks
+                rows={scopeTools}
+                codexbar={data.codexbar}
+                onCodexbar={data.setCodexbar}
+              />
+            }
           />
           <TokensCard
             query={query}

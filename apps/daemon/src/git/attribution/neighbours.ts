@@ -156,12 +156,25 @@ export const spellingOn = (root: string) => {
   };
 };
 
-/** How a command may write the checkout of a session at `cwd`: its root, or `cwd` as it was given. */
+/** The highest folder of `cwd`, as it was given, that is in the checkout: its root, mostly. */
+const givenRoot = (root: string, cwd: string): string => {
+  let highest = cwd;
+
+  for (let at = cwd; dirname(at) !== at; at = dirname(at))
+    if (isWithin(root, resolvedPath(at))) highest = at;
+
+  return highest;
+};
+
+/**
+ * How a command may write the checkout of a session at `cwd`: its root, also through the symlink
+ * `cwd` was given with, or `cwd` itself.
+ */
 export const rootNames = (root: string, cwd: string): ReadonlyArray<string> => {
   // A checkout's root is a real path, and the home folder may be a symlink to one.
   const homes = [...new Set([homedir(), resolvedPath(homedir())])];
 
-  const names = [...new Set([root, cwd])].flatMap((path) => {
+  const names = [...new Set([root, givenRoot(root, cwd), cwd])].flatMap((path) => {
     const home = homes.find((folder) => path !== folder && isWithin(folder, path));
 
     return home === undefined

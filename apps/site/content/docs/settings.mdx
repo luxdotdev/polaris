@@ -63,7 +63,18 @@ If <Ui>Quiet my phone while I'm at this computer</Ui> is on, your hosts hold the
 | --- | --- |
 | Harnesses | The harnesses on each host, whether each one is ready, and its default model, effort and permissions. Each harness keeps its own sign-in. Polaris never reads your keys or tokens. |
 | Constellations | What the workers of a lead start with when the lead does not say: the harness, the model, how many workers run at the same time, and their permissions. See [Constellations](/docs/constellations). |
-| Usage | The tokens that every harness used on every host, read from the harness's own logs. The cost is an estimate, unless the harness reports the cost itself. |
+| Usage | The tokens that every harness used on every host, read from the harness's own logs. The cost is an estimate, unless the harness reports the cost itself. The page also shows what is left of your plan limits, and turns off the checks for them. See [Plan limits](#plan-limits). |
+
+### Plan limits
+
+Settings → Usage shows what is left in each window of your plans, such as the 5-hour and the weekly window. The numbers come from two places:
+
+- **The harness.** Most harnesses report their limits as they run a turn.
+- **Tools you installed.** While you have Polaris open, each host runs `agy usage --json` every five minutes if you have used the Antigravity CLI there. It does the same with CodexBar, if CodexBar is installed. These tools contact the provider with their own sign-in. Polaris never reads your keys or tokens.
+
+To stop a host from running these tools, select <Ui>Checks</Ui> on the Plan limits card and turn off that host under <Ui>Check plan limits</Ui>. It takes effect immediately, and a check that is already running stops. The limits that the tools reported go away, and the page says that the checks are off. The limits that a harness reports as it runs still show, and so does the token usage, because Polaris counts it from the logs.
+
+The switch is on by default, and an agent can't change it. To stop only CodexBar, turn off <Ui>Read limits from CodexBar</Ui> in the same menu.
 
 ## Machines settings
 

@@ -223,7 +223,7 @@ export const pinCredential = (text: string, start: number): Range | undefined =>
 };
 
 // `token is x`, `password -> x`, `token: is x`, `secret (x)`, `passwd [x]` and a value on the next line.
-const spacedGap =
+export const spacedGap =
   /[^\S\r\n]{0,64}(?:(?:is(?=[\s:]):?|[-=]>|→|：)[^\S\r\n]{0,64}|\r?\n[^\S\r\n]{0,64}(?=[\w"'`-]{12,258}[^\S\r\n]{0,16}(?:[\r\n]|$)))?[(<[]?/y;
 
 // Whole words and a short version, as in `tokenizerV2Fast`.

@@ -1,5 +1,5 @@
 ---
-status: proposed (ENG-1806)
+status: proposed (ENG-1806, ENG-1835)
 ---
 
 # The redactor's rules promise a form, not every secret
@@ -19,13 +19,26 @@ then, so without a written scope every such case looked like an open flaw.
 
 **The redactor hides a credential that the text itself identifies**, by one of these:
 
-- **a name**: a key, flag, header, column, element or call that names a credential, with its value;
+- **a name**: a key, flag, header, column, element or call that names a credential, with its value. In
+  a URL's path the `=` may be percent-encoded up to nine times, as in `/token%253Dx/`;
 - **a vendor's shape**: a documented prefix and a body of the vendor's length or, for a prefix that
   could start an ordinary name, a body with digits and both cases;
 - **a grammar**: a login in a URL or before a host, or an argument whose place makes it a password
-  (`htpasswd -b`, `rclone config`, `net use`, Redis's `AUTH`, netrc);
-- **a random-looking word right after a credential's name**: at least 12 characters with digits and
-  both cases.
+  (`htpasswd -b`, `rclone config`, `net use`, Redis's `AUTH`, netrc). In quotes, an Oracle login's
+  password goes on to the last `@` before its service, blanks included;
+- **a random-looking word right after a credential's name**: 12 to 256 letters, digits, `-` and `_`,
+  with a digit and both cases, alone or in quotes or brackets. Between the two stands a blank, `is`,
+  an arrow or a line break. The name is any that hides its value before `=` (`refresh_token`,
+  `db_password`, `clientSecret`, `ENV GITHUB_TOKEN`), but for those listed below.
+
+A login without a scheme, `name:password@host`, is one of these when:
+
+- a port or a path follows the host, or a command that connects stands before it, also when the host is
+  an IPv6 address in brackets, with or without a zone (`[fe80::1%en0]`); or
+- the password has at least 6 characters, with a letter and a digit or one of `!$%^&*~+`, and the host
+  is a name, an IPv4 address or an IPv6 address in brackets; or
+- the password has at least 6 digits or those symbols and no letter, and the host is an address or a
+  name with a dot in it.
 
 A form in this list that is left visible is a bug. It is fixed with a test that fails without the
 rule. The redactor stays linear in the text, and fails closed (ADR 0094).
@@ -38,9 +51,22 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
 - **`key` and `code` alone** name a map's key, a partition or an exit status. They are credentials in
   a URL's query, a form body or beside an OAuth grant, and with a qualifier (`api key`).
 - **A word of letters only after a name and a blank**, as in `password reset`, is prose. In a whole
-  netrc entry, or after `:` or `=`, it is hidden.
+  netrc entry, or after `:` or `=`, it is hidden. A word in one case, without a digit, of under
+  12 characters, or of hexadecimal digits only (a commit, a UUID, a digest) stays too.
+- **Some names before a blank** name something else there, and need a `:` or `=`: `session` and names
+  that end with it (a record's id), `pass` (a test's result), `auth` (a module), names that end in
+  `.key`, `.token`, `.secret`, `.cookie` or `.credential` (files), a name after a `/` (a path) or a `$`
+  (a variable's use), and a name of over 128 characters.
+- **Whole words around one short number** after a compound name, as in `clientSecret
+  OAuth2ClientProvider`, are a type or a variable. About one random value in 100 of 12 characters, and
+  one in 2,000 of 21, reads like that too.
 - **`name:word@host`** with a word of letters only, or a label that names an address, a package or a
   record, reads as that. With a port, a path or a command that connects, it is a login.
+- **A short password before a bare host** reads as a time, a port or a version: `10:30@`,
+  `host:8080@2x`, `bob:123@db.internal`. So do digits before a host without a dot (`job:202412@main`)
+  and after a label that names a number (`ts:`, `pid:`, `build:`).
+- **An HTML entity for the `=` in a URL's path** (`/token&#61;x`) ends the path, as its `#` does. In a
+  query it is read.
 - **Digits and a slash after a host** are a port and a path, as the URL standard reads them. Database,
   broker and mail URLs name no path with an `@`, so there they are a login, which ends at the last `@` before a `?` or `#`.
 - **A vendor's prefix with another body**, or with a file's extension after it, is a name.

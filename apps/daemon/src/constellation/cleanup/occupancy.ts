@@ -20,9 +20,11 @@ export interface Occupancy {
 
 /** How a cleanup learns who is in a worktree, and keeps others out while it removes one. */
 export interface OccupancySource {
-  /** Read afresh at each use. */
+  /** The model afresh at each use; a path that was missing earlier in the run stays so (V-7). */
   readonly read: Effect.Effect<Occupancy, ConstellationTransferError>;
-  /** Runs `removal` while nothing can start in `worktree` (V-6); a `read` in it is the last word. */
+  /** As `read`, looking again for every missing path: the last word before a removal. */
+  readonly readLast: Effect.Effect<Occupancy, ConstellationTransferError>;
+  /** Runs `removal` while nothing can start in `worktree` (V-6), with a `readLast` in it. */
   readonly whileRemoving: <A, E, R>(
     worktree: string,
     removal: Effect.Effect<A, E, R>
@@ -31,23 +33,33 @@ export interface OccupancySource {
 
 const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review"]);
 
-/** Resolves paths for one cleanup run, each existing one once (V-7). */
+/**
+ * Resolves paths for one cleanup run (V-7). An existing path is looked up once; a missing one once
+ * until `lookAgain`, which the last read before a removal calls, since a session may have made it.
+ */
 export const pathResolver = () => {
-  const known = new Map<string, string>();
+  const existing = new Map<string, string>();
+  const missing = new Map<string, string>();
 
-  return (path: string) => {
-    const cached = known.get(path);
+  return {
+    real: (path: string) => {
+      const cached = existing.get(path) ?? missing.get(path);
 
-    if (cached !== undefined) return cached;
+      if (cached !== undefined) return cached;
 
-    try {
-      const real = realpathSync.native(path);
-      known.set(path, real);
+      try {
+        const real = realpathSync.native(path);
+        existing.set(path, real);
 
-      return real;
-    } catch {
-      return resolve(path);
-    }
+        return real;
+      } catch {
+        const absolute = resolve(path);
+        missing.set(path, absolute);
+
+        return absolute;
+      }
+    },
+    lookAgain: () => missing.clear(),
   };
 };
 
@@ -92,7 +104,7 @@ export const occupancyOf = (
   hostId: HostId,
   graph: Constellation,
   mirrors: ReadonlyArray<Constellation> = [],
-  real: (path: string) => string = pathResolver()
+  real: (path: string) => string = pathResolver().real
 ): Occupancy => {
   const sessionState = (id: SessionId) => stateOf(snapshotOf(model.sessions.get(id)));
 

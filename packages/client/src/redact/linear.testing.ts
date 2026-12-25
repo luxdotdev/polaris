@@ -227,6 +227,26 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("database URLs with several at signs", repeated("postgres://b:1/a@@b@,")),
   linearCase("seed keys", repeated("seed=a1B2c3D4e5F6g=")),
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
+  // ENG-1835: the rules of round9.prop.test.ts.
+  linearCase("encoded pairs in one path segment", (n) => `https://x/${repeated("a%3D")(n)}`),
+  linearCase("encoded credentials in a path", (n) => `https://x/${repeated("token%253Da1/")(n)}`),
+  linearCase("keys without a value in a path", (n) => `https://x/${repeated("token=:")(n)}`),
+  linearCase("percent layers in a path", (n) => `https://x/${repeated("%25")(n)}`),
+  linearCase("quoted Oracle logins", repeated("sqlplus 'a/b c@d' ")),
+  linearCase("quoted Oracle logins that never close", repeated("sqlplus 'a/b sqlplus \"a/b ")),
+  linearCase("escaped Oracle quotes that never close", repeated('sqlplus \\"a/ rman \\\\\\"a/ ')),
+  linearCase("Oracle logins before many at signs", (n) => `sqlplus 'a/${"@ ".repeat(n / 2)}`),
+  linearCase("digits before an address", repeated("bob:123456@10.0.0.")),
+  linearCase("long digits before a host", repeated(`bob:${"1".repeat(250)}@`)),
+  linearCase("logins before an IPv6 host", repeated("bob:x@[::1]:1 ")),
+  linearCase("logins before a bracket that never closes", repeated("bob:x@[::1")),
+  linearCase("logins after a command before an open bracket", repeated("ssh bob:x@[fe80::1%a ")),
+  linearCase("one long open bracket after a login", (n) => `ssh bob:x@[${repeated("a:")(n)}`),
+  linearCase("names before a word that may be random", repeated("access_token a1b2c3d4e5f6 ")),
+  linearCase("names before a random word", repeated("access_token Zx9Qk7Lm2Vp4 ")),
+  linearCase("long names before a blank", repeated(`${"a_".repeat(64)} `)),
+  linearCase("blanks after a name", (n) => `access_token${" ".repeat(n)}a1`),
+  linearCase("long words after a name", repeated(`access_token ${"a-".repeat(127)}\n`)),
 ];
 
 const shellUnits: ReadonlyArray<string> = [

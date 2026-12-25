@@ -42,9 +42,18 @@ const INFORMATION = new Map(
 const SYSTEM = new Set(["information_schema", "performance_schema", "mysql", "sys"]);
 
 /** MySQL folds `İ` to `i` where JavaScript keeps its dot, so `İnformation_schema` names the catalog. */
-const foldSchema = (schema: string) => schema.toLowerCase().replaceAll("i\u0307", "i");
+export const foldMysql = (name: string) => name.toLowerCase().replaceAll("i\u0307", "i");
 
-export const mysqlSystemSchema = (schema: string) => SYSTEM.has(foldSchema(schema));
+export const mysqlSystemSchema = (schema: string) => SYSTEM.has(foldMysql(schema));
+
+/** `8.0.46-0ubuntu1` as 80046, to compare. */
+export const mysqlVersion = (text: string) => {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(text);
+
+  return parts === null
+    ? undefined
+    : Number(parts[1]) * 10_000 + Number(parts[2]) * 100 + Number(parts[3]);
+};
 
 export function mysqlCatalogColumns(schema: string, table: string) {
   const name = table.toLowerCase();

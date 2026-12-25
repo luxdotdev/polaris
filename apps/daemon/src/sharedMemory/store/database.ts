@@ -62,6 +62,15 @@ const addRequestWorkspace = `
   PRAGMA user_version = 3;
 `;
 
+/** When each row was saved, so it can go once no retry is due, and the Agent Session that asked, as a digest. */
+const addRequestAge = `
+  ALTER TABLE requests ADD COLUMN saved_at INTEGER;
+  ALTER TABLE requests ADD COLUMN session TEXT;
+  CREATE INDEX requests_saved_at ON requests(saved_at);
+  CREATE INDEX requests_session ON requests(session) WHERE session IS NOT NULL;
+  PRAGMA user_version = 4;
+`;
+
 const privateDirectory = (directory: string) => {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
@@ -106,10 +115,14 @@ const verifyIndex = (db: Database) => {
   db.exec("INSERT INTO lesson_fts(lesson_fts, rank) VALUES ('secure-delete', 1)");
 };
 
+/** Rows from before v4 have no time: their 24 hours start as the store opens, whatever writes follow. */
+const startWindows = (db: Database, now: number) =>
+  db.query("UPDATE requests SET saved_at = ? WHERE saved_at IS NULL").run(now);
+
 const migrate = (db: Database) => {
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
 
-  if (version === undefined || version > 3) throw new Error("Unsupported lesson store version");
+  if (version === undefined || version > 4) throw new Error("Unsupported lesson store version");
 
   if (version === 0) db.exec(schema);
 
@@ -117,10 +130,12 @@ const migrate = (db: Database) => {
 
   if (version < 3) db.exec(addRequestWorkspace);
 
+  if (version < 4) db.exec(addRequestAge);
+
   verifyIndex(db);
 };
 
-export const openLessonDatabase = (root: string): Database => {
+export const openLessonDatabase = (root: string, now: number): Database => {
   const path = lessonStorePath(root);
   privateDirectory(lessonStoreDirectory(root));
   privateFile(path);
@@ -128,7 +143,10 @@ export const openLessonDatabase = (root: string): Database => {
 
   try {
     db.exec("PRAGMA busy_timeout = 50; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY;");
-    db.transaction(() => migrate(db)).immediate();
+    db.transaction(() => {
+      migrate(db);
+      startWindows(db, now);
+    }).immediate();
 
     return db;
   } catch (cause) {

@@ -358,6 +358,7 @@ test("a Turn that starts after the last check waits until the worktree is gone (
         [{ attempt, prepared: prepared(repo, tree, BRANCH) }],
         {
           read,
+          readLast: read,
           whileRemoving: (path, removal) =>
             store.whileRemoving(path, removal).pipe(Effect.catchTag("ServiceError", Effect.die)),
         },
@@ -526,4 +527,56 @@ test("one cleanup resolves each session's directory once, and an archived one's 
   } finally {
     resolved.mockRestore();
   }
+});
+
+const GONE = SessionId.make("gone");
+
+/** Session `gone` idles in `cwd`; `beforeRead` runs ahead of the cleanup's nth read of the model. */
+const cleanedWithIdleIn = (cwd: string, beforeRead: (nth: number) => void = () => {}) =>
+  run(
+    Effect.gen(function* () {
+      yield* seed("idle");
+      const store = yield* EventStore;
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.SessionCreated.make({ session: session(GONE, cwd, "idle") }),
+          ]),
+      });
+      let reads = 0;
+
+      const model = Effect.suspend(() => {
+        beforeRead(++reads);
+
+        return store.model;
+      });
+
+      return yield* cleanupConstellationWorktrees(completed(), lead, HOST).pipe(
+        Effect.provideService(EventStore, { ...store, model })
+      );
+    })
+  );
+
+test("one cleanup looks for a missing directory once, and once more right before the removal (V-7)", async () => {
+  const gone = join(dir, "gone");
+  const resolved = spyOn(realpathSync, "native");
+
+  try {
+    expect(reasons(await cleanedWithIdleIn(gone))).toEqual(["removed"]);
+    expect(resolved.mock.calls.filter(([path]) => path === gone)).toHaveLength(2);
+  } finally {
+    resolved.mockRestore();
+  }
+});
+
+test("the read right before a removal sees a directory that was missing until then (V-7)", async () => {
+  const alias = join(dir, "alias");
+
+  const results = await cleanedWithIdleIn(join(alias, "A"), (nth) => {
+    if (nth === 3) symlinkSync(join(dir, "trees"), alias, "junction");
+  });
+
+  expect(reasons(results)).toEqual([`Session ${GONE} works in the worktree`]);
+  expect(existsSync(tree)).toBe(true);
 });

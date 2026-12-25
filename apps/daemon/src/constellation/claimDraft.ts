@@ -4,16 +4,20 @@ import { isAbsolute } from "node:path";
 import {
   type Attempt,
   CheckReceipt,
+  type HarnessKind,
   type HostId,
   shellScript,
   ToolCallReference,
   type Turn,
+  type TurnId,
   type TurnItem,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { isWithin } from "../files/fs.ts";
 import { gitText } from "../git/git.ts";
+import { shellQuote } from "../git/safeConfig/settings.ts";
 import type { EventStore } from "../store/EventStore.ts";
+import { commandDirectories, sentText } from "../engine/commandDirectories.ts";
 import type { RecordedCheck } from "../engine/constellation.inputs.ts";
 import { frameInline } from "./delivery/framing.ts";
 import { finding, refusal } from "./decision.ts";
@@ -60,6 +64,10 @@ const ranAs = (item: CommandExecution, command: string) =>
   item.sentCommand?.trim() === command ||
   shellScript(item.command)?.trim() === command;
 
+/** Claude Code says the same of a call the user refused and of one stopped as it ran. */
+const mayHaveRun = (item: CommandExecution, harness: HarnessKind | undefined) =>
+  item.status !== "declined" || harness === "claude";
+
 const matches = (match: ReceiptMatch, item: CommandExecution) =>
   "itemId" in match ? item.id === match.itemId : ranAs(item, match.command.trim());
 
@@ -69,20 +77,64 @@ const unreadable = (error: { readonly message: string }) =>
 const canonical = (path: string) =>
   isAbsolute(path) ? realpath(path).catch(() => null) : Promise.resolve(null);
 
-/** Where a command ran, by the path resolved as it ran; an older item's is resolved now. */
+/** Whether a command's text keeps it in `cwd`, as far as it can be read. */
+const staysIn = (cwd: string, item: CommandExecution) => {
+  try {
+    const directories = commandDirectories(sentText(item), cwd);
+
+    return directories !== null && directories.every((directory) => directory === cwd);
+  } catch {
+    // Nested past the stack.
+    return false;
+  }
+};
+
+/** Where a command ran, as the Daemon recorded it; an older item's start is resolved now. */
 const placeOf = async (root: string, item: CommandExecution) => {
+  const ranIn = item.ranIn ?? item.ranOn?.root;
+
+  // A command that first changes to a full path says where it ran, wherever it started.
+  if (ranIn !== undefined && isWithin(root, ranIn)) return "inside";
   const cwd = item.realCwd === undefined ? await canonical(item.cwd) : item.realCwd;
 
-  if (cwd === null) return "unknown";
+  if (cwd !== null && isWithin(root, cwd)) return "inside";
 
-  return isWithin(root, cwd) ? "inside" : "outside";
+  if (ranIn !== undefined) return "outside";
+
+  // It started elsewhere: where a `cd` in it led then wasn't recorded, so it may be the worktree.
+  return cwd !== null && staysIn(cwd, item) ? "outside" : "unknown";
 };
+
+/** For a command that can't be placed (ADR 0011), and how one still counts. */
+const unplaced = (named: string, worktree: string) =>
+  refuse(
+    "E-RECEIPT-UNKNOWN",
+    `Polaris can't tell which directory ${named} ran in`,
+    `Rerun it as one command starting with \`cd ${shellQuote(worktree)} && \`, or report it as { label, text }.`
+  );
 
 /** A Turn of this Attempt, not of an earlier one in the same session (V-93). */
 const ofAttempt = (turn: Turn, attempt: Pick<Attempt, "id" | "startedAt">) =>
   turn.workerAttemptId == null
     ? Date.parse(turn.startedAt) >= Date.parse(attempt.startedAt)
     : turn.workerAttemptId === attempt.id;
+
+/** A newer run without a result may be failing, so it stands in for the older ones. */
+const requireFinished = (item: CommandExecution, named: string, fx: boolean) => {
+  if (finished(item, fx)) return Effect.void;
+
+  return item.status === "declined"
+    ? refuse(
+        "E-RECEIPT-UNKNOWN",
+        `The newest run of ${named} was declined or stopped`,
+        "Rerun the check, or report it as { label, text }."
+      )
+    : refuse(
+        "E-RECEIPT-UNKNOWN",
+        `The newest run of ${named} has no recorded end: it may still be running`,
+        "Wait for it and collect its result, or rerun the check in the foreground; or report it as { label, text }."
+      );
+};
 
 const requirePass = (item: CommandExecution, named: string) => {
   if (item.exitCode === null)
@@ -122,13 +174,13 @@ const select = Effect.fnUntraced(function* (
   for (const candidate of candidates.toReversed()) {
     const place = yield* Effect.promise(() => placeOf(root, candidate.item));
 
-    if (place !== "outside") return place === "inside" ? candidate : undefined;
+    if (place !== "outside") return { ...candidate, place };
   }
 
   return undefined;
 });
 
-/** The newest finished matching command of the Attempt, in its own Agent Session and worktree. */
+/** The newest matching command of the Attempt in its own Agent Session and worktree, if it passed. */
 export const receiptItem = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   hostId: HostId,
@@ -136,6 +188,12 @@ export const receiptItem = Effect.fnUntraced(function* (
   attempt: Pick<Attempt, "id" | "sessionId" | "worktree" | "startedAt">
 ) {
   const { sessionId, worktree } = attempt;
+
+  // Copied before the log is read: a run that ends in between is then in one of them, or in both.
+  const flight = yield* Effect.map(store.inFlight(sessionId), (live) =>
+    live === null ? null : { turnId: live.turnId, items: [...live.items.values()] }
+  );
+
   const model = yield* store.model;
 
   const recent = yield* Effect.mapError(
@@ -150,14 +208,22 @@ export const receiptItem = Effect.fnUntraced(function* (
     unreadable
   );
 
-  const fx = model.sessions.get(sessionId)?.session.harness === "fx";
+  const harness = model.sessions.get(sessionId)?.session.harness;
+
+  // What still runs is newer than whatever its Turn has completed.
+  const itemsOf = (turnId: TurnId) => {
+    const ended = items.get(turnId) ?? [];
+    const running = flight?.turnId === turnId ? flight.items : [];
+
+    return [...ended, ...running.filter(({ id }) => !ended.some((item) => item.id === id))];
+  };
 
   const candidates = turns.flatMap((turn) =>
-    (items.get(turn.id) ?? []).flatMap((item) =>
+    itemsOf(turn.id).flatMap((item) =>
       Predicate.isTagged(item, "CommandExecution") &&
       item.origin !== "user" &&
       matches(match, item) &&
-      finished(item, fx)
+      mayHaveRun(item, harness)
         ? [{ turnId: turn.id, item }]
         : []
     )
@@ -169,14 +235,25 @@ export const receiptItem = Effect.fnUntraced(function* (
   if (found === undefined)
     return yield* refuse(
       "E-RECEIPT-UNKNOWN",
-      `No finished command ${named} of this Attempt in its worktree in your last ${RECEIPT_TURNS} Turns`,
+      `No command ${named} of this Attempt in its worktree in your last ${RECEIPT_TURNS} Turns`,
       "Run the check in this Attempt's worktree and give the command exactly as you ran it, or report it as { label, text }."
     );
+
+  yield* requireFinished(found.item, named, harness === "fx");
+
+  if (found.place === "unknown") return yield* unplaced(named, worktree);
 
   yield* requirePass(found.item, named);
 
   return new ToolCallReference({ hostId, sessionId, turnId: found.turnId, itemId: found.item.id });
 });
+
+const notInWorktree = ({ itemId }: Pick<ToolCallReference, "itemId">) =>
+  refuse(
+    "E-RECEIPT-UNKNOWN",
+    `Receipt ${itemId} is not a finished command of this Attempt in its worktree`,
+    "Run the check in this Attempt's worktree and use { label, command }, or report it as { label, text }."
+  );
 
 /**
  * Resolve explicit Worker Claim references on the worker's Host, before committing or relaying, each
@@ -222,14 +299,15 @@ export const workerClaimChecks = Effect.fnUntraced(function* (
         item.origin === "user" ||
         item.command.trim() === "" ||
         !finished(item, fx) ||
-        root === null ||
-        (yield* Effect.promise(() => placeOf(root, item))) !== "inside"
+        root === null
       )
-        return yield* refuse(
-          "E-RECEIPT-UNKNOWN",
-          `Receipt ${ref.itemId} is not a finished command of this Attempt in its worktree`,
-          "Run the check in this Attempt's worktree and use { label, command }, or report it as { label, text }."
-        );
+        return yield* notInWorktree(ref);
+
+      const place = yield* Effect.promise(() => placeOf(root, item));
+
+      if (place === "unknown") return yield* unplaced(`item ${ref.itemId}`, attempt.worktree);
+
+      if (place === "outside") return yield* notInWorktree(ref);
 
       yield* requirePass(item, `item ${ref.itemId}`);
 

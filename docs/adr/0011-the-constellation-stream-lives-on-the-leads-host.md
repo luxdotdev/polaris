@@ -85,9 +85,14 @@ subdirectories. The full reference carries no authority of its own. The Lead's
 separate Accept receipts are not bound to the worker's Agent Session, but they are bound to the
 code they ran on, as below.
 
-A command lookup stops at the latest finished matching run in that worktree,
-even if it timed out, was killed or has no verifiable exit code. An item id
-still selects that exact run. A native fx `shell interact` completion names a
+A command lookup stops at the latest matching run that may have been in that
+worktree, whatever became of it: one that failed is refused as failed, and one that
+timed out, was stopped, is still running, has no verifiable exit code or can't be
+placed is refused as unknown. An older pass never stands in for it. Only a run that
+surely stayed elsewhere, or a call that was refused and so never ran, is passed over;
+Claude Code says the same of a refused call as of a stopped one, so there both count.
+A run whose end was never recorded, as when the Daemon stops, isn't in the log and
+can't count. An item id still selects that exact run. A native fx `shell interact` completion names a
 shell process and an output replay in that fx session. A launch or unfinished
 wait can complete the tool call without completing the process; the Daemon now
 records that distinction separately from the exit code. An older fx terminal
@@ -127,7 +132,48 @@ commits, and a dirty flag can't tell that commit from another edit.
   hears of the command, without holding it, so an edit in the first moments of a command can
   come before that snapshot. One not finished when the command ends doesn't count.
 - A completion waits at most 400 ms for its tree. A later tree completes the item again.
-- The directory is where the command says it went: its starting directory and each `cd` or `pushd`
+- Where a run was is kept apart from the tree it passed on: `CommandExecution.ranIn` is the checkout
+  the command stayed in, or the directory it left them for, worked out as it starts and recorded
+  however it ends. `ranOn` says what a pass is worth; `ranIn` says whose worktree a failure counts
+  in. It is absent when that isn't known. A run recorded before `ranIn` that started elsewhere counts
+  as elsewhere only when its text never changes directory; otherwise it is unknown, and the check
+  has to be rerun.
+- The directory a command starts in is what its Harness says as it starts, resolved then and kept
+  (`engine/commandPlaces.ts`); nothing is resolved when it ends. A link re-pointed meanwhile
+  changes nothing.
+  - A row that comes before its call's input says nothing yet: the first update that brings the
+    input decides, while the command runs. Input that comes only with the end decides nothing, and
+    a directory that couldn't be resolved when it was said isn't resolved later.
+  - An end that names the same directory, as it was sent or as it resolved, keeps it. The name may
+    be tidied (`./sub` as `sub`), but one with a `..` of its own isn't compared as text, since `..`
+    after a link leads elsewhere. An end that names another, or that no start was seen for, leaves it unknown. A command whose directory
+    isn't known is never Verified, unless its text first changes to a full path. The refusal says
+    so, and gives the `cd <worktree> && …` to rerun it with.
+  - A background run keeps the directory of its launch. The call that collects it names only the
+    command and directory, so launches of one command that resolved differently leave it unknown.
+  - Claude Code's shell keeps a `cd` from one call to the next while it stays in the project or an
+    additional directory; a subagent starts where the main shell is and keeps none of its own.
+    Its PreToolUse hook names the shell's directory before each call runs, and the driver resolves
+    it there (`harness/claude/commandStarts.ts`). A call whose hook didn't come is unknown,
+    unless it first changes to a full path: Claude Code drops that `cd` from the row, so the row
+    carries the command as it was streamed (`sentCommand`) from its start. In the
+    live check the hook was right after a `cd` that worked, failed or was reset, for calls sent
+    together, for a subagent held at an approval while the main shell moved, and for one in its
+    own worktree.
+  - Elsewhere each call starts in the session's directory unless its input names another. What
+    says where a call starts, and whether a `cd` in the call before moves it (2026-12-25):
+
+    | Harness | Where a call starts | Checked against | A `cd` carries to the next call |
+    |---|---|---|---|
+    | Claude Code 2.1.355 | its PreToolUse hook's `cwd` | live calls, a fixture | yes, so the hook decides |
+    | fx 0.0.19 | `cwd` | fixtures, live calls | no: live |
+    | Antigravity CLI 1.6.3 | none offered; `Cwd` read if sent | fixtures, live call | no: live, 1.6.4 |
+    | Cursor CLI 2026.12.01 | never reported, so unknown | live calls, its ACP source | not needed: unknown |
+    | OpenCode 2.4.3 | `workdir` | fixtures, its source | no: live |
+    | Codex | the item's `cwd` | fixtures | no: live, 0.177.1 |
+    | Muse Code 1.5.5 | `workdir` | its tool's description only | no: its tool's description only |
+    | Copilot CLI | the common spellings | not checked: not installed | not checked |
+- From there, where it ran is what the command says: its starting directory and each `cd` or `pushd`
   to a plain path. `engine/commandDirectories.ts` follows the shell's own directory, and a subshell
   gives it back at its closing bracket. It answers with every directory a check can have run in,
   or that it doesn't know: a lost place costs a rerun, a wrong one a false Verified.

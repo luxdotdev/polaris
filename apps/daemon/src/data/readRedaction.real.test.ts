@@ -1,7 +1,7 @@
 /** Opt-in: what an agent's read hides, against disposable PostgreSQL and MySQL databases (V-310). */
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { DataSource, DataValueTags, type DataValue } from "@polaris/protocol";
+import { type DataError, DataSource, type DataValue } from "@polaris/protocol";
 import { Redacted } from "effect";
 import { parseConnection } from "./connection.ts";
 import { executeRead } from "./execution.ts";
@@ -522,7 +522,7 @@ test.skipIf(!pgUrl)(
 );
 
 test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
-  "mysql: a view's call to a function this user can't see hides its column",
+  "mysql: a view's call to a function this user can't see is refused (V-310, V-560)",
   async () => {
     const url = process.env.POLARIS_TEST_MYSQL_URL!;
     const user = `rr_${crypto.randomUUID().slice(0, 8)}`;
@@ -572,19 +572,17 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
         DETERMINISTIC NO SQL SQL SECURITY INVOKER RETURN (SELECT note FROM ${user}_v)`);
       await admin.unsafe(`GRANT EXECUTE ON FUNCTION ${user}_g TO ${user}`);
 
-      const hidden = async (sql: string) =>
-        (
-          await executeRead(
-            pools,
-            { source, connection, sql, limit: 5, redact: true },
-            new AbortController().signal
-          )
-        ).hidden;
-
-      const shown: string[] = [];
-
       const check = async (sql: string) => {
-        if ((await hidden(sql))?.[0] !== true) shown.push(sql.replaceAll(user, "u"));
+        const fix = await executeRead(
+          pools,
+          { source, connection, sql, limit: 5, redact: true },
+          new AbortController().signal
+        ).then(
+          () => "ran",
+          (error: DataError) => error.fix
+        );
+
+        expect(fix, sql).toContain("SHOW_ROUTINE on *.*");
       };
 
       await check(`SELECT note FROM ${user}_v`);
@@ -596,7 +594,6 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
       await admin.unsafe(`CREATE DEFINER = ${user} FUNCTION ${user}_d.${user}_f() RETURNS int
         DETERMINISTIC NO SQL RETURN 1`);
       await check(`SELECT note FROM ${user}_v`);
-      expect(shown).toEqual([]);
     } finally {
       await pools.close();
       await admin.unsafe(`DROP USER IF EXISTS ${user}`);
@@ -611,7 +608,7 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
 );
 
 test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
-  "mysql: a view this user can't trace to its tables hides its columns, and says why (V-521)",
+  "mysql: a view this user can't read is refused, and one it can't trace hides its columns (V-521, V-560)",
   async () => {
     const url = process.env.POLARIS_TEST_MYSQL_URL!;
     const id = `rr_${crypto.randomUUID().slice(0, 8)}`;
@@ -683,6 +680,20 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
       return shown;
     };
 
+    const refused = async (
+      read: Awaited<ReturnType<typeof reader>>,
+      statements: ReadonlyArray<string>
+    ) => {
+      for (const sql of statements) {
+        const fix = await read(sql).then(
+          () => "ran",
+          (error: DataError) => error.fix
+        );
+
+        expect(fix, sql).toContain("SHOW VIEW on ");
+      }
+    };
+
     const [users, orders] = [`${id}_users`, `${id}_orders`];
 
     try {
@@ -708,25 +719,25 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
       // SELECT everywhere and SHOW VIEW nowhere: a common read-only user.
       const everywhere = await reader("all", ["SELECT ON *.*", "EXECUTE ON *.*"]);
 
-      expect(
-        await leaks(everywhere, [
-          `SELECT p FROM ${id}_v`,
-          `SELECT * FROM ${id}_v`,
-          `SELECT v.* FROM ${id}_v v JOIN ${orders} o ON o.id = v.id`,
-          `SELECT concat(p, '') AS email FROM ${id}_v`,
-          `SELECT max(p) FROM ${id}_v`,
-          `SELECT status FROM ${orders} UNION ALL SELECT p FROM ${id}_v`,
-          `WITH c AS (SELECT p FROM ${id}_v) SELECT p FROM c`,
-          `WITH c(a, b) AS (SELECT * FROM ${id}_v) SELECT b FROM c`,
-          `SELECT x.p FROM (SELECT p FROM ${id}_v) x`,
-          `SELECT (SELECT p FROM ${id}_v LIMIT 1) AS note FROM ${orders}`,
-          `SELECT (SELECT q FROM ${id}_o LIMIT 1) status FROM ${orders}`,
-          `SELECT r FROM ${id}_oo`,
-          `SELECT w FROM ${id}_c`,
-          `SELECT j FROM ${id}_j`,
-          `SELECT ${id}_f() AS note`,
-        ])
-      ).toEqual([]);
+      await refused(everywhere, [
+        `SELECT p FROM ${id}_v`,
+        `SELECT * FROM ${id}_v`,
+        `SELECT v.* FROM ${id}_v v JOIN ${orders} o ON o.id = v.id`,
+        `SELECT concat(p, '') AS email FROM ${id}_v`,
+        `SELECT max(p) FROM ${id}_v`,
+        `SELECT status FROM ${orders} UNION ALL SELECT p FROM ${id}_v`,
+        `WITH c AS (SELECT p FROM ${id}_v) SELECT p FROM c`,
+        `WITH c(a, b) AS (SELECT * FROM ${id}_v) SELECT b FROM c`,
+        `SELECT x.p FROM (SELECT p FROM ${id}_v) x`,
+        `SELECT (SELECT p FROM ${id}_v LIMIT 1) AS note FROM ${orders}`,
+        `SELECT (SELECT q FROM ${id}_o LIMIT 1) status FROM ${orders}`,
+        `SELECT r FROM ${id}_oo`,
+        `SELECT w FROM ${id}_c`,
+        `SELECT j FROM ${id}_j`,
+        `SELECT ${id}_f() AS note`,
+        `SELECT count(*) AS n FROM ${id}_v`,
+        `SELECT o.status FROM ${orders} o JOIN ${id}_v v ON v.id = o.id`,
+      ]);
 
       expect(await everywhere(`SELECT * FROM ${users}`)).toEqual({
         note: undefined,
@@ -736,8 +747,6 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
       const visible: ReadonlyArray<readonly [string, DataValue[][]]> = [
         [`SELECT id, email FROM ${users}`, [[1, "a@example.test"]]],
         [`SELECT status s FROM ${orders}`, [["paid"]]],
-        [`SELECT count(*) AS n FROM ${id}_v`, [[DataValueTags.cases.BigInt.make({ value: "1" })]]],
-        [`SELECT o.status FROM ${orders} o JOIN ${id}_v v ON v.id = o.id`, [["paid"]]],
       ];
 
       for (const [sql, rows] of visible)
@@ -753,14 +762,12 @@ test.skipIf(!process.env.POLARIS_TEST_MYSQL_URL)(
         "SELECT ON performance_schema.user_defined_functions",
       ]);
 
-      expect(
-        await leaks(nested, [
-          `SELECT q FROM ${id}_o`,
-          `SELECT w FROM ${id}_c`,
-          `SELECT j FROM ${id}_j`,
-          `SELECT concat(q, '') AS status FROM ${id}_o`,
-        ])
-      ).toEqual([]);
+      await refused(nested, [
+        `SELECT q FROM ${id}_o`,
+        `SELECT w FROM ${id}_c`,
+        `SELECT j FROM ${id}_j`,
+        `SELECT concat(q, '') AS status FROM ${id}_o`,
+      ]);
 
       // The view behind is readable, and lists only the column this user may select.
       const column = await reader("column", [

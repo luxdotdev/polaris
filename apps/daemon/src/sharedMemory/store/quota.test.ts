@@ -72,7 +72,12 @@ const fixture = async (use: (root: string) => Promise<void>) => {
 };
 
 /** Shares wide enough that one Workspace alone can reach the Host totals a test sets. */
-const wideShare = { workspaceLessons: 256, workspaceGuards: 4_096, workspaceRequests: 4_096 };
+const wideShare = {
+  workspaceLessons: 256,
+  workspaceGuards: 4_096,
+  workspaceRequests: 4_096,
+  sessionRequests: 1_024,
+};
 
 const run = <A, E>(
   root: string,
@@ -306,7 +311,7 @@ test("the approval-turn migration preserves legacy receipts and exact abandoned 
 
     using db = new Database(lessonStorePath(root));
     db.exec(
-      "DROP INDEX requests_workspace; ALTER TABLE requests DROP COLUMN workspace; DROP INDEX requests_approval_turn; ALTER TABLE requests DROP COLUMN approval_turn; PRAGMA user_version = 1;"
+      "DROP INDEX requests_session; DROP INDEX requests_saved_at; ALTER TABLE requests DROP COLUMN session; ALTER TABLE requests DROP COLUMN saved_at; DROP INDEX requests_workspace; ALTER TABLE requests DROP COLUMN workspace; DROP INDEX requests_approval_turn; ALTER TABLE requests DROP COLUMN approval_turn; PRAGMA user_version = 1;"
     );
 
     await run(root, {}, (store) =>
@@ -483,7 +488,8 @@ test("the owner's receipts for a Workspace lesson count towards that Workspace's
 
 test("one Agent Session that saves and forgets until refused leaves other Workspaces able to write", () =>
   fixture((root) => {
-    const limits = { lessons: 30, revision: 5, guards: 100, requests: 80 };
+    // The session's own share is out of the way, so the Workspace's is the one reached.
+    const limits = { lessons: 30, revision: 5, guards: 100, requests: 80, sessionRequests: 80 };
 
     const program = SharedMemory.use((store) =>
       Effect.gen(function* () {

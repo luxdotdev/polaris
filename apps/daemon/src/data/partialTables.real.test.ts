@@ -1,7 +1,7 @@
 /** Opt-in: what an agent's read hides when its user may see only some of a table's columns (V-527). */
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
-import { DataError, DataSource, type DataValue } from "@polaris/protocol";
+import { type DataError, DataSource, type DataValue } from "@polaris/protocol";
 import { Redacted } from "effect";
 import { parseConnection } from "./connection.ts";
 import { executeRead } from "./execution.ts";
@@ -185,18 +185,18 @@ test.skipIf(!mysqlUrl)(
         RETURN ${id}_g()`);
       await admin.unsafe(`CREATE VIEW ${id}_v_own AS SELECT ${id}_own() AS note`);
       await admin.unsafe(`GRANT SELECT, SHOW VIEW ON ${id}_v_own TO ${id}`);
-      expect((await read(`SELECT note FROM ${id}_v_own`)).rows).toEqual([["[redacted]"]]);
+
+      /** The error an agent reads. */
+      const refused = (sql: string) =>
+        read(sql).then(
+          () => undefined,
+          (error: DataError) => ({ code: error.code, fix: error.fix })
+        );
+
+      expect((await refused(`SELECT note FROM ${id}_v_own`))?.fix).toContain("SHOW_ROUTINE on *.*");
 
       // A direct call of a DEFINER function is refused before it runs.
-      let refused: string | undefined;
-
-      try {
-        await read(`SELECT ${id}_f() AS note`);
-      } catch (error) {
-        refused = error instanceof DataError ? error.code : undefined;
-      }
-
-      expect(refused).toBe("E-DATA-READ-ONLY");
+      expect(await refused(`SELECT ${id}_f() AS note`)).toMatchObject({ code: "E-DATA-READ-ONLY" });
       expect(await read(`SELECT id FROM ${vault}`)).toEqual({ note: undefined, rows: [[1]] });
     } finally {
       await pools.close();

@@ -141,7 +141,8 @@ answer names the pair, so Review expands context from the trees it diffed.
   Host would have its Turns searched on each diff. What it wrote shows as this session's.
 - A session at work elsewhere that reaches the checkout only by a relative path or one with `..` in
   it, a path quoted or escaped partway (`/code/my\ app`), a symlink other than the one the shared
-  session started through, or a script isn't recognised, for a Teammate either.
+  session started through (at the checkout's root or above it, or into a folder of it), or a script isn't
+  recognised, for a Teammate either.
 - A session at work elsewhere is known to write in the checkout once the first item that does is
   recorded. Until then a Teammate may read that one write as this session's. Counting every running
   Turn on the Host instead would hide this session's command files whenever anyone else works.

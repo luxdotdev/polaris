@@ -22,6 +22,8 @@ export type MemoryActor = { readonly kind: "user" } | MemoryAgent;
 export interface MemoryAgent {
   readonly kind: "agent";
   readonly context: MemoryAgentContext;
+  /** Not known to be fenced: a change of a saved lesson answers `fence-required` instead (V-568). */
+  readonly unfenced?: true;
 }
 
 export type MemoryReader = MemoryAgent | { readonly kind: "user"; readonly view: SharedMemoryView };
@@ -45,6 +47,8 @@ export type MemoryApprovalChange =
 export type LessonMutation<A> =
   | { readonly kind: "applied"; readonly value: A }
   | { readonly kind: "approval-required"; readonly change: MemoryApprovalChange }
+  /** Nothing was changed: call `recordExposure`, then try again without `unfenced`. */
+  | { readonly kind: "fence-required" }
   | { readonly kind: "replayed"; readonly value: MemoryMutationReceipt };
 
 export type MemoryMutationReceipt = Pick<Lesson, "id" | "revision">;

@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { codexBarEnabled, type PlanLimit, planLimitKey } from "@polaris/protocol";
-import { Clock, Effect, Queue } from "effect";
+import { Clock, Effect, Latch, Queue } from "effect";
 import { agySignedOut, ANTIGRAVITY } from "../../harness/acp/harnesses.ts";
 import { harnessBinary } from "../../harness/availability/index.ts";
 import { findExecutable, pathOf, windowsSearch } from "../../platform/executable.ts";
@@ -10,6 +10,7 @@ import type { PlanLimitObservation } from "../../services.ts";
 import { absolutePath, repositoryEnv } from "../../service/childEnv.ts";
 
 import { accountKey, emptyAgy, emptyCodexBar, type SourceInventory } from "./cache.ts";
+import { type LimitToolsSetting, toolSwitch } from "./settings.ts";
 
 const MIN_REFRESH_NS = 60_000_000_000n;
 
@@ -55,6 +56,8 @@ const sourceEnv = (source: Env) => {
 };
 
 export interface LimitSourceOptions {
+  /** Off, no program here runs, whoever watches; absent means on. */
+  readonly limitTools?: LimitToolsSetting;
   readonly codexBarSetting: Effect.Effect<boolean | null | undefined>;
   readonly subscribeCodexBarOff?: (off: () => void) => () => void;
   /** The user turned CodexBar back on: poll it at once, past the rate limit. */
@@ -166,14 +169,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
     );
   }
 
-  if (agy === null && codexbar === null)
-    return {
-      agyFound: false,
-      codexbarFound: false,
-      refresh: Effect.void,
-      holdAgy: () => Effect.void,
-    };
-
+  const found = agy !== null || codexbar !== null;
   const pending = yield* Queue.dropping<void>(1);
   const due = { agy: false, codexbar: false };
 
@@ -266,16 +262,37 @@ export const startLimitSources = Effect.fnUntraced(function* (
     })
   );
 
+  const running = Latch.makeUnsafe(false);
+
+  const { enabled, whileOn } = yield* toolSwitch(options.limitTools, (on) => {
+    if (on) running.openUnsafe();
+    else running.closeUnsafe();
+    agyPoll?.turn(on);
+
+    if (!on) return request();
+    agyLimiter.reset();
+    codexBarLimiter.reset();
+    request("codexbar");
+  });
+
+  if (found) {
+    if (yield* enabled) running.openUnsafe();
+    else agyPoll?.turn(false);
+  }
+
+  const poll = Effect.fnUntraced(function* (now: typeof due) {
+    if (now.agy && agy !== null && agyHasRun()) yield* agyLimiter.poll(agy);
+
+    if (now.codexbar && codexbar !== null && codexBarEnabled(true, yield* options.codexBarSetting))
+      yield* codexBarLimiter.poll(codexbar);
+  });
+
   const pass = Effect.gen(function* () {
     yield* Queue.take(pending);
     const now = { ...due };
     due.agy = false;
     due.codexbar = false;
-
-    if (now.agy && agy !== null && agyHasRun()) yield* agyLimiter.poll(agy);
-
-    if (now.codexbar && codexbar !== null && codexBarEnabled(true, yield* options.codexBarSetting))
-      yield* codexBarLimiter.poll(codexbar);
+    yield* whileOn(poll(now), Effect.andThen(reconcile(emptyAgy), reconcile(emptyCodexBar)));
   });
 
   if (codexbar !== null && options.subscribeCodexBarOn !== undefined) {
@@ -290,9 +307,9 @@ export const startLimitSources = Effect.fnUntraced(function* (
   yield* Effect.forkScoped(Effect.forever(pass));
 
   if (codexbar !== null) {
-    const tick = Effect.andThen(
-      Effect.sleep(REFRESH_MS),
-      Effect.sync(() => request("codexbar"))
+    const tick = running.await.pipe(
+      Effect.andThen(Effect.sleep(REFRESH_MS)),
+      Effect.andThen(Effect.sync(() => request("codexbar")))
     );
 
     yield* Effect.forkScoped(Effect.forever(tick));
@@ -301,7 +318,7 @@ export const startLimitSources = Effect.fnUntraced(function* (
   return {
     agyFound: agy !== null,
     codexbarFound: codexbar !== null,
-    refresh: Effect.sync(() => request("agy", "codexbar")),
+    refresh: found ? Effect.sync(() => request("agy", "codexbar")) : Effect.void,
     /** Polls agy now, and on the timer until the scope closes, while `wanted` says so. */
     holdAgy: (wanted?: () => boolean) => agyPoll?.hold(wanted) ?? Effect.void,
   };

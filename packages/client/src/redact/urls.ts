@@ -171,15 +171,35 @@ const pathSecret =
   /(?<=\/bot\d{3,20}:)[\w-]{20,}|(?<=hooks\.slack\.com\/services\/[^/?#]{1,64}\/[^/?#]{1,64}\/)[^/?#]+|(?<=\/api\/webhooks\/\d{1,32}\/)[^/?#]+/g;
 
 // `/token=x/` and `/(password=x)`: a credential name and a value in a path segment (V-259).
-const pathPair = /(?<=[/(:@!*])([\w.%-]{1,128})=([^/()]+)/g;
+const pathSegment = /(?<=[/(])[^/()]+/g;
+
+// `=`, percent-encoded up to nine times, or Gson's `\u003d`.
+const segmentEquals = /=|%(?:25){0,8}3d|(?<!\\)\\+u003d/gi;
+
+const segmentKey = /(?:^|[:@!*])([\w.%-]{1,128})$/;
 
 // A short lower-case word names a page (`/password=docs`), not a credential.
 const pageWord = /^[a-z]{1,12}$/;
 
-const scrubPathPair = (pair: string, key: string, value: string): string =>
-  value !== marker && !pageWord.test(value) && layers(key).some(sensitive)
-    ? `${key}=${marker}`
-    : pair;
+// Each `=` may be the one after the name: `a%3Dtoken=x`.
+const scrubSegment = (segment: string): string => {
+  let from = 0;
+
+  for (const { 0: equals, index } of segment.matchAll(segmentEquals)) {
+    const key = segmentKey.exec(segment.slice(Math.max(from, index - 129), index))?.[1];
+
+    from = index + equals.length;
+    const value = segment.slice(from);
+
+    if (value === "" || value === marker) return segment;
+
+    if (key !== undefined && !pageWord.test(value) && layers(key).some(sensitive)) {
+      return segment.slice(0, from) + marker;
+    }
+  }
+
+  return segment;
+};
 
 // The host keeps its name; only the path between it and the query is scanned.
 const scrubPath = (url: string): string => {
@@ -196,7 +216,7 @@ const scrubPath = (url: string): string => {
     .replace(pathSecret, marker)
     .slice(pathStart)
     .replace(pathVendor, marker)
-    .replace(pathPair, scrubPathPair);
+    .replace(pathSegment, scrubSegment);
 
   return safe === path ? url : url.slice(0, pathStart) + safe + url.slice(end);
 };

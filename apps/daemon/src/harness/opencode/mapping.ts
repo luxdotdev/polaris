@@ -26,6 +26,7 @@ import {
   harmless,
   notedDetail,
 } from "../commandNotes.ts";
+import { directoryFields, directoryFrom } from "../commandDirectory.ts";
 import * as P from "./protocol.ts";
 
 type Rule = P.PermissionRuleset[number];
@@ -230,7 +231,10 @@ export const toolItem = (call: ToolCall, cwd: string): TurnItem => {
     return TurnItem.cases.CommandExecution.make({
       id: call.id,
       command: input.command ?? "",
-      cwd: input.workdir ?? cwd,
+      ...directoryFields(
+        input.workdir === undefined ? cwd : directoryFrom(cwd, input.workdir),
+        cwd
+      ),
       output: call.output ?? "",
       exitCode: decodeShellMetadata(call.metadata)?.exit ?? null,
       status: call.status,

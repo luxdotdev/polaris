@@ -403,6 +403,9 @@ export const RequestInputs = {
   /** The Host's `usage.codexbar` setting: null until the user sets it (capability `usage.plan-limit-sources`). */
   "usage.codexbar": onHost({}),
   "usage.setCodexbar": onHost({ enabled: Schema.Boolean }),
+  /** The Host's `usage.planLimitTools` setting (capability `usage.plan-limit-tools`). */
+  "usage.planLimitTools": onHost({}),
+  "usage.setPlanLimitTools": onHost({ enabled: Schema.Boolean }),
   "terminal.open": onHost({
     cwd: Schema.String,
     cols: Schema.Int,

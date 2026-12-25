@@ -7,7 +7,7 @@ import { PlanLimitSink } from "../../services.ts";
 import { hostSettings } from "../../settings/index.ts";
 import { lazyUsage } from "../../transport/lazyUsage.ts";
 import { UsageIndex } from "../service.ts";
-import { codexBarSettings } from "./settings.ts";
+import { limitSourceSettings } from "./settings.ts";
 import {
   agyUsedIn,
   EMAIL,
@@ -45,7 +45,7 @@ const fixture = (root: string) => {
   const withCli = lazyUsage(options, {
     env: agyUsedIn(root),
     fallbackDirs: [],
-    ...codexBarSettings(() => settingsPath),
+    ...limitSourceSettings(() => settingsPath),
   }).pipe(Layer.provide(sourceSessions));
 
   return { dbPath, withCli, settings };

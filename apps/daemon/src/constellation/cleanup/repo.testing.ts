@@ -104,6 +104,7 @@ export const place = (constellationId: ConstellationId, placement: PreparedWorkt
 /** Occupancy read from `read` alone, with nothing kept out while a worktree is removed. */
 export const unfenced = (read: OccupancySource["read"]): OccupancySource => ({
   read,
+  readLast: read,
   whileRemoving: (_worktree, removal) => removal,
 });
 

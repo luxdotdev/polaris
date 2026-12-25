@@ -26,6 +26,7 @@ import { insertLesson, readLesson, removeLesson, reviseLesson } from "./lessons.
 import {
   checkRetainedBudget,
   checkRevisionSlot,
+  checkSessionShare,
   checkWorkspaceShare,
   type MutationStore,
 } from "./quota.ts";
@@ -101,13 +102,16 @@ const retainsGuards = (actor: MemoryActor, lesson: Lesson) =>
 const payer = (actor: MemoryActor, lesson: Lesson) =>
   actor.kind === "agent" ? actor.context.workspaceId : scopeWorkspace(lesson.scope);
 
+/** An answer about a saved lesson waits until its Agent Session is fenced (V-568). */
+const fenceFirst = (actor: MemoryActor) => actor.kind === "agent" && actor.unfenced === true;
+
 const applied = <A extends MemoryMutationReceipt>(
-  db: Database,
+  store: MutationStore,
   request: Request | null,
   value: A,
   chargedTo: WorkspaceId | null
 ): LessonMutation<A> => {
-  saveReceipt(db, request, value, chargedTo);
+  saveReceipt(store, request, value, chargedTo);
 
   return { kind: "applied", value };
 };
@@ -117,6 +121,7 @@ const withinBudget = <A>(store: MutationStore, actor: MemoryActor, apply: () => 
   const result = apply();
 
   if (actor.kind === "agent") {
+    checkSessionShare(store, actor.context.sessionId);
     checkWorkspaceShare(store, actor.context.workspaceId);
     checkRetainedBudget(store);
   }
@@ -132,7 +137,7 @@ const approval = (
   fingerprint: ApprovalFingerprint
 ): LessonMutation<never> => {
   const { db } = store;
-  reserveApproval(db, request, actor, change, fingerprint);
+  reserveApproval(store, request, actor, change, fingerprint);
   const scope = change.kind === "create" ? null : scopeWorkspace(change.before.scope);
 
   const guards =
@@ -146,6 +151,7 @@ const approval = (
         )
       : 0;
 
+  checkSessionShare(store, actor.context.sessionId);
   checkWorkspaceShare(store, actor.context.workspaceId, { guards: scope === null ? 0 : guards });
   checkRetainedBudget(store, { lessons: Number(change.kind === "create"), guards });
 
@@ -188,7 +194,7 @@ export const create = (
 
   return withinBudget(store, actor, () =>
     applied(
-      db,
+      store,
       request,
       insertLesson(db, { workspaceId: actor.context.workspaceId, content, sourceTurn, now }),
       actor.context.workspaceId
@@ -250,8 +256,12 @@ export const revise = (
 
   const previous = replay(db, request);
 
+  if (previous !== null && fenceFirst(actor)) return { kind: "fence-required" };
+
   if (previous !== null) return replayRevision(db, actor, previous);
   const before = existingVersion(db, actor, input);
+
+  if (fenceFirst(actor)) return { kind: "fence-required" };
 
   if (actor.kind === "agent" && requiresAgentApproval(before)) {
     checkRevisionSlot(store, before.revision);
@@ -262,7 +272,7 @@ export const revise = (
   checkGuard(db, actor, after);
 
   return withinBudget(store, actor, () =>
-    applied(db, request, applyRevision(store, actor, before, after, now), payer(actor, before))
+    applied(store, request, applyRevision(store, actor, before, after, now), payer(actor, before))
   );
 };
 
@@ -291,17 +301,21 @@ export const forget = (
 
   const previous = replay(db, request);
 
+  if (previous !== null && fenceFirst(actor)) return { kind: "fence-required" };
+
   if (previous !== null)
     return { kind: actor.kind === "agent" ? "replayed" : "applied", value: previous };
   const before = existingVersion(db, actor, input);
+
+  if (fenceFirst(actor)) return { kind: "fence-required" };
 
   if (actor.kind === "agent" && requiresAgentApproval(before)) {
     return approval(store, request, actor, { kind: "forget", before }, fingerprint);
   }
 
-  const result = applied(db, request, applyForget(db, actor, before), payer(actor, before));
+  const result = applied(store, request, applyForget(db, actor, before), payer(actor, before));
 
-  // A forget spends only what its lesson reserved, so it needs no room in the Workspace's share.
+  // A forget spends only what its lesson reserved, so it needs no room in the session's or Workspace's share.
   // Owner forget spends the deleted lesson's reserved charges, even in an oversized legacy store.
   if (actor.kind === "agent") checkRetainedBudget(store);
 
@@ -352,7 +366,7 @@ export const applyApproved = (
 
   return withinBudget(store, actor, () => {
     const result = applyChange(store, actor, change, now);
-    completeApproval(db, reserved, result);
+    completeApproval(store, reserved, result);
 
     return result;
   });

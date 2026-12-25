@@ -205,13 +205,17 @@ export type PlanLimitsBody = Data.TaggedEnum<{
   Reading: Record<never, never>;
   /** "No plan limits reported yet." */
   Empty: Record<never, never>;
+  /** Nothing to show, and a Host in the scope has its plan limit checks off. */
+  Off: Record<never, never>;
   Limits: Record<never, never>;
 }>;
 
 export const PlanLimitsBody = Data.taggedEnum<PlanLimitsBody>();
 
-export const planLimitsBodyOf = (heard: boolean, rows: number): PlanLimitsBody => {
+export const planLimitsBodyOf = (heard: boolean, rows: number, off: boolean): PlanLimitsBody => {
   if (rows > 0) return PlanLimitsBody.Limits();
+
+  if (off) return PlanLimitsBody.Off();
 
   return heard ? PlanLimitsBody.Empty() : PlanLimitsBody.Reading();
 };

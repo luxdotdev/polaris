@@ -7,7 +7,7 @@ import { guardSql, type LexicalMode } from "./guard.ts";
 import { budgetProjection, unpackBudget } from "./resultBudget.ts";
 import { guardFunctions, type OutsideCalls } from "./functionGuard.ts";
 import { catalogReadRefused, refuseCatalogColumn } from "./catalogRead.ts";
-import { mysqlCatalogRead, mysqlCatalogStatement } from "./mysqlCatalogFacts.ts";
+import { mysqlCatalogRead, mysqlCatalogStatement, mysqlVersion } from "./mysqlCatalogFacts.ts";
 import {
   checkPostgresReadWithoutLocks,
   postgresCatalogRead,
@@ -22,7 +22,7 @@ import { serverEngine } from "./engine.ts";
 import { serverFailure, type AgentStatement, type ServerFailure } from "./agentError.ts";
 import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
-import { closedNote } from "./closedViews.ts";
+import { closedNote, uncheckedRefused } from "./closedViews.ts";
 import { mysqlRelations, postgresTables } from "./readRelations.ts";
 import {
   hiddenByClosedViews,
@@ -191,20 +191,22 @@ export async function configure(tx: TransactionSQL, engine: "postgres" | "mysql"
   await tx`SET SESSION time_zone = '+00:00'`;
   let sqlMode: string | null = null;
   let foldTableNames = false;
+  let version: number | undefined;
 
   try {
     const [settings] = await tx<
-      Array<{ mode: string; casing: string }>
-    >`SELECT @@session.sql_mode AS mode,
+      Array<{ mode: string; casing: string; version: string }>
+    >`SELECT @@session.sql_mode AS mode, CAST(VERSION() AS CHAR) AS version,
       IF(@@global.lower_case_table_names = 0, 'exact', 'folded') AS casing`;
 
     sqlMode = Schema.decodeUnknownSync(Schema.String)(settings?.mode);
     foldTableNames = settings?.casing === "folded";
+    version = mysqlVersion(settings?.version ?? "");
   } catch {
     /* Unknown mode is deliberately handled by the conservative lexer. */
   }
 
-  return { engine, sqlMode, foldTableNames } as const;
+  return { engine, sqlMode, foldTableNames, version } as const;
 }
 
 async function boundedRead(tx: TransactionSQL, input: ReadInput, active: Active) {
@@ -327,10 +329,16 @@ function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType
 /** What a MySQL read reaches, or a refusal when that is a catalog. */
 async function listedMysql(tx: TransactionSQL, input: ReadInput, sql: string, mode: LexicalMode) {
   const listed = await mysqlRelations(tx, sql, mode, input.source.database).catch(
-    function unlistedMysql(): ReadCatalog {
-      return { relations: [], unlisted: true, tables: [] };
+    function unlistedMysql() {
+      throw catalogReadRefused(
+        "Polaris couldn't list the views and functions this statement uses, so it can't check whether it reads a database catalog.",
+        "Try again, or read fewer tables, views and functions in one statement."
+      );
     }
   );
+
+  if (listed.unchecked !== undefined && listed.unchecked.length > 0)
+    throw uncheckedRefused(listed.unchecked);
 
   if (listed.catalogView === true) throw catalogReadRefused();
 

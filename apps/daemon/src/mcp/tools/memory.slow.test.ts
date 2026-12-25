@@ -579,6 +579,58 @@ test("V-55: a refusal that reveals a saved lesson fences the session first, and 
   );
 });
 
+for (const [tool, change] of [
+  ["remember", { title: "Release convention", body: "Two" }],
+  ["forget", {}],
+] as const) {
+  test(`V-568: ${tool} on a saved lesson fences the session before it applies or answers a retry`, async () => {
+    const f = fixture(false, true);
+    f.enable(true);
+
+    await f.run(
+      Effect.gen(function* () {
+        const server = yield* f.start();
+        const client = yield* connect(server, server.binding);
+
+        const call = (name: string, args: Schema.JsonObject) =>
+          Effect.promise(() => client.callTool({ name, arguments: args }));
+
+        yield* call("remember", { title: "Release convention", body: "One" });
+        expect(f.controls.exposures).toBe(0);
+
+        const reader = {
+          kind: "user",
+          view: { workspaceId: server.binding.workspaceId },
+        } as const;
+
+        const args = { id: "L-1", expectedRevision: 1, requestId: "change", ...change };
+
+        f.controls.fence = false;
+        const refused = JSON.stringify(yield* call(tool, args));
+        expect(refused).toContain("E-MEMORY-INELIGIBLE");
+        expect(refused).not.toContain("L-1");
+        expect(yield* server.memory.read(reader, { id: LessonId.make("L-1") })).toMatchObject({
+          revision: 1,
+          body: "One",
+        });
+
+        f.controls.fence = true;
+        const applied = yield* call(tool, args);
+        expect(JSON.stringify(applied)).toContain("L-1 (revision 2)");
+        expect(f.controls.exposures).toBe(1);
+
+        // Only the store remembers the request now.
+        yield* server.rebuildMemoryCatalog;
+        f.controls.fence = false;
+        expect(JSON.stringify(yield* call(tool, args))).toContain("E-MEMORY-INELIGIBLE");
+        f.controls.fence = true;
+        expect((yield* call(tool, args)).content).toEqual(applied.content);
+        expect(f.controls.exposures).toBe(2);
+      })
+    );
+  });
+}
+
 test("V-58: turning the pilot off in the settings file itself stops agents at once", async () => {
   const f = fixture(false, true);
   f.enable(true);

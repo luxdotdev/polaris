@@ -7,6 +7,7 @@ import {
   DEFAULT_PERMISSION_MODE,
   FileContent,
   HostSessionDefaults,
+  PLAN_LIMIT_TOOLS_KEY,
   type StatsUsage,
 } from "@polaris/protocol";
 import { Effect, Match, Schema } from "effect";
@@ -260,6 +261,20 @@ export const coreDaemonHandlers = (
       on(hostKey, (s) =>
         Effect.as(
           s.client["settings.set"]({ key: "usage.codexbar", scope: "host", value: enabled }),
+          null
+        )
+      ),
+    "usage.planLimitTools": ({ hostKey }) =>
+      on(hostKey, (s) =>
+        Effect.map(
+          s.client["settings.get"]({ key: PLAN_LIMIT_TOOLS_KEY, scope: "host" }),
+          ({ value }) => value !== false
+        )
+      ),
+    "usage.setPlanLimitTools": ({ hostKey, enabled }) =>
+      on(hostKey, (s) =>
+        Effect.as(
+          s.client["settings.set"]({ key: PLAN_LIMIT_TOOLS_KEY, scope: "host", value: enabled }),
           null
         )
       ),

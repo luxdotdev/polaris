@@ -61,6 +61,7 @@ const applied = <A>(result: LessonMutation<A>): Effect.Effect<A, SharedMemoryErr
     case "applied":
       return Effect.succeed(result.value);
     case "replayed":
+    case "fence-required":
     case "approval-required":
       // The owner RPC must return the applied lesson or forget receipt, never an agent snapshot.
       return Effect.fail(
