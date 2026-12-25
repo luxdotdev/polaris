@@ -1,4 +1,5 @@
 /** A worker's session in an in-memory store, with the commands its Harness recorded. */
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -172,6 +173,7 @@ export const claudeRun = (id: string, sent: string, reported: string, failed = f
       message: { id: "m1", content: [{ ...tool, input: { command: reported } }] },
     },
     stream({ type: "content_block_stop", index: 0 }),
+    null,
     {
       type: "user",
       parent_tool_use_id: null,
@@ -184,6 +186,10 @@ export const claudeRun = (id: string, sent: string, reported: string, failed = f
   ];
 
   return frames.flatMap((raw) => {
+    // Its PreToolUse hook, which says where the shell is.
+    if (raw === null)
+      return translator.onCommandStart(id, { cwd: TEST_CWD, realCwd: realpathSync(TEST_CWD) });
+
     // SAFETY: every frame above is in the SDK's wire shape.
     const message = JSON.parse(JSON.stringify(raw)) as SDKMessage;
 

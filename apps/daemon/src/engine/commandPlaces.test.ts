@@ -43,7 +43,8 @@ const locate = async (item: Command) => {
   return TurnItem.guards.CommandExecution(located) ? located.realCwd : undefined;
 };
 
-const start = (id: string, cwd: string) => locate(sent(commandItem(cwd, { id })));
+const start = (id: string, cwd: string, fields: Partial<Command> = {}) =>
+  locate(sent(commandItem(cwd, { id }), fields));
 
 const end = (id: string, cwd: string, fields: Partial<Command> = {}) =>
   locate(sent(passedItem(cwd, { id, ...fields })));
@@ -76,6 +77,16 @@ test("a call whose input was still arriving counts where the whole input sends i
   await start("c1", b);
 
   expect(await end("c1", b)).toBe(b);
+});
+
+test("a driver that says late where a call starts is believed, and not asked again", async () => {
+  const at = link(a);
+
+  expect(await start("c1", at, { realCwd: null })).toBeNull();
+  expect(await start("c1", at, { realCwd: a })).toBe(a);
+  repoint(at, b);
+  expect(await start("c1", at, { realCwd: b })).toBe(a);
+  expect(await end("c1", at, { realCwd: a })).toBe(a);
 });
 
 test("a `..` after a link could mean two directories, so it is unknown; a plain one isn't", async () => {

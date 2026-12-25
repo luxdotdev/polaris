@@ -207,6 +207,18 @@ test("from an unknown start, only a command that first changes to a full path is
   expect(await run("c4", `bun lint && cd '${cwd}' && bun test`)).toBeUndefined();
 });
 
+test("a command whose start is said after it is first seen is read where that is", async () => {
+  const codes = codesOf();
+  await codes.seen(commandItem(cwd, { realCwd: null }));
+  expect(tree.pending).toBe(0);
+  await codes.seen(commandItem(cwd));
+  expect(tree.pending).toBe(1);
+  await tree.settle();
+  const { item } = await settling(codes.completed(passedItem(cwd)));
+
+  expect(ranOn(item)).toEqual({ root: cwd, tree: treeId(1) });
+});
+
 test("a Lead's pass elsewhere names its directory while every Attempt runs on another Host", async () => {
   const codes = codesOf(60_000, remoteLeadModel(cwd));
   await codes.seen(commandItem(cwd));

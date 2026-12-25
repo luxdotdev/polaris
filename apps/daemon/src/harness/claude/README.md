@@ -55,6 +55,10 @@ Polaris leaves tool search to Claude Code. With `ENABLE_TOOL_SEARCH=false`, Opus
 
 A description ending ` (user)`/` (project)` gives the source (stripped); it is a Skill when `~/.claude/skills/<name>` (or `.claude/skills/<name>` from `cwd` up to the git root) exists, else a command. A `plugin:name` name or alias makes it a plugin's (`(plugin) ` prefix stripped); a command when the plugin's install path (`~/.claude/plugins/installed_plugins.json`) has `commands/<name>.md`. Anything else is a Skill: the user's or project's when its folder exists, else bundled (`built-in`). The table was checked against Claude Code 2.1.286 (`fixtures/supported-commands-2.1.286.json`); a newer built-in that isn't in it is offered as `text`.
 
+### Where a command starts (`commandStarts.ts`)
+
+The shell keeps a `cd` between Bash calls, so an item's `cwd` comes from the PreToolUse hook, not the session. The hook only reads: it resolves the directory before the call runs, emits the row again with it and answers `{}`. It may come before or after the call's `tool_use`; until it does, `realCwd` is null. In Terminal, the HTTP PreToolUse hook gives it, and a PostToolUse hook's `cwd`, which is where the shell went, is ignored (ADR 0011).
+
 ### Terminal handoff (`hooks.ts`)
 
 Sequential (`liveCoAttach = false`): the engine closes the session, then runs `terminalCommand` = `claude --resume <session id> [--permission-mode <mode>] [--settings <file>]` (flags checked against `claude --help` 2.1.283).

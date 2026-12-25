@@ -23,6 +23,9 @@ type Id = "a" | "b";
 
 type Act =
   | { readonly op: "start"; readonly id: Id }
+  /** A command shown before its Harness says where it starts, and then told, as it starts. */
+  | { readonly op: "announce"; readonly id: Id }
+  | { readonly op: "tell"; readonly id: Id }
   | { readonly op: "finish"; readonly id: Id }
   | { readonly op: "again"; readonly id: Id }
   | { readonly op: "edit" }
@@ -33,8 +36,10 @@ type Act =
 /** One run of a command: what the test knows of it, and what was last recorded. */
 interface Run {
   readonly name: string;
-  /** Where the link led as it started. */
-  readonly startedIn: string;
+  /** Where the link led as it started; null while it is only announced. */
+  startedIn: string | null;
+  /** Its driver resolves the directory, not the Daemon. */
+  readonly told: boolean;
   /** The tree as it ended; null while it runs. */
   ended: string | null;
   output: string;
@@ -77,11 +82,19 @@ const record = (run: Run, item: TurnItem) => {
   };
 };
 
-/** The item as the Daemon records it: a Harness names only the link. */
-const located = (app: App, command: ReturnType<typeof commandItem>) => {
+/** The item as the Daemon records it: a Harness names the link, and some what it led to. */
+const located = (app: App, run: Run, command: ReturnType<typeof commandItem>) => {
   const { realCwd: _known, ...item } = command;
+  const said = run.told ? { realCwd: run.startedIn } : {};
 
-  return Effect.runPromise(app.places.located(WORKER, TurnItem.cases.CommandExecution.make(item)));
+  return Effect.runPromise(
+    app.places.located(WORKER, TurnItem.cases.CommandExecution.make({ ...item, ...said }))
+  );
+};
+
+const seen = async (app: App, run: Run) => {
+  const item = await located(app, run, commandItem(app.link, { id: run.name }));
+  await Effect.runPromise(app.codes.seen(workerModel(app.cwd), of(item)));
 };
 
 const pointLink = (app: Pick<App, "link">, to: string, version: number) => {
@@ -91,7 +104,7 @@ const pointLink = (app: Pick<App, "link">, to: string, version: number) => {
 };
 
 const complete = async (app: App, run: Run) => {
-  const item = await located(app, passedItem(app.link, { id: run.name, output: run.output }));
+  const item = await located(app, run, passedItem(app.link, { id: run.name, output: run.output }));
   const asked = app.tree.asked;
 
   const done = await Effect.runPromise(
@@ -135,10 +148,13 @@ const act = async (app: App, action: Act) => {
     return;
   }
 
-  if (action.op === "start") {
+  if (action.op === "start" || action.op === "announce") {
+    const told = action.op === "announce";
+
     const run: Run = {
       name: `${action.id}${app.all.length}`,
-      startedIn: app.leadsTo,
+      startedIn: told ? null : app.leadsTo,
+      told,
       ended: null,
       output: "",
       recorded: null,
@@ -146,13 +162,19 @@ const act = async (app: App, action: Act) => {
 
     app.runs.set(action.id, run);
     app.all.push(run);
-    const item = await located(app, commandItem(app.link, { id: run.name }));
-    await Effect.runPromise(app.codes.seen(workerModel(app.cwd), of(item)));
+    await seen(app, run);
 
     return;
   }
 
   const run = app.runs.get(action.id)!;
+
+  if (action.op === "tell") {
+    run.startedIn = app.leadsTo;
+    await seen(app, run);
+
+    return;
+  }
 
   if (action.op === "finish") run.ended = treeId(app.tree.version);
 
@@ -197,7 +219,7 @@ const daemon = host<App, Act, null, Snap>({
   },
 });
 
-type State = Record<Id, "idle" | "running" | "finished">;
+type State = Record<Id, "idle" | "announced" | "running" | "finished">;
 
 const IDS: ReadonlyArray<Id> = ["a", "b"];
 
@@ -212,13 +234,17 @@ export default test<Act, State, { daemon: typeof daemon }>({
     choice<Act>({ op: "settle" }, 4),
     ...IDS.flatMap((id): Choice<Act>[] => {
       if (w.state[id] === "running") return [choice<Act>({ op: "finish", id }, 2)];
-      const start = choice<Act>({ op: "start", id }, 2);
 
-      return w.state[id] === "finished" ? [start, choice<Act>({ op: "again", id })] : [start];
+      if (w.state[id] === "announced") return [choice<Act>({ op: "tell", id }, 2)];
+      const start = [choice<Act>({ op: "start", id }), choice<Act>({ op: "announce", id })];
+
+      return w.state[id] === "finished" ? [...start, choice<Act>({ op: "again", id })] : start;
     }),
   ],
   act(w, action) {
-    if (action.op === "start") w.state[action.id] = "running";
+    if (action.op === "start" || action.op === "tell") w.state[action.id] = "running";
+
+    if (action.op === "announce") w.state[action.id] = "announced";
 
     if (action.op === "finish") w.state[action.id] = "finished";
     w.hosts.daemon.send(action);
@@ -228,9 +254,10 @@ export default test<Act, State, { daemon: typeof daemon }>({
       if (run.recorded === null) continue;
       const { output, realCwd, root, tree } = run.recorded;
 
-      expect(realCwd ?? "", "a-directory-is-the-one-it-started-in").toEqual(run.startedIn);
+      expect(realCwd ?? "", "a-directory-is-the-one-it-started-in").toEqual(run.startedIn ?? "");
 
-      if (root !== undefined) expect(root, "code-is-read-where-it-started").toEqual(run.startedIn);
+      if (root !== undefined)
+        expect(root, "code-is-read-where-it-started").toEqual(run.startedIn ?? "");
 
       expect(output, "a-late-tree-keeps-the-newest-item").toEqual(run.output);
 

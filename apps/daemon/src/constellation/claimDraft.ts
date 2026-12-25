@@ -71,10 +71,11 @@ const canonical = (path: string) =>
 
 /** Where a command ran, by the path resolved as it ran; an older item's is resolved now. */
 const placeOf = async (root: string, item: CommandExecution) => {
+  // A command that first changes to a full path says where it ran, wherever it started.
+  if (item.ranOn?.root === root) return "inside";
   const cwd = item.realCwd === undefined ? await canonical(item.cwd) : item.realCwd;
 
-  // A command that first changes to a full path says where it ran, wherever it started.
-  if (cwd === null) return item.ranOn?.root === root ? "inside" : "unknown";
+  if (cwd === null) return "unknown";
 
   return isWithin(root, cwd) ? "inside" : "outside";
 };

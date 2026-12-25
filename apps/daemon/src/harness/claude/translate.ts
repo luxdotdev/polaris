@@ -23,6 +23,7 @@ import { type ReplyStats, SubagentId, type TurnId, TurnItem } from "@polaris/pro
 import { Option, Predicate } from "effect";
 import { ClaudeBackgroundTasks } from "./backgroundTasks.ts";
 import { type CommandChanges, CommandChangeJoin, commandChangeFields } from "./commandChanges.ts";
+import { type CommandStart, CommandStarts } from "./commandStarts.ts";
 import { FILE_TOOLS, FileToolStreams, fileChangeItem } from "./fileChange.ts";
 import type { Previous, ReadPrevious } from "./readPrevious.ts";
 
@@ -158,6 +159,8 @@ export interface ToolCall {
   readonly name: string;
   readonly input: ToolPayload;
   readonly cwd: string;
+  /** Where a Bash call started, resolved then; null while that isn't known (ADR 0011). */
+  readonly realCwd?: string | null;
   readonly status: ToolStatus;
   readonly resultText: string | null;
   /** The structured `tool_use_result`, when the SDK attached one. */
@@ -193,6 +196,7 @@ const commandItem = (call: ToolCall): TurnItem => {
     id: call.id,
     command: toolFields(call.input).command ?? "",
     cwd: call.cwd,
+    ...(call.realCwd !== undefined && { realCwd: call.realCwd }),
     output,
     exitCode: commandExitCode(call, result),
     status: call.status,
@@ -263,16 +267,18 @@ export class ClaudeTranslator {
   private readonly fileStreams = new FileToolStreams();
   private readonly sentCommands = new SentCommands();
   private readonly commandChanges = new CommandChangeJoin<{ scope: Scope; call: ToolCall }>();
+  private readonly starts: CommandStarts;
   private commandTurn = new AbortController();
 
   constructor(
-    private readonly cwd: string,
+    cwd: string,
     cursor: string | null = null,
     private readonly now: () => string = () => new Date().toISOString(),
     /** Reads a file before a Write overwrites it, and emits the patched item it gives. */
     private readonly files: FileReads | null = null
   ) {
     this.cursor = cursor;
+    this.starts = new CommandStarts(cwd);
   }
 
   /**
@@ -386,7 +392,7 @@ export class ClaudeTranslator {
             id,
             name: tool.name,
             input: tool.input,
-            cwd: this.cwd,
+            ...this.starts.take(id),
             status,
             resultText: null,
             structured: null,
@@ -701,7 +707,7 @@ export class ClaudeTranslator {
           id,
           name,
           input,
-          cwd: this.cwd,
+          ...this.starts.of(id),
           status: "running",
           resultText: null,
           structured: null,
@@ -726,7 +732,7 @@ export class ClaudeTranslator {
       id,
       name: tool.name,
       input: tool.input,
-      cwd: this.cwd,
+      ...this.starts.of(id),
       status: "running",
       resultText: null,
       structured: null,
@@ -741,6 +747,27 @@ export class ClaudeTranslator {
     return scope.subagentId === null
       ? this.turnId === scope.turnId
       : this.subagents.has(scope.subagentId);
+  }
+
+  /** A Bash call is about to run there; its hook can come before its `tool_use` or after it. */
+  onCommandStart(id: string, start: CommandStart): HarnessEvent[] {
+    if (this.finished.has(id)) return [];
+    this.starts.started(id, start);
+    const tool = this.tools.get(id);
+
+    if (tool === undefined || tool.name !== "Bash" || !this.live(tool.scope)) return [];
+
+    const item = toolItem({
+      id,
+      name: tool.name,
+      input: tool.input,
+      ...start,
+      status: "running",
+      resultText: null,
+      structured: null,
+    });
+
+    return [ItemUpdated({ ...scoped(tool.scope), item })];
   }
 
   /** A Bash call's working tree is being snapshotted (ADR 0117): its changes will follow. */
@@ -803,7 +830,7 @@ export class ClaudeTranslator {
       id,
       name: tool.name,
       input: tool.input,
-      cwd: this.cwd,
+      ...this.starts.take(id),
       status,
       resultText: toolResultText(block.content),
       structured,

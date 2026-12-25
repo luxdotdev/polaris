@@ -78,6 +78,8 @@ export class HookTranslator {
   private pendingPrompt: RequestId | null = null;
   private lastTool: { readonly name: string; readonly input: ToolPayload } | null = null;
   private plan: TurnItem | null = null;
+  /** Where each open call started: a PostToolUse hook says where the shell is after it. */
+  private readonly starts = new Map<string, string>();
   private ended = false;
   private readonly titles = new TitleWatch();
 
@@ -136,6 +138,7 @@ export class HookTranslator {
 
     events.push(HarnessEvent.TurnEnded({ turnId: this.turnId, status, error: null }));
     this.turnId = null;
+    this.starts.clear();
   }
 
   onHook(body: HookBody): HarnessEvent[] {
@@ -184,6 +187,7 @@ export class HookTranslator {
     this.lastTool = { name, input: body.tool_input };
 
     if (id === null || name === "TodoWrite") return;
+    this.starts.set(id, body.cwd ?? "");
     events.push(
       HarnessEvent.ItemUpdated({
         turnId,
@@ -223,7 +227,7 @@ export class HookTranslator {
           id,
           name,
           input: body.tool_input,
-          cwd: body.cwd ?? "",
+          cwd: this.starts.get(id) ?? body.cwd ?? "",
           status: failed ? (body.is_interrupt === true ? "declined" : "failed") : "completed",
           resultText: failed ? (body.error ?? "") : null,
           structured: failed ? null : body.tool_response,

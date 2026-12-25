@@ -41,6 +41,8 @@ interface Started {
   readonly root: string | null;
   /** Null when the Harness's own hooks snapshot around the command (ADR 0117). */
   readonly before: Before | null;
+  /** Its Harness hasn't said where it starts yet, so a later update may. */
+  readonly unsaid: boolean;
 }
 
 /** How long a completed command waits for its tree; one later than that completes again with it. */
@@ -204,7 +206,7 @@ export class CommandCodes {
       item.origin === "user" ||
       item.status !== "running" ||
       item.command === "" ||
-      this.started.has(this.key(of, item.id)) ||
+      this.started.get(this.key(of, item.id))?.unsaid === false ||
       isReadOnlyCommand(item.command) ||
       !ranForConstellation(model, of)
     )
@@ -219,6 +221,7 @@ export class CommandCodes {
       keep(this.started, this.key(of, item.id), {
         root,
         before: ours ? this.before(root) : null,
+        unsaid: place === null && item.realCwd === null,
       });
     });
   }
@@ -293,7 +296,11 @@ export class CommandCodes {
 
     if (start === undefined) return;
     const key = this.key(of, `launched:${item.command}`);
-    keep(this.started, key, this.started.has(key) ? { root: null, before: null } : start);
+    keep(
+      this.started,
+      key,
+      this.started.has(key) ? { root: null, before: null, unsaid: false } : start
+    );
   }
 
   /**

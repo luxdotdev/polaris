@@ -83,7 +83,12 @@ export class CommandPlaces {
   private async starting(known: Place | undefined, item: Command) {
     if (item.realCwd === null) return null;
 
-    return known?.cwd === item.cwd ? known.realCwd : resolved(item.cwd);
+    if (known?.cwd === item.cwd && known.realCwd !== null) return known.realCwd;
+
+    // A driver that resolved it before the command ran, which may come after the first update.
+    if (item.realCwd !== undefined) return item.realCwd;
+
+    return known?.cwd === item.cwd ? null : resolved(item.cwd);
   }
 
   /** Never resolved here: a link may have been re-pointed since the command started. */

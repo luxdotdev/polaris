@@ -127,28 +127,35 @@ commits, and a dirty flag can't tell that commit from another edit.
   hears of the command, without holding it, so an edit in the first moments of a command can
   come before that snapshot. One not finished when the command ends doesn't count.
 - A completion waits at most 400 ms for its tree. A later tree completes the item again.
-- The directory a command was sent to is read from its call's own input, resolved as the command
-  starts and kept (`engine/commandPlaces.ts`); nothing is resolved when it ends. A link re-pointed
-  meanwhile changes nothing.
+- The directory a command starts in is what its Harness says as it starts, resolved then and kept
+  (`engine/commandPlaces.ts`); nothing is resolved when it ends. A link re-pointed meanwhile
+  changes nothing.
   - An end that names the same directory, as it was sent or as it resolved, keeps it. An end that
     names another, or that no start was seen for, leaves it unknown. A command whose directory
     isn't known is never Verified, unless its text first changes to a full path. The refusal says
     so, and gives the `cd <worktree> && …` to rerun it with.
   - A background run keeps the directory of its launch. The call that collects it names only the
     command and directory, so launches of one command that resolved differently leave it unknown.
-  - An input that names no directory means the session's. Which field names it, and how that was
-    checked (2026-12-25):
+  - Claude Code's shell keeps a `cd` from one call to the next while it stays in the project or an
+    additional directory; a subagent starts where the main shell is and keeps none of its own.
+    Its PreToolUse hook names the shell's directory before each call runs, and the driver resolves
+    it there (`harness/claude/commandStarts.ts`). A call whose hook didn't come is unknown. In the
+    live check the hook was right after a `cd` that worked, failed or was reset, for calls sent
+    together, for a subagent held at an approval while the main shell moved, and for one in its
+    own worktree.
+  - Elsewhere each call starts in the session's directory unless its input names another. What
+    says where a call starts, and whether a `cd` in the call before moves it (2026-12-25):
 
-    | Harness | Field | Checked against |
-    |---|---|---|
-    | fx 0.0.19 | `cwd` | fixtures, live calls |
-    | Antigravity CLI 1.6.3 | none offered; `Cwd` read if sent | fixtures, live call |
-    | Cursor CLI 2026.12.01 | never reported, so unknown | live calls, its ACP source |
-    | OpenCode 2.4.3 | `workdir` | fixtures, its source |
-    | Codex | the item's `cwd` | fixtures |
-    | Muse Code 1.5.5 | `workdir` | its tool's description only |
-    | Copilot CLI | the common spellings | nothing: not installed, not documented |
-    | Claude Code 2.1.355 | none: the session's directory | its tool's input |
+    | Harness | Where a call starts | Checked against | A `cd` carries to the next call |
+    |---|---|---|---|
+    | Claude Code 2.1.355 | its PreToolUse hook's `cwd` | live calls, a fixture | yes, so the hook decides |
+    | fx 0.0.19 | `cwd` | fixtures, live calls | no: live |
+    | Antigravity CLI 1.6.3 | none offered; `Cwd` read if sent | fixtures, live call | no: live, 1.6.4 |
+    | Cursor CLI 2026.12.01 | never reported, so unknown | live calls, its ACP source | not needed: unknown |
+    | OpenCode 2.4.3 | `workdir` | fixtures, its source | no: live |
+    | Codex | the item's `cwd` | fixtures | no: live, 0.177.1 |
+    | Muse Code 1.5.5 | `workdir` | its tool's description only | no: its tool's description only |
+    | Copilot CLI | the common spellings | not checked: not installed | not checked |
 - From there, where it ran is what the command says: its starting directory and each `cd` or `pushd`
   to a plain path. `engine/commandDirectories.ts` follows the shell's own directory, and a subshell
   gives it back at its closing bracket. It answers with every directory a check can have run in,

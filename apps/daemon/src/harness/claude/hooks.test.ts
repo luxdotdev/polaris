@@ -48,6 +48,28 @@ const SettingsFile = Schema.fromJsonString(
 );
 
 describe("hookSettings", () => {
+  test("a command's row keeps the directory it started in when the shell moves on", () => {
+    const h = new HookTranslator({ cursor: "cs-1", ...sequence() });
+
+    const call = {
+      ...base,
+      tool_name: "Bash",
+      tool_use_id: "tu1",
+      tool_input: { command: "cd a" },
+    };
+
+    const cwds = [
+      { ...call, hook_event_name: "PreToolUse" },
+      { ...call, hook_event_name: "PostToolUse", cwd: "/work/repo/a", tool_response: {} },
+    ]
+      .flatMap((body) => h.onHook(parseHook(body)))
+      .flatMap((event) =>
+        "item" in event && TurnItem.guards.CommandExecution(event.item) ? [event.item.cwd] : []
+      );
+
+    expect(cwds).toEqual(["/work/repo", "/work/repo"]);
+  });
+
   test("subscribes every followed event over http with the bearer token and a short timeout", () => {
     const settings = hookSettings({ url: "http://127.0.0.1:9/hooks/s", token: "tok" });
     expect(Object.keys(settings.hooks)).toEqual([...FOLLOWED_HOOK_EVENTS]);
