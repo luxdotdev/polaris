@@ -72,7 +72,7 @@ import { voiceHandlers } from "./voice.ts";
 import { asideHandlers } from "./aside.ts";
 import { browserHandlers } from "../browser/ipc.ts";
 import { simulatorHandlers } from "../simulator/ipc.ts";
-import type { Registry as Browsers } from "../browser/registry.ts";
+import type { Browsers } from "../browser/index.ts";
 import { secretHandlers } from "./secrets.ts";
 import { Machines } from "../machines/service.ts";
 import type { NeedsYouSummary } from "../../shared/needsYou.ts";

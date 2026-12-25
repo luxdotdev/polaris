@@ -4,8 +4,9 @@
  * WebContentsViews in the Workspace's partition; the renderer drives them and lays out the
  * visible one. A tab is always named with its session, and main refuses a tab of another one.
  */
-import { SessionId, SubagentId, WorkspaceId } from "@polaris/protocol";
+import { HarnessKind, SessionId, SubagentId, WorkspaceId } from "@polaris/protocol";
 import { Schema } from "effect";
+import type { Appearance } from "./api.ts";
 
 const HostKey = Schema.String.check(Schema.isMinLength(1));
 
@@ -102,6 +103,46 @@ export class BrowserPickResult extends Schema.Class<BrowserPickResult>("BrowserP
   stack: Schema.Array(BrowserPickFrame),
 }) {}
 
+/** What a popped-out window shows of its session, which only the main window's renderer knows. */
+export const BrowserAbout = Schema.Struct({
+  sessionTitle: Schema.String,
+  harness: Schema.NullOr(HarnessKind),
+  /** The Host's name, for the empty state. */
+  hostLabel: Schema.String,
+  /** The Host stages attachments, so a picked element can go to the next message. */
+  canAttach: Schema.Boolean,
+});
+
+export type BrowserAbout = typeof BrowserAbout.Type;
+
+/** One session's Browser, named as every request names it. */
+export interface BrowserAt {
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+}
+
+/** An element picked in a popped-out window, which can't attach it to its session itself. */
+export interface BrowserPicked extends BrowserAt {
+  readonly workspaceId: WorkspaceId;
+  readonly result: BrowserPickResult;
+}
+
+/** A key pressed over the page that the window's bar acts on; `press` counts them. */
+export interface BrowserBarKey {
+  readonly press: number;
+  readonly key: "address" | "newTab";
+}
+
+/** Everything a popped-out window is told besides its tabs. */
+export interface BrowserWindowView extends BrowserAt {
+  readonly workspaceId: WorkspaceId;
+  readonly about: BrowserAbout;
+  readonly appearance: Appearance;
+  readonly barKey: BrowserBarKey | null;
+}
+
+const OnSession = Schema.Struct({ hostKey: HostKey, sessionId: SessionId });
+
 const OnTab = Schema.Struct({ hostKey: HostKey, sessionId: SessionId, tabId: BrowserTabId });
 
 export const BrowserRequestInputs = {
@@ -139,6 +180,19 @@ export const BrowserRequestInputs = {
   "browser.cancelPick": OnTab,
   /** Closes these sessions' tabs and forgets them: the renderer names sessions once archived. */
   "browser.forget": Schema.Struct({ hostKey: HostKey, sessionIds: Schema.Array(SessionId) }),
+  /**
+   * Moves the session's Browser into a window of its own, its live pages with it, or brings that
+   * window forward when it is out already (ADR 0169).
+   */
+  "browser.popOut": Schema.Struct({
+    ...OnSession.fields,
+    workspaceId: WorkspaceId,
+    about: BrowserAbout,
+  }),
+  /** Closes the session's window; its Browser is in Output again, every tab still open. */
+  "browser.bringBack": OnSession,
+  /** The session's title, Harness or Host changed while its Browser is out. */
+  "browser.describe": Schema.Struct({ ...OnSession.fields, about: BrowserAbout }),
   /** Every session mid-Turn: an agent drives a tab only during its session's Turn. */
   "browser.working": Schema.Struct({
     sessions: Schema.Array(Schema.Struct({ hostKey: HostKey, sessionId: SessionId })),
@@ -163,13 +217,22 @@ export interface BrowserRequestOutputs {
   readonly "browser.cancelPick": null;
   readonly "browser.forget": null;
   readonly "browser.working": null;
+  readonly "browser.popOut": null;
+  readonly "browser.bringBack": null;
+  readonly "browser.describe": null;
 }
 
 export const BrowserSubscriptionInputs = {
   /** One session's tabs (`BrowserTabEvent`): a `Snapshot`, then each change. */
-  "browser.tabs": Schema.Struct({ hostKey: HostKey, sessionId: SessionId }),
+  "browser.tabs": OnSession,
+  /** The sessions whose Browser is in a window of its own, now and on each change. */
+  "browser.windows": Schema.Struct({}),
+  /** A popped-out window's own session; any other window is refused. */
+  "browser.window": Schema.Struct({}),
 } as const;
 
 export interface BrowserSubscriptionItems {
   readonly "browser.tabs": BrowserTabEvent;
+  readonly "browser.windows": ReadonlyArray<BrowserAt>;
+  readonly "browser.window": BrowserWindowView;
 }

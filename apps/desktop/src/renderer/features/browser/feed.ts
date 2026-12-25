@@ -7,6 +7,7 @@ import { Predicate } from "effect";
 import { useEffect, useRef } from "react";
 import { hasClientCapability, polaris } from "../bridge.ts";
 import { stepBar, tabsSeen } from "./bar.ts";
+import { isBrowserOut } from "./out.ts";
 import { applyBrowserEvents, browserUi } from "./state.ts";
 
 export const browserKey = (hostKey: string, sessionId: string) => `${hostKey}\u0000${sessionId}`;
@@ -33,7 +34,11 @@ export const useBrowserFeed = (
           // The toolbar hears each fold as it lands, before the pane renders it.
           stepBar({ hostKey, sessionId }, tabsSeen(browserUi(key).tabs));
 
-          if (events.some((e) => Predicate.isTagged(e, "Opened") && e.byAgent))
+          // Popped out, the tab is on screen already: Output stays as the user has it.
+          if (
+            !isBrowserOut({ hostKey, sessionId }) &&
+            events.some((e) => Predicate.isTagged(e, "Opened") && e.byAgent)
+          )
             agentOpened.current();
         },
       }

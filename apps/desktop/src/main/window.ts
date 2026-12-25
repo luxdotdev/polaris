@@ -1,19 +1,41 @@
 /**
- * The single main window: the platform's title bar (chrome.ts), hardened web preferences,
- * and no navigation away from the app.
+ * The app's windows, the main one and popped-out Browsers' (ADR 0169), opened one way: the
+ * platform's title bar (chrome.ts), hardened web preferences, and no navigation away from the page.
  */
-import { BrowserWindow, nativeTheme, type Rectangle, screen, shell } from "electron";
-import type { Option } from "effect";
-import { clientPlatform, PLATFORM_ARG } from "../shared/platform.ts";
+import {
+  BrowserWindow,
+  type BrowserWindowConstructorOptions,
+  nativeTheme,
+  type Rectangle,
+  screen,
+  shell,
+} from "electron";
+import { Option } from "effect";
+import { type ClientPlatform, clientPlatform, PLATFORM_ARG } from "../shared/platform.ts";
 import { FRAME_WEB_PREFERENCES, subframeMayLoad } from "./frames.ts";
-import { chromeOptions, menuKeys, titleBarOverlay, WM_ENTERMENULOOP } from "./chrome.ts";
+import { markPopout } from "./appWindows.ts";
+import {
+  BROWSER_BAR_HEIGHT,
+  browserChromeOptions,
+  chromeOptions,
+  menuKeys,
+  TITLE_BAR_HEIGHT,
+  titleBarOverlay,
+  WM_ENTERMENULOOP,
+} from "./chrome.ts";
 import { popupAppMenu } from "./menu.ts";
 import { externalWindowOpenHandler } from "./externalLinks.ts";
-import { placeWindow, type Placement, type WindowState } from "./windowPlacement.ts";
+import {
+  placeWindow,
+  type Placement,
+  type WindowSize,
+  type WindowState,
+} from "./windowPlacement.ts";
 
-export interface MainWindowInput {
+export interface AppWindowInput {
   readonly url: string;
   readonly preload: string;
+  /** Pages the window itself may go to. */
   readonly trusted: (url: string) => boolean;
   /** Smoke tests and benchmarks keep the window hidden. */
   readonly show: boolean;
@@ -24,19 +46,49 @@ export interface MainWindowInput {
   readonly saveState: (state: WindowState) => void;
 }
 
-const DEFAULT_SIZE = { width: 1440, height: 900 };
+/** What sets one kind of window apart; everything that protects it is the same for all. */
+interface WindowKind {
+  readonly title: string;
+  readonly defaults: WindowSize;
+  readonly min: WindowSize;
+  readonly barHeight: number;
+  readonly chrome: (platform: ClientPlatform, dark: boolean) => BrowserWindowConstructorOptions;
+  readonly spellcheck: boolean;
+}
 
-const MIN_SIZE = { width: 760, height: 480 };
+const MAIN: WindowKind = {
+  title: "Polaris",
+  defaults: { width: 1440, height: 900 },
+  min: { width: 760, height: 480 },
+  barHeight: TITLE_BAR_HEIGHT,
+  chrome: chromeOptions,
+  // Only the composer opts in (index.html turns it off at the root); Linux would fetch Hunspell dictionaries.
+  spellcheck: clientPlatform() !== "linux",
+};
+
+const BROWSER: Omit<WindowKind, "title"> = {
+  defaults: { width: 1280, height: 860 },
+  min: { width: 480, height: 360 },
+  barHeight: BROWSER_BAR_HEIGHT,
+  chrome: browserChromeOptions,
+  spellcheck: false,
+};
+
+/** How far each popped-out window opens from the last, so none hides another. */
+const CASCADE = 24;
 
 const SAVE_DELAY_MS = 500;
 
-const currentPlacement = (saved: Option.Option<WindowState>): Placement =>
+const currentPlacement = (
+  saved: Option.Option<WindowState>,
+  { defaults, min }: WindowKind
+): Placement =>
   placeWindow({
     saved,
     displays: screen.getAllDisplays(),
     primary: screen.getPrimaryDisplay(),
-    defaults: DEFAULT_SIZE,
-    min: MIN_SIZE,
+    defaults,
+    min,
   });
 
 const wholePixels = (rect: Rectangle): Rectangle => ({
@@ -46,7 +98,7 @@ const wholePixels = (rect: Rectangle): Rectangle => ({
   height: Math.round(rect.height),
 });
 
-/** Saves on every change (moves and resizes debounced) and on close. */
+/** Saves on every change (moves and resizes debounced) and on close; returns a save for now. */
 const trackState = (win: BrowserWindow, initial: Placement, save: (s: WindowState) => void) => {
   let normal = initial.bounds;
 
@@ -88,49 +140,42 @@ const trackState = (win: BrowserWindow, initial: Placement, save: (s: WindowStat
   win.on("enter-full-screen", flush);
   win.on("leave-full-screen", flush);
   win.on("close", flush);
+
+  return flush;
 };
 
 /** DESIGN.md `bg-dark` / `bg-light`, so the first frame matches the theme. */
 export const windowBackground = () => (nativeTheme.shouldUseDarkColors ? "#1A1B1D" : "#FBFBFC");
 
-export const createMainWindow = (input: MainWindowInput) => {
+/** Opens a window with the limits every app window has; `flush` saves its place now. */
+const openWindow = (input: AppWindowInput, kind: WindowKind) => {
   const { url, preload, trusted, show, icon } = input;
   const platform = clientPlatform();
-  const placement = currentPlacement(input.savedState);
+  const placement = currentPlacement(input.savedState, kind);
 
   const win = new BrowserWindow({
     ...placement.bounds,
-    minWidth: MIN_SIZE.width,
-    minHeight: MIN_SIZE.height,
+    minWidth: kind.min.width,
+    minHeight: kind.min.height,
     show: false,
-    title: "Polaris",
+    title: kind.title,
     backgroundColor: windowBackground(),
-    ...chromeOptions(platform, nativeTheme.shouldUseDarkColors),
+    ...kind.chrome(platform, nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload,
       ...FRAME_WEB_PREFERENCES,
-      // Only the composer opts in (index.html turns it off at the root); Linux would fetch Hunspell dictionaries.
-      spellcheck: platform !== "linux",
+      spellcheck: kind.spellcheck,
       v8CacheOptions: "bypassHeatCheck",
       additionalArguments: [`${PLATFORM_ARG}${platform}`],
     },
   });
 
+  let flush = () => {};
+
   if (platform === "linux" && icon !== null) win.setIcon(icon);
 
-  if (platform === "win32") {
-    const keys = menuKeys();
-
-    // The menu bar stays hidden; F10 or a lone Alt drops the menu from the lockup instead.
-    win.setMenuBarVisibility(false);
-    win.webContents.on("before-input-event", (event, input) => {
-      if (!keys.opens(input)) return;
-      event.preventDefault();
-      popupAppMenu(win);
-    });
-    win.on("blur", keys.reset);
-    win.hookWindowMessage(WM_ENTERMENULOOP, keys.reset);
-  }
+  // The menu bar stays hidden: the main window drops the app menu from its lockup instead.
+  if (platform === "win32") win.setMenuBarVisibility(false);
 
   // A Visualization frame's sandbox has no `allow-popups`, so it never reaches this.
   win.webContents.setWindowOpenHandler(externalWindowOpenHandler((url) => shell.openExternal(url)));
@@ -143,15 +188,18 @@ export const createMainWindow = (input: MainWindowInput) => {
   win.webContents.on("will-frame-navigate", (event) => {
     if (!event.isMainFrame && !subframeMayLoad(event.url)) event.preventDefault();
   });
+
   // Appearance changes set themeSource, which lands here: the overlay follows the bar.
-  nativeTheme.on("updated", () => {
+  const retheme = () => {
     if (win.isDestroyed()) return;
     win.setBackgroundColor(windowBackground());
 
-    if (platform === "win32") {
-      win.setTitleBarOverlay(titleBarOverlay(nativeTheme.shouldUseDarkColors));
-    }
-  });
+    if (platform === "win32")
+      win.setTitleBarOverlay(titleBarOverlay(nativeTheme.shouldUseDarkColors, kind.barHeight));
+  };
+
+  nativeTheme.on("updated", retheme);
+  win.once("closed", () => nativeTheme.off("updated", retheme));
 
   // Smoke runs and benchmarks stay hidden, and leave the saved state alone.
   if (show) {
@@ -163,11 +211,65 @@ export const createMainWindow = (input: MainWindowInput) => {
 
       if (placement.fullScreen) win.setFullScreen(true);
 
-      trackState(win, placement, input.saveState);
+      flush = trackState(win, placement, input.saveState);
     });
   }
 
   void win.loadURL(url);
 
+  return { win, flush: () => flush() };
+};
+
+/** Windows: F10 or a lone Alt drops the app menu from the main window's lockup. */
+const dropMenuOnKeys = (win: BrowserWindow) => {
+  const keys = menuKeys();
+
+  win.webContents.on("before-input-event", (event, input) => {
+    if (!keys.opens(input)) return;
+    event.preventDefault();
+    popupAppMenu(win);
+  });
+  win.on("blur", keys.reset);
+  win.hookWindowMessage(WM_ENTERMENULOOP, keys.reset);
+};
+
+export const createMainWindow = (input: AppWindowInput) => {
+  const { win } = openWindow(input, MAIN);
+
+  if (clientPlatform() === "win32") dropMenuOnKeys(win);
+
   return win;
+};
+
+const cascaded = (saved: Option.Option<WindowState>, step: number) =>
+  Option.map(saved, (state) => ({
+    ...state,
+    bounds: {
+      ...state.bounds,
+      x: state.bounds.x + step * CASCADE,
+      y: state.bounds.y + step * CASCADE,
+    },
+  }));
+
+export interface PopoutWindowInput extends Omit<AppWindowInput, "trusted"> {
+  readonly title: string;
+  /** How many popped-out windows are open already. */
+  readonly others: number;
+}
+
+/** A popped-out Browser's window: it goes to no page but its own, and main names it. */
+export const createPopoutWindow = ({ title, others, ...input }: PopoutWindowInput) => {
+  const opened = openWindow(
+    {
+      ...input,
+      trusted: (target) => target === input.url,
+      savedState: cascaded(input.savedState, others),
+    },
+    { ...BROWSER, title }
+  );
+
+  markPopout(opened.win);
+  opened.win.on("page-title-updated", (event) => event.preventDefault());
+
+  return opened;
 };

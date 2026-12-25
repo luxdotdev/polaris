@@ -4,6 +4,7 @@
  */
 import { isHostAddress, type SessionId, type WorkspaceId } from "@polaris/protocol";
 import { polaris } from "../bridge.ts";
+import { isBrowserOut } from "./out.ts";
 
 export interface BrowserLinkTarget {
   readonly hostKey: string;
@@ -28,7 +29,7 @@ export const browserLinkOf = (href: string | null | undefined): string | null =>
   return isHostAddress(url.hostname) ? url.href : null;
 };
 
-/** Opens `url` in a new tab of the session's Browser; `show` brings the Browser forward once it has. */
+/** Opens `url` in a new tab of the session's Browser; `show` brings Output's forward, main a window's. */
 export const openBrowserLink = async (
   target: BrowserLinkTarget,
   url: string,
@@ -36,7 +37,7 @@ export const openBrowserLink = async (
 ): Promise<boolean> => {
   const result = await polaris().request("browser.openTab", { ...target, url });
 
-  if (result.ok) show();
+  if (result.ok && !isBrowserOut(target)) show();
 
   return result.ok;
 };

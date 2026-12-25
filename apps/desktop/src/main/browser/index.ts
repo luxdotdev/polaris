@@ -5,13 +5,23 @@
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { randomUUID } from "node:crypto";
 import { Effect, Option, Predicate, Stream } from "effect";
-import type { BrowserWindow } from "electron";
-import type { BrowserTabId } from "../../shared/browserContract.ts";
+import type { Appearance } from "../../shared/api.ts";
+import type {
+  BrowserAbout,
+  BrowserAt,
+  BrowserPicked,
+  BrowserTabId,
+} from "../../shared/browserContract.ts";
+import { appWindow, broadcast } from "../appWindows.ts";
 import { type ClientRuntime, HostDirectory } from "../hosts.ts";
+import { type OpenWindowDeps, openElectronWindow } from "./electronWindow.ts";
 import { openKeptTabs } from "./keptFile.ts";
 import { queueByKey } from "./order.ts";
-import { createRegistry, type Hosting } from "./registry.ts";
+import { keyAt } from "./places.ts";
+import { createRegistry, type Hosting, type Registry } from "./registry.ts";
 import { electronViews } from "./views.ts";
+import { type KeyPress, windowKeyOf } from "./windowKeys.ts";
+import { browserWindows } from "./windows.ts";
 
 export { BrowserRefused, type OpenTab, type Registry } from "./registry.ts";
 
@@ -21,10 +31,16 @@ export { browserPartition } from "./views.ts";
 
 export { browserHandlers, browserOpeners } from "./ipc.ts";
 
+export { followMainWindow } from "./electronWindow.ts";
+
+export { limitOf } from "./limit.ts";
+
 export interface BrowsersInput {
   readonly runtime: ClientRuntime;
   readonly userData: string;
-  readonly window: () => BrowserWindow | null;
+  /** How a popped-out session's window opens (ADR 0169). */
+  readonly popout: OpenWindowDeps;
+  readonly appearance: () => Appearance;
   /** H's partition setup (`configureBrowserSession`); none leaves the partition as Electron makes it. */
   readonly configureSession?: (
     hostKey: string,
@@ -79,12 +95,50 @@ export const createBrowsers = (input: BrowsersInput) => {
   const file = openKeptTabs(input.userData);
   const prefix = randomUUID().slice(0, 8);
   let counter = 0;
-  let registry: ReturnType<typeof createRegistry> | null = null;
+  let registry: Registry | null = null;
+
+  /** A key pressed in a popped-out window, over its bar or its page; true when it took it. */
+  const pressed = (at: BrowserAt, press: KeyPress) => {
+    const key = windowKeyOf(press, process.platform === "darwin");
+    const { hostKey, sessionId } = at;
+    const tabId = registry?.sessionTabs(hostKey, sessionId).activeTabId ?? null;
+
+    if (key === null || registry === null) return false;
+
+    if (key === "close") registry.bringBack(at);
+    else if (key === "address" || key === "newTab") windows.press(at, key);
+    else if (tabId === null) return true;
+    else if (key === "back" || key === "forward") registry[key](hostKey, sessionId, tabId);
+    else registry.reload(hostKey, sessionId, tabId, key === "hardReload");
+
+    return true;
+  };
+
+  const windows = browserWindows({
+    appearance: input.appearance,
+    open: (at, now, events) =>
+      openElectronWindow(
+        input.popout,
+        { at, ...now, onKey: (press) => pressed(at, press) },
+        events
+      ),
+    on: {
+      closed: (key) => registry?.windowClosed(key),
+      visible: (key, visible) => registry?.windowVisible(key, visible),
+      crashed: (at) => registry?.bringBack(at),
+      loading: (at) => registry?.hide(at.hostKey, at.sessionId, "window"),
+    },
+  });
 
   const views = electronViews({
-    window: input.window,
+    window: (home) => (home === null ? appWindow() : (windows.nativeOf(home)?.win ?? null)),
     configureSession: input.configureSession ?? (() => Promise.resolve()),
     onChange: (tabId, change) => registry?.tabChanged(tabId, change),
+    onKey: (tabId, press) => {
+      const at = registry?.sessionOfTab(tabId) ?? null;
+
+      return at !== null && windows.nativeOf(keyAt(at)) !== null && pressed(at, press);
+    },
     onPopup: (from, url) => {
       const state = registry?.sessionOfTab(from);
       const opener = state?.tabs.find((tab) => tab.tabId === from)?.openedBy;
@@ -96,8 +150,9 @@ export const createBrowsers = (input: BrowsersInput) => {
     },
   });
 
-  registry = createRegistry({
+  const created = createRegistry({
     views: views.host,
+    windows: windows.host,
     hosting: hostingOn(input.runtime),
     kept: file.read(),
     save: file.save,
@@ -106,11 +161,21 @@ export const createBrowsers = (input: BrowsersInput) => {
     workspaceOf: workspaceOn(input.runtime),
   });
 
+  registry = created;
+
   return {
-    ...registry,
+    ...created,
     contentsOf: views.contentsOf,
     routing: views.routing,
-    retireHost: views.retireHost,
+    retireHost: (hostKey: string) => {
+      created.bringBackWhere((at) => at.hostKey === hostKey);
+      views.retireHost(hostKey);
+    },
+    describe: (at: BrowserAt, about: BrowserAbout) => windows.describe(at, about),
+    appearanceChanged: windows.appearanceChanged,
+    subscribeWindow: windows.subscribe,
+    /** The main window attaches an element picked in a popped-out one. */
+    picked: (picked: BrowserPicked) => broadcast({ kind: "browser-picked", ...picked }),
     flush: file.flush,
   };
 };
