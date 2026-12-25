@@ -4,7 +4,7 @@
  */
 import { type ItemFileChange, TurnItem } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { liveRedaction, shownSoFar } from "./liveRedaction.ts";
+import { shownSoFar } from "./liveRedaction.ts";
 import { type Json, mapStrings, startedTail, type TextRedaction } from "./redaction.ts";
 
 /** Text a person or tool wrote, rather than one word such as a status or a block's type. */
@@ -18,11 +18,7 @@ const heldOutput = (output: Json, live: TextRedaction): Json =>
   mapStrings(output, (text) => (PROSE.test(text) ? shownSoFar(text) : wholeButStart(live)(text)));
 
 /** `item`, already redacted, without a tail of its text that may begin a live secret. */
-export const heldItem = (item: TurnItem): TurnItem => {
-  const live = liveRedaction();
-
-  if (live === null) return item;
-
+export const holdItem = (item: TurnItem, live: TextRedaction): TurnItem => {
   const start = wholeButStart(live);
   const orNull = (text: string | null) => (text === null ? null : start(text));
 

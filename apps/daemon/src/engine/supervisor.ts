@@ -37,8 +37,7 @@ import {
   isWatchOutput,
 } from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
-import { heldItem } from "../secrets/heldItem.ts";
-import { logRedactedError, logRedactedWarning } from "../secrets/liveRedaction.ts";
+import { heldItem, logRedactedError, logRedactedWarning } from "../secrets/liveRedaction.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";

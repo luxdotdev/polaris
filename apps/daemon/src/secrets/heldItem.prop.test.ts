@@ -3,8 +3,7 @@ import { TurnItem } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { Effect } from "effect";
-import { heldItem } from "./heldItem.ts";
-import { registerLiveRedaction } from "./liveRedaction.ts";
+import { heldItem, registerLiveRedaction } from "./liveRedaction.ts";
 import { type Json, REDACTED } from "./redaction.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
 
