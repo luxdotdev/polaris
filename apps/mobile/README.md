@@ -56,6 +56,16 @@ Only `__DEV__` builds read the variable; the bridge itself is a script and never
 them. An approval whose command runs past four lines is answered in the agent session, never
 inline. An Unseen agent session (ADR 0140) that stays in front for 5 seconds is marked seen on its
 Host (`feed/visits.ts`, run from the shell), so it leaves Finished on every Client.
+
+A cold start draws each linked Host's last known rows at once (ADR 0168). `cache/` keeps them:
+`record.ts` is the file's Schema and limits, `homeCache.ts` the writes and deletes, and
+`modules/polaris-home-cache` the files (complete data protection, out of backups; a new native
+module, so rebuild the development app). `feed/quiet.ts` decides what is said of a Connection State:
+"Updating" for a first attempt, nothing for a brief drop, else the true state. Screens read
+`shownHostsOf`; anything outside them (widgets, the Live Activity) reads `homeHostsOf`, which never
+holds a kept row. `bunx tear test src/home/cache/homeCache.tear.ts` checks unlinks against late
+writes.
+
 `scripts/home.daemon.slow.test.ts` approves, denies and answers against a real Daemon.
 `src/hosts/` is Paper M7: each Host's Connection State and route, read only.
 
