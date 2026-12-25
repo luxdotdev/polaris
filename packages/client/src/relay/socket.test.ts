@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
   decodeDataFrame,
   encodeControl,
@@ -6,9 +6,16 @@ import {
   relayAddress,
   toBase64Url,
 } from "@polaris/protocol/relay";
-import { generateRelayIdentity } from "@polaris/protocol/relay/party";
+import { generateRelayIdentity, generateStaticKeyPair } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
-import { PROBE_TIMEOUT_MS, RelaySocket, type RelaySocketSchedule } from "./socket.ts";
+import { openSession } from "./session.ts";
+import {
+  PROBE_TIMEOUT_MS,
+  RelaySocket,
+  type RelaySocketSchedule,
+  STALE_DIAL_MS,
+  STANDBY_AFTER_MS,
+} from "./socket.ts";
 
 const LIMITS = {
   maxMessageBytes: 1 << 20,
@@ -19,9 +26,13 @@ const LIMITS = {
   idleTimeoutSeconds: 60,
 };
 
-/** A relay that checks no proof: it greets each socket as `address` and, while `answering`, answers forwards. */
+/**
+ * A relay that checks no proof: while `greeting` it challenges each new socket and welcomes it as
+ * `address`; while `answering` it answers probes. Hosts behind it never answer.
+ */
 const fakeRelay = (address: RelayAddress) => {
-  const state = { dials: 0, probes: 0, answering: true };
+  const state = { dials: 0, proofs: 0, probes: 0, closes: 0, answering: true, greeting: true };
+  const sockets: Array<Bun.ServerWebSocket<undefined>> = [];
   const waiters: Array<() => void> = [];
 
   const notify = () => {
@@ -34,6 +45,14 @@ const fakeRelay = (address: RelayAddress) => {
     }
   };
 
+  const greet = (ws: Bun.ServerWebSocket<undefined>) => {
+    const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    ws.send(encodeControl({ t: "challenge", v: 1, nonce, limits: LIMITS }));
+  };
+
+  const answer = (ws: Bun.ServerWebSocket<undefined>) =>
+    ws.send(encodeControl({ t: "unreachable", peer: address }));
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -42,29 +61,39 @@ const fakeRelay = (address: RelayAddress) => {
     websocket: {
       open: (ws) => {
         state.dials++;
+        sockets.push(ws);
+
+        if (state.greeting) greet(ws);
         notify();
-        const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-        ws.send(encodeControl({ t: "challenge", v: 1, nonce, limits: LIMITS }));
       },
       message: (ws, message) => {
         if (Predicate.isString(message)) {
+          state.proofs++;
           ws.send(encodeControl({ t: "ready", address }));
 
           return;
         }
 
-        // Only probes travel here, each to the device's own address.
-        if (Option.isNone(decodeDataFrame(new Uint8Array(message)))) return;
+        // A probe is a forward to the device's own address; the rest is for a Host.
+        if (Option.getOrNull(decodeDataFrame(new Uint8Array(message)))?.peer !== address) return;
         state.probes++;
         notify();
 
-        if (state.answering) ws.send(encodeControl({ t: "unreachable", peer: address }));
+        if (state.answering) answer(ws);
+      },
+      close: () => {
+        state.closes++;
+        notify();
       },
     },
   });
 
   return {
     state,
+    sockets,
+    greet,
+    answer,
+    waitCloses: (count: number) => waitUntil(() => state.closes >= count),
     waitDials: (count: number) => waitUntil(() => state.dials >= count),
     waitProbes: (count: number) => waitUntil(() => state.probes >= count),
     url: `ws://127.0.0.1:${server.port}`,
@@ -124,10 +153,13 @@ const waitUntilChanged = async (socket: RelaySocket, holds: () => boolean) => {
 
 const cleanups: Array<() => void> = [];
 
-afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
+afterEach(() => {
+  setSystemTime();
+  cleanups.splice(0).forEach((cleanup) => cleanup());
+});
 
 /** A ready socket with a session listening for a Host, and what that session lost. */
-const setup = async () => {
+const setup = async (backoff: (attempt: number) => number = () => 0) => {
   const identity = generateRelayIdentity();
   const relay = fakeRelay(await relayAddress(identity.publicKey));
   const timers = manualSchedule();
@@ -136,7 +168,7 @@ const setup = async () => {
     url: relay.url,
     identity,
     reconnect: true,
-    backoff: () => 0,
+    backoff,
     scheduleProbe: timers.schedule,
   });
 
@@ -148,7 +180,7 @@ const setup = async () => {
   const host = await relayAddress(generateRelayIdentity().publicKey);
   socket.listen(host, { record: () => undefined, lost: (reason) => lost.push(reason) });
 
-  return { relay, socket, lost, timers };
+  return { relay, socket, lost, timers, host };
 };
 
 describe("a relay socket a session found quiet", () => {
@@ -183,6 +215,199 @@ describe("a relay socket a session found quiet", () => {
     await relay.waitDials(2);
 
     expect(lost).toEqual(["the relay stopped answering"]);
+  });
+});
+
+/** Runs the wait before the stand-by out; the probe's own, longer wait comes first. */
+const standbyDue = async (timers: ReturnType<typeof manualSchedule>) => {
+  const probe = await timers.nextTimer();
+  const standby = await timers.nextTimer();
+  expect([probe.ms, standby.ms]).toEqual([PROBE_TIMEOUT_MS, STANDBY_AFTER_MS]);
+  standby.fire();
+
+  return { probe, standby };
+};
+
+describe("a relay socket when the app comes back to the front", () => {
+  test("that is alive is kept, with its sessions, and dials nothing however often it happens", async () => {
+    const { relay, socket, lost, timers } = await setup();
+
+    for (let flip = 1; flip <= 5; flip++) {
+      const before = socket.heardMark;
+      // Three Hosts on one relay ask one question.
+
+      for (let host = 0; host < 3; host++) socket.cameToFront();
+      await relay.waitProbes(flip);
+      await waitUntilChanged(socket, () => socket.heardSince(before));
+      // Both waits were called off by the answer: running them out does nothing.
+      const { probe } = await standbyDue(timers);
+      probe.fire();
+    }
+
+    expect(relay.state).toMatchObject({ dials: 1, probes: 5 });
+    expect(lost).toEqual([]);
+    expect(socket.isReady).toBe(true);
+  });
+
+  test("that died silently gives way to one stand-by, without waiting out the probe", async () => {
+    const { relay, socket, lost, timers } = await setup();
+    relay.state.answering = false;
+
+    for (let host = 0; host < 3; host++) socket.cameToFront();
+    await standbyDue(timers);
+    await relay.waitDials(2);
+    // Coming to the front again while the stand-by dials starts no other.
+    socket.cameToFront();
+    await waitUntilChanged(socket, () => !socket.isReady);
+    await waitUntilChanged(socket, () => socket.isReady);
+
+    expect(lost).toEqual(["the relay stopped answering"]);
+    expect(relay.state).toMatchObject({ dials: 2, proofs: 2, probes: 1 });
+  });
+
+  test("that is only slow is kept, and the stand-by never proves the device's key", async () => {
+    const { relay, socket, lost, timers } = await setup();
+    relay.state.answering = false;
+    relay.state.greeting = false;
+
+    socket.cameToFront();
+    await relay.waitProbes(1);
+    const { probe } = await standbyDue(timers);
+    await relay.waitDials(2);
+    relay.answer(relay.sockets[0]!);
+    await relay.waitCloses(1);
+    probe.fire();
+
+    // Proving the key twice would make the relay close the older, live socket.
+    expect(relay.state).toMatchObject({ dials: 2, proofs: 1 });
+    expect(lost).toEqual([]);
+    expect(socket.isReady).toBe(true);
+  });
+
+  test("that still brings records is kept, though its probe's answer is queued behind them", async () => {
+    const { relay, socket, lost, timers, host } = await setup();
+    relay.state.answering = false;
+    relay.state.greeting = false;
+
+    socket.cameToFront();
+    await standbyDue(timers);
+    await relay.waitDials(2);
+    const before = socket.heardMark;
+    relay.sockets[0]!.send(encodeControl({ t: "presence", peer: host, online: true }));
+    await waitUntilChanged(socket, () => socket.heardSince(before));
+    relay.greet(relay.sockets[1]!);
+    await relay.waitCloses(1);
+
+    expect(relay.state).toMatchObject({ dials: 2, proofs: 1 });
+    expect(lost).toEqual([]);
+    expect(socket.isReady).toBe(true);
+  });
+
+  test("whose stand-by hangs since before the suspension gets another", async () => {
+    const { relay, socket, timers } = await setup();
+    relay.state.answering = false;
+    relay.state.greeting = false;
+
+    socket.cameToFront();
+    await standbyDue(timers);
+    await relay.waitDials(2);
+    setSystemTime(Date.now() + STALE_DIAL_MS);
+    relay.state.greeting = true;
+    socket.cameToFront();
+    await waitUntilChanged(socket, () => !socket.isReady);
+    await waitUntilChanged(socket, () => socket.isReady);
+
+    expect(relay.state).toMatchObject({ dials: 3, proofs: 2 });
+  });
+
+  test("that closes while it is being checked is redialled without a backoff", async () => {
+    // A backoff outlasts the test.
+    const { relay, socket } = await setup(() => 3_600_000);
+    relay.state.answering = false;
+
+    socket.cameToFront();
+    await relay.waitProbes(1);
+    relay.sockets[0]!.close();
+    await waitUntilChanged(socket, () => !socket.isReady);
+    await waitUntilChanged(socket, () => socket.isReady);
+
+    expect(relay.state.dials).toBe(2);
+  });
+
+  test("that is waiting out a backoff dials at once, and the backoff starts over", async () => {
+    const attempts: Array<number> = [];
+
+    const { relay, socket } = await setup((attempt) => {
+      attempts.push(attempt);
+
+      // The third wait outlasts the test: only coming to the front ends it.
+      return attempts.length === 3 ? 3_600_000 : 0;
+    });
+
+    relay.state.greeting = false;
+    relay.sockets[0]!.close();
+    await relay.waitDials(2);
+    relay.sockets[1]!.close();
+    await relay.waitDials(3);
+    relay.sockets[2]!.close();
+
+    while (attempts.length < 3) await socket.changed();
+
+    socket.cameToFront();
+    await relay.waitDials(4);
+    relay.sockets[3]!.close();
+    await relay.waitDials(5);
+
+    expect(attempts).toEqual([0, 1, 2, 0]);
+  });
+
+  test("that is just dialling goes on with that dial", async () => {
+    const { relay, socket } = await setup();
+    relay.state.greeting = false;
+    relay.sockets[0]!.close();
+    await relay.waitDials(2);
+
+    socket.cameToFront();
+    socket.cameToFront();
+    relay.greet(relay.sockets[1]!);
+    await waitUntilChanged(socket, () => socket.isReady);
+
+    expect(relay.state.dials).toBe(2);
+  });
+
+  test("whose dial hangs since before the suspension dials anew, once", async () => {
+    const { relay, socket } = await setup();
+    relay.state.greeting = false;
+    relay.sockets[0]!.close();
+    await relay.waitDials(2);
+
+    setSystemTime(Date.now() + STALE_DIAL_MS);
+    relay.state.greeting = true;
+    socket.cameToFront();
+    socket.cameToFront();
+    await waitUntilChanged(socket, () => socket.isReady);
+
+    expect(relay.state.dials).toBe(3);
+  });
+
+  test("a Host refusing one Account's handshake never ends another Account's session (ADR 0118)", async () => {
+    const { relay, socket, lost, host } = await setup();
+    const noise = generateStaticKeyPair();
+    const peer = { address: host, noiseKey: noise.publicKey };
+    relay.sockets[0]!.send(encodeControl({ t: "presence", peer: host, online: true }));
+
+    const refused = openSession(socket, peer, generateStaticKeyPair(), undefined, 50).then(
+      () => "opened",
+      (error: Error) => error.message
+    );
+
+    socket.cameToFront();
+    expect(await refused).toBe("the Host did not answer the handshake");
+    socket.cameToFront();
+    await relay.waitProbes(2);
+
+    expect(lost).toEqual([]);
+    expect(relay.state.dials).toBe(1);
   });
 });
 

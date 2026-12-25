@@ -35,6 +35,9 @@ The app is a Client, not an Extension: every screen shares one `HostConnection` 
 (`src/runtime/hostConnection.ts`), a `DaemonRpcs` client over a pluggable byte transport with
 `@polaris/client`'s Connection State machine. `src/runtime/hosts.tsx` provides them to React
 (`HostsProvider`, `useHosts`, `useHost`, `useHostStatus`, `useLiveHost`, `useHostRegistry`).
+Coming back from the background, `CheckAlive` calls each connection's `checkAlive`, the one entry
+point for it: the relay socket is checked once per relay and Hosts that aren't live are tried at
+once ([ADR 0167](../../docs/adr/0167-coming-to-the-front-checks-the-relay-socket-with-a-stand-by.md)).
 Release builds reach Hosts through the Polaris Relay; development builds also have the dev bridge.
 
 `dev:daemon` starts the dev bridge (`scripts/devBridge.ts`): a WebSocket on 127.0.0.1 that
