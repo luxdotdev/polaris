@@ -73,8 +73,14 @@ const isObject = (value: Json): value is JsonObject =>
 
 const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(value);
 
+/** A byte or word written as text, as `hex(b)` gives it. */
+const NUMBER_TEXT = /^-?(?:0[xXoO])?[0-9a-fA-F]{1,22}$/;
+
+const isNumeric = (value: Json): value is number | string =>
+  Predicate.isNumber(value) || (Predicate.isString(value) && NUMBER_TEXT.test(value));
+
 const numbersIn = (value: Json): ReadonlyArray<string> => {
-  if (Predicate.isNumber(value)) return [String(value)];
+  if (isNumeric(value)) return [String(value)];
 
   if (isArray(value)) return value.flatMap(numbersIn);
 
@@ -84,7 +90,7 @@ const numbersIn = (value: Json): ReadonlyArray<string> => {
 /** Whether the numbers directly in a list or object spell a secret together, as its bytes. */
 const spellSecret = (children: ReadonlyArray<Json>, text: (s: string) => string) => {
   const shown = children
-    .flatMap((child) => (Predicate.isNumber(child) ? [text(String(child))] : []))
+    .flatMap((child) => (isNumeric(child) ? [text(String(child))] : []))
     .join("\n");
 
   return text(shown) !== shown;
@@ -105,7 +111,7 @@ const redactNode = (value: Json, text: (s: string) => string, numbers: boolean):
   const bytes = numbers && spellSecret(Object.values(value), text);
 
   const redacted = (child: Json) =>
-    bytes && Predicate.isNumber(child) ? REDACTED : redactNode(child, text, numbers);
+    bytes && isNumeric(child) ? REDACTED : redactNode(child, text, numbers);
 
   return isArray(value)
     ? value.map(redacted)
@@ -113,7 +119,7 @@ const redactNode = (value: Json, text: (s: string) => string, numbers: boolean):
 };
 
 const hideNumbers = (value: Json): Json => {
-  if (Predicate.isNumber(value)) return REDACTED;
+  if (isNumeric(value)) return REDACTED;
 
   if (isArray(value)) return value.map(hideNumbers);
 
@@ -124,8 +130,8 @@ const hideNumbers = (value: Json): Json => {
 
 /**
  * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
- * secret becomes the redacted text, and so do numbers that are its bytes together; all are first
- * checked at once, so long lists cost one pass.
+ * secret becomes the redacted text, and so do numbers, also as strings, that are its bytes together;
+ * all are first checked at once, so long lists cost one pass.
  */
 export const redactDeep = (value: Json, text: (s: string) => string): Json => {
   const holdSecret = (node: Json) => {

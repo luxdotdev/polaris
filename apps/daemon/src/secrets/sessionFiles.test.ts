@@ -275,7 +275,7 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
       yield* files.write(S, files.reserve(S), Redacted.make(secret));
       const stream = [S, "turn-1", "item-1", "output", ""];
 
-      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y\n`].map((chunk) =>
+      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y.\n`].map((chunk) =>
         files.deltas.push(stream, chunk)
       );
 
@@ -289,7 +289,7 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
 
   expect(text).toEqual(encoded.map(() => "out [secret] end"));
   expect(item).toBe(encoded.map(() => "[secret]").join(" "));
-  expect(streamed).toBe("x [secret] y\n");
+  expect(streamed).toBe("x [secret] y.\n");
 });
 
 test("a short secret is redacted as a whole token, raw or encoded, and not inside words (V-230)", async () => {
