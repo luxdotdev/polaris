@@ -172,12 +172,14 @@ export const OpeningNotice = ({
   onSubmit,
   onTryAgain,
   onClose,
+  closeLabel = "Close tab",
 }: {
   readonly file: BinaryFile;
   readonly view: OpeningView;
   readonly onSubmit: (password: string) => void;
   readonly onTryAgain: () => void;
   readonly onClose: () => void;
+  readonly closeLabel?: string | undefined;
 }) => (
   <div className="pdf-viewer">
     <div role="status" className="pdf-notice">
@@ -209,7 +211,7 @@ export const OpeningNotice = ({
         </form>
       ) : null}
       <Button size="sm" onClick={onClose}>
-        Close tab
+        {closeLabel}
       </Button>
     </div>
   </div>

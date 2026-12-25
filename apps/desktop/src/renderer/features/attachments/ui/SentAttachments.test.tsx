@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { inHost } from "./host.testing.tsx";
 import { type SentAttachment, SentAttachments } from "./SentAttachments.tsx";
 
 let fake: FakeBridge;
@@ -51,7 +52,7 @@ const image = (): SentAttachment => ({
 
 test("a cleared image says No preview and doesn't open a viewer that would load forever", async () => {
   await act(async () => {
-    render(<SentAttachments hostKey="mac" attachments={[image()]} />);
+    render(inHost(<SentAttachments hostKey="mac" attachments={[image()]} />).tree);
   });
 
   await screen.findByText("No preview");
@@ -77,7 +78,7 @@ test("the viewer of an image the Host can't read says so instead of loading fore
   });
 
   await act(async () => {
-    render(<SentAttachments hostKey="mac" attachments={[image()]} />);
+    render(inHost(<SentAttachments hostKey="mac" attachments={[image()]} />).tree);
   });
 
   await act(async () => {
@@ -90,7 +91,7 @@ test("the viewer of an image the Host can't read says so instead of loading fore
   await waitFor(() =>
     expect(viewer.textContent).toContain("Couldn't read this image from its host")
   );
-  expect(viewer.textContent).not.toContain("Loading the image");
+  expect(viewer.textContent).not.toContain("Opening the image");
 });
 
 test("the viewer of an unreadable image with a preview shows the preview and says why", async () => {
@@ -106,7 +107,7 @@ test("the viewer of an unreadable image with a preview shows the preview and say
   });
 
   await act(async () => {
-    render(<SentAttachments hostKey="mac" attachments={[image()]} />);
+    render(inHost(<SentAttachments hostKey="mac" attachments={[image()]} />).tree);
   });
   await waitFor(() =>
     expect(screen.getByTestId("sent-image").getAttribute("data-state")).toBe("ready")
@@ -127,4 +128,10 @@ test("the viewer of an unreadable image with a preview shows the preview and say
     )
   );
   expect(viewer.querySelector("img")).not.toBeNull();
+
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement === screen.getByTestId("sent-image")).toBe(true)
+  );
+  expect(screen.queryByTestId("attachment-viewer")).toBeNull();
 });
