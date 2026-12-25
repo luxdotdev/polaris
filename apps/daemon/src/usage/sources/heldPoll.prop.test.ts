@@ -8,12 +8,20 @@ import { heldPoll } from "./heldPoll.ts";
 const EVERY_MIN = 5;
 
 const action = gen.oneOf(
-  gen.constantFrom("hold", "hold without access", "release", "signed out", "answered"),
+  gen.constantFrom(
+    "hold",
+    "hold without access",
+    "release",
+    "signed out",
+    "answered",
+    "turn off",
+    "turn on"
+  ),
   gen.int({ min: 1, max: 90 })
 );
 
 propTest(
-  "a held poll asks at once and on time, backs off while signed out, and never asks unheld",
+  "a held poll asks at once and on time, backs off while signed out, and never asks unheld or turned off",
   { timeout: 60_000 },
   property(gen.array(action, { maxLength: 25 }), (actions) =>
     Effect.runPromise(
@@ -21,6 +29,7 @@ propTest(
         let requests = 0;
         const poll = yield* heldPoll(EVERY_MIN * 60_000, () => void requests++);
         const holders: Array<{ readonly wanted: boolean; readonly scope: Scope.Closeable }> = [];
+        let on = true;
         let signedOut = false;
         let quietMinutes = 0;
 
@@ -34,8 +43,24 @@ propTest(
           holders.push({ wanted, scope });
           signedOut = false;
           quietMinutes = 0;
-          expect(requests).toBe(before + 1);
+          expect(requests).toBe(before + (on ? 1 : 0));
         });
+
+        // Between a poll's request and its answer too: the answers below may come after a turn.
+        const turn = (next: boolean) =>
+          Effect.sync(() => {
+            const before = requests;
+            const asks = next && !on && holders.some((holder) => holder.wanted);
+            poll.turn(next);
+
+            if (next !== on) {
+              signedOut = false;
+              quietMinutes = 0;
+            }
+
+            on = next;
+            expect(requests).toBe(before + (asks ? 1 : 0));
+          });
 
         for (const next of actions) {
           yield* Match.value(next).pipe(
@@ -48,6 +73,8 @@ propTest(
                 return holder === undefined ? Effect.void : Scope.close(holder.scope, Exit.void);
               })
             ),
+            Match.when("turn off", () => turn(false)),
+            Match.when("turn on", () => turn(true)),
             Match.when("signed out", () => {
               signedOut = true;
               quietMinutes = 2 * EVERY_MIN;
@@ -66,7 +93,7 @@ propTest(
                 const before = requests;
                 yield* TestClock.adjust(minutes * 60_000);
                 const asked = requests - before;
-                const wanted = holders.some((holder) => holder.wanted);
+                const wanted = on && holders.some((holder) => holder.wanted);
 
                 expect(asked).toBeLessThanOrEqual(wanted ? Math.ceil(minutes / EVERY_MIN) : 0);
 

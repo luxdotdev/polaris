@@ -57,6 +57,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
                   refreshLimitSources: external.refresh,
                   holdLimitSources: external.holdAgy,
                   codexBarSetting: sources.codexBarSetting,
+                  limitToolsEnabled: sources.limitTools?.enabled,
                 };
 
           const built = yield* Layer.buildWithMemoMap(

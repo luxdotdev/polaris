@@ -136,13 +136,15 @@ describe("hostQueryOf (13-1, 14-4)", () => {
 });
 
 describe("planLimitsBodyOf (13-1)", () => {
-  test("rows whenever there are limits; 'none reported' only once a Host was heard from", () => {
-    forEveryCombination({ heard: [false, true], rows: [0, 2] }, ({ heard, rows }) => {
-      const body = planLimitsBodyOf(heard, rows);
+  test("rows whenever there are limits; with none, off says so, else 'none reported' once heard", () => {
+    forEveryCombination({ heard: [false, true], rows: [0, 2], off: [false, true] }, (input) => {
+      const { heard, rows, off } = input;
+      const body = planLimitsBodyOf(heard, rows, off);
 
       expect(PlanLimitsBody.$is("Limits")(body)).toBe(rows > 0);
-      expect(PlanLimitsBody.$is("Empty")(body)).toBe(rows === 0 && heard);
-      expect(PlanLimitsBody.$is("Reading")(body)).toBe(rows === 0 && !heard);
+      expect(PlanLimitsBody.$is("Empty")(body)).toBe(rows === 0 && !off && heard);
+      expect(PlanLimitsBody.$is("Reading")(body)).toBe(rows === 0 && !off && !heard);
+      expect(PlanLimitsBody.$is("Off")(body)).toBe(rows === 0 && off);
     });
   });
 

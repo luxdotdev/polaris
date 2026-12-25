@@ -183,6 +183,11 @@ export const REQUEST_CLASSIFICATION: Readonly<Record<RequestMethod, EntryClassif
   ),
   "usage.codexbar": forwarded("settings.get", "Daemon `settings.get` (usage.codexbar)"),
   "usage.setCodexbar": forwarded("settings.set", "Daemon `settings.set` (usage.codexbar)"),
+  "usage.planLimitTools": forwarded("settings.get", "Daemon `settings.get` (usage.planLimitTools)"),
+  "usage.setPlanLimitTools": forwarded(
+    "settings.set",
+    "Daemon `settings.set` (usage.planLimitTools)"
+  ),
 
   // ── Terminal (Daemon-forwarded, hidden in Web App v1) ──────────────────────
   "terminal.open": forwardedHidden("Daemon `terminal.open`", "terminal"),

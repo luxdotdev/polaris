@@ -46,6 +46,7 @@ import { type UsageWriter, writerOver } from "./writer.ts";
 import {
   absenceKey,
   accountKey,
+  emptyAgy,
   emptyCodexBar,
   LimitSourceCache,
   pruneSource,
@@ -78,6 +79,8 @@ export interface UsageIndexOptions {
   readonly codexbarFound?: Effect.Effect<boolean>;
   /** Clears old CodexBar readings before serving the first snapshot when the Host disabled it. */
   readonly codexBarSetting?: Effect.Effect<boolean | null | undefined>;
+  /** Clears what every installed tool reported before the first snapshot when the Host turned them off. */
+  readonly limitToolsEnabled?: Effect.Effect<boolean> | undefined;
   /** Queues a background refresh after a watch takes its snapshot. */
   readonly refreshLimitSources?: Effect.Effect<void>;
   /** Keeps a Harness's own CLI source polled while the watch lives and `wanted` says so. */
@@ -226,7 +229,10 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const loadedLimits = yield* Effect.cached(
     Effect.gen(function* () {
       const { writer, history } = yield* opened;
-      const disabled = (yield* options.codexBarSetting ?? Effect.succeed(null)) === false;
+      const toolsOff = !(yield* options.limitToolsEnabled ?? Effect.succeed(true));
+
+      const codexBarOff =
+        toolsOff || (yield* options.codexBarSetting ?? Effect.succeed(null)) === false;
 
       for (const limit of writer.planLimits()) limits.set(planLimitKey(limit), limit);
 
@@ -239,7 +245,9 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
       plans.load(writer);
 
-      if (disabled) pruneSource(emptyCodexBar, limits, absent, writer, history);
+      if (toolsOff) pruneSource(emptyAgy, limits, absent, writer, history);
+
+      if (codexBarOff) pruneSource(emptyCodexBar, limits, absent, writer, history);
     })
   );
 

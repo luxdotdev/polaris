@@ -59,6 +59,7 @@ test("CodexBar auto-detection is the default and can be disabled on this Host", 
   expect(() => store.set("usage.codexbar", "false")).toThrow();
   store.set("usage.codexbar", null);
   expect(hostSettings(path).get("usage.codexbar").value).toBeNull();
+  expect(store.get("usage.planLimitTools")).toMatchObject({ value: true, userOnly: true });
 });
 
 test("Shell Integration defaults on and can be disabled on one Host", () => {

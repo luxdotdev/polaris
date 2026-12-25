@@ -382,6 +382,8 @@ export const Capability = Schema.Literals([
   "usage.plan-limit-window-removals",
   /** `usage.watch` sends `PlanEvidenceChanged`, the newest named plan per account (ENG-1342). */
   "usage.plan-evidence",
+  /** The `usage.planLimitTools` Host Setting: whether providers' own tools run for Plan Limits. */
+  "usage.plan-limit-tools",
   /**
    * The Review commands and events below each need their capability on both
    * sides: a Daemon sends their events only to Clients that announced it.
