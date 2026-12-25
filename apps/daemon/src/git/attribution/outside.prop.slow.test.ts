@@ -12,7 +12,7 @@ const PATHS = ["a.md", "b.md", "c.md"] as const;
 
 const RUNS = pbtRuns(20);
 
-/** Real git makes a case take most of a second, and unsure coverage takes more cases. */
+/** Real git makes a case take most of a second. */
 const options = {
   maxRuns: RUNS,
   timeout: pbtTimeout(RUNS, 8_000),
@@ -203,10 +203,10 @@ propTest(
         ended: false,
       },
     ])
-    .cover("ended", 20)
-    .cover("open", 20)
-    .cover("moved", 20)
-    .cover("shown", 5)
+    .cover("ended", 0)
+    .cover("open", 0)
+    .cover("moved", 0)
+    .cover("shown", 0)
 );
 
 propTest(

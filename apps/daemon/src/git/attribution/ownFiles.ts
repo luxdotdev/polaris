@@ -46,23 +46,39 @@ const goneClaims = ({ mine, others }: Evidence, left: Left): ReadonlyArray<Claim
   });
 };
 
-/** What others added to files still there that neither the diff holds nor their own tools took out. */
+/** The lines a writer left in a file, by its claims in order; a command may have seen another's removal. */
+const linesLeft = (claims: ReadonlyArray<Claim>): ReadonlySet<string> => {
+  const left = new Set<string>();
+
+  for (const { how, edits } of claims)
+    for (const { removed, added } of edits ?? []) {
+      if (how !== "command") for (const line of removed) left.delete(line);
+
+      for (const line of added) left.add(line);
+    }
+
+  return left;
+};
+
+/** What others left in files still there that the diff no longer holds. */
 const goneLines = ({ others }: Evidence, left: Left, diffs: Diffs): ReadonlyArray<LineEdit> =>
-  [...claimedPaths(others)].flatMap((path) => {
-    if (!isHere(left, path)) return [];
-    const claims = [...others.values()].flatMap((writer) => writer.claims.get(path) ?? []);
+  [...others.values()].flatMap((writer) =>
+    [...writer.claims].flatMap(([path, claims]) => {
+      if (!isHere(left, path)) return [];
+      const now = new Set((diffs.get(path) ?? []).flatMap((edit) => edit.added));
+      const added = [...linesLeft(claims)].filter((line) => !now.has(line));
 
-    const kept = new Set([
-      ...(diffs.get(path) ?? []).flatMap(({ added }) => added),
-      ...known(claims.filter(isEdit)).flatMap(({ removed }) => removed),
-    ]);
+      return added.length === 0 ? [] : [{ removed: [], added }];
+    })
+  );
 
-    const added = known(claims)
-      .flatMap((edit) => edit.added)
-      .filter((line) => !kept.has(line));
-
-    return added.length === 0 ? [] : [{ removed: [], added }];
-  });
+/** The files still there that another changed in a way known by name alone: its text may have left. */
+const namedHere = ({ others }: Evidence, left: Left): ReadonlyArray<string> =>
+  [...others.values()].flatMap((writer) =>
+    [...writer.claims].flatMap(([path, claims]) =>
+      isHere(left, path) && nameOnly(claims) ? [path] : []
+    )
+  );
 
 /** Both have commands that changed more files than they list: a gone one may be in neither list. */
 const bothCutShort = ({ mine, others }: Evidence) =>
@@ -85,9 +101,24 @@ const unknownFrom = ({ others }: Evidence): number =>
 /** The text of others' that isn't where they put it, and whether any may be missing. */
 const movedText = (evidence: Evidence, left: Left, diffs: Diffs) => {
   const gone = goneClaims(evidence, left);
-  const lines = [...known(gone), ...goneLines(evidence, left, diffs)];
+  const named = namedHere(evidence, left);
 
-  return { lines, any: gone.length + lines.length > 0, unread: nameOnly(gone) };
+  // What this session's commands took out of such a file may be the other's.
+  const taken = named.flatMap((path) =>
+    claimsOn(evidence.mine, path).filter((claim) => !isEdit(claim))
+  );
+
+  const lines = [
+    ...known(gone),
+    ...goneLines(evidence, left, diffs),
+    ...known(taken).map(({ removed }): LineEdit => ({ removed: [], added: removed })),
+  ];
+
+  return {
+    lines,
+    any: gone.length + lines.length + named.length > 0,
+    unread: nameOnly(gone) || nameOnly(taken),
+  };
 };
 
 /** The paths whose lines say whether others' text is still where they put it. */

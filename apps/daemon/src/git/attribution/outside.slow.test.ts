@@ -1,4 +1,4 @@
-/** What a Teammate reads when a session that started in another repository worked here (V-518). */
+/** What a Teammate reads once another session's files moved, wherever it started (V-518). */
 import { afterEach, describe, expect, test } from "bun:test";
 import { HEAVY_GIT_MS } from "../testing.ts";
 import { SharedCheckout, type SharedSession, TEAMMATE } from "./testing.ts";
@@ -42,7 +42,7 @@ const expectOwnOnly = async (session: SharedSession, more: number) => {
   expect({ files, other }).toEqual({ files: ["src/pears.ts"], other: { files: [], more } });
 };
 
-describe("a session from another repository that wrote here", () => {
+describe("another session that wrote here", () => {
   it("while its Turn is open, a write not recorded yet stays out though its earlier file is gone", async () => {
     const { checkout, mine, away } = await outside();
     await away.start();
@@ -76,6 +76,21 @@ describe("a session from another repository that wrote here", () => {
     await away.end();
 
     await expectOwnOnly(mine, 1);
+  });
+
+  it("so does one another's command made, known by name alone, moved with a new file in its place", async () => {
+    const checkout = await repository();
+    const mine = await (await checkout.session("Prune the pears")).start();
+    const theirs = await (await checkout.session("Water the plums")).start();
+    await mine.edit("src/pears.ts", { from: "pear 3", to: "pear three" });
+    await theirs.command(() => checkout.write("plan.md", "secret plan\n"), { patches: false });
+    await theirs.say();
+    await mine.command(() => checkout.move("plan.md", "notes.md"));
+    await mine.command(() => checkout.write("plan.md", "new\n"));
+    await mine.end();
+    await theirs.end();
+
+    await expectOwnOnly(mine, 2);
   });
 
   it("so does what its Harness Subagent wrote after the Turn that started it", async () => {

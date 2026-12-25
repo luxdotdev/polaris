@@ -84,4 +84,22 @@ test("so does text gone from a file still there, unless the other took it out it
   };
 
   expect(read(mine, rewritten, files)).toEqual(["a.md"]);
+
+  const putBack = {
+    ...writer({}),
+    claims: new Map([["b.md", [tool(["plan"], ["new"]), tool(["new"], ["plan"])]]]),
+  };
+
+  expect(read(mine, putBack, files)).toEqual([]);
+});
+
+test("nor is a file shown that may hold text moved from one the other changed by name alone", () => {
+  const files = { "a.md": "plan", "b.md": "new" };
+  const theirs = writer({ "b.md": named });
+  const took: Claim = { how: "command", edits: [{ removed: ["plan"], added: ["new"] }] };
+
+  expect(read(writer({ "a.md": command("plan"), "b.md": took }), theirs, files)).toEqual([]);
+  expect(read(writer({ "a.md": command("plan"), "b.md": named }), theirs, files)).toEqual([]);
+  // This session's commands took nothing out of that file.
+  expect(read(writer({ "a.md": command("plan") }), theirs, files)).toEqual(["a.md"]);
 });
