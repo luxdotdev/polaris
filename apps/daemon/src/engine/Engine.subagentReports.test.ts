@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BackgroundTask,
@@ -7,18 +6,20 @@ import {
   DomainEvent,
   TurnTrigger,
   PersonId,
+  SessionId,
   Share,
   ShareId,
   SharePerson,
   ShareTarget,
   TurnItem,
 } from "@polaris/protocol";
-import { Clock, Deferred, Duration, Effect, Fiber, Predicate, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Predicate, Redacted, Stream } from "effect";
 import { callHeading } from "../cli/mcpGateway/callFrames.ts";
 import { GATEWAY_NAME, GATEWAY_TOOLS } from "../cli/mcpGateway/file.ts";
 import { committedEvent } from "../constellation/events.testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
+import { sessionSecretFiles } from "../secrets/sessionFiles.ts";
 import { Engine } from "./Engine.ts";
 import { sessionTools } from "../mcp/sessions/index.ts";
 import { readHistoryTool } from "../mcp/tools/history.ts";
@@ -40,7 +41,10 @@ import {
   startParent,
   testLayerFor,
 } from "../subagents/delivery/reports.testing.ts";
+import { ownPolarisHome } from "./polarisHome.testing.ts";
 import { makeFakeDriver, makeFakes, tempDir, waitFor, waitUntil } from "./testing.ts";
+
+ownPolarisHome();
 
 const testLayer = testLayerFor(makeFakes);
 
@@ -392,73 +396,67 @@ test("a gateway call's foreground report is receipted when a live secret is reda
   const driver = makeFakeDriver("codex");
   const value = "tskey-auth-sibling-of-the-report";
 
-  // A live secret of another session, under a name the store's start-up sweep takes as its own.
-  const secrets = join(
-    polarisHome(),
-    "secrets",
-    "sessions",
-    Buffer.from("eng-1436").toString("hex")
+  // Another session's secret, saved before this Engine starts, which makes it live again.
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const files = yield* sessionSecretFiles(join(polarisHome(), "secrets", "sessions"));
+        const other = SessionId.make("eng-1436");
+        yield* files.write(other, files.reserve(other), Redacted.make(value));
+      })
+    )
   );
 
-  mkdirSync(secrets, { recursive: true });
-  // The sweep arms only names the store writes: 32 hex digits.
-  writeFileSync(join(secrets, "5eed".repeat(8)), value);
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const parent = yield* startParent(driver);
+        const turnId = parent.turns[0]!.id;
+        const taken = childEvents(parent.session, parent.turns[0]!, "foreground", false);
+        yield* projectEnded([taken], () => "Already taken");
 
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const parent = yield* startParent(driver);
-          const turnId = parent.turns[0]!.id;
-          const taken = childEvents(parent.session, parent.turns[0]!, "foreground", false);
-          yield* projectEnded([taken], () => "Already taken");
+        const report = yield* awaitForegroundReports(PARENT, [
+          { sessionId: taken.id, name: taken.name },
+        ]);
 
-          const report = yield* awaitForegroundReports(PARENT, [
-            { sessionId: taken.id, name: taken.name },
-          ]);
+        const store = yield* EventStore;
+        const sibling = `the key is ${value}`;
+        const pending = store.subagentReports.pending(PARENT);
+        expect((yield* pending).map(({ turn }) => turn.id)).toEqual([taken.turn.id]);
 
-          const store = yield* EventStore;
-          const sibling = `the key is ${value}`;
-          const pending = store.subagentReports.pending(PARENT);
-          expect((yield* pending).map(({ turn }) => turn.id)).toEqual([taken.turn.id]);
+        const recorded = yield* committedEvent(
+          (event) => DomainEvent.guards.TurnItemCompleted(event) && event.item.id === "gateway-call"
+        );
 
-          const recorded = yield* committedEvent(
-            (event) =>
-              DomainEvent.guards.TurnItemCompleted(event) && event.item.id === "gateway-call"
-          );
+        driver.latest(PARENT)!.emit(
+          HarnessEvent.ItemCompleted({
+            turnId,
+            item: TurnItem.cases.ToolCall.make({
+              id: "gateway-call",
+              name: `${GATEWAY_NAME}.${GATEWAY_TOOLS.call}`,
+              kind: "mcp",
+              mcp: { server: GATEWAY_NAME, tool: GATEWAY_TOOLS.call },
+              input: {
+                calls: ["polaris.subagent", "polaris.status"].map((tool) => ({ tool })),
+              },
+              output: [
+                callHeading(0, "polaris.subagent", true, [report.length]),
+                report,
+                callHeading(1, "polaris.status", true, [sibling.length]),
+                sibling,
+              ].map((text) => ({ type: "text", text })),
+              status: "completed",
+            }),
+          })
+        );
 
-          driver.latest(PARENT)!.emit(
-            HarnessEvent.ItemCompleted({
-              turnId,
-              item: TurnItem.cases.ToolCall.make({
-                id: "gateway-call",
-                name: `${GATEWAY_NAME}.${GATEWAY_TOOLS.call}`,
-                kind: "mcp",
-                mcp: { server: GATEWAY_NAME, tool: GATEWAY_TOOLS.call },
-                input: {
-                  calls: ["polaris.subagent", "polaris.status"].map((tool) => ({ tool })),
-                },
-                output: [
-                  callHeading(0, "polaris.subagent", true, [report.length]),
-                  report,
-                  callHeading(1, "polaris.status", true, [sibling.length]),
-                  sibling,
-                ].map((text) => ({ type: "text", text })),
-                status: "completed",
-              }),
-            })
-          );
-
-          const item = JSON.stringify(yield* recorded);
-          expect(item).toContain("the key is [secret]");
-          expect(item).not.toContain(value);
-          expect(yield* pending).toEqual([]);
-        })
-      ).pipe(Effect.provide(testLayer([driver])))
-    );
-  } finally {
-    rmSync(secrets, { recursive: true, force: true });
-  }
+        const item = JSON.stringify(yield* recorded);
+        expect(item).toContain("the key is [secret]");
+        expect(item).not.toContain(value);
+        expect(yield* pending).toEqual([]);
+      })
+    ).pipe(Effect.provide(testLayer([driver])))
+  );
 });
 
 test.each(["return", "archive"] as const)(

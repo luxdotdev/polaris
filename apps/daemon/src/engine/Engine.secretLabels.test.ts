@@ -20,6 +20,7 @@ import { assistant, FakeClaude } from "../harness/claude/fakeClaude.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
+import { ownPolarisHome } from "./polarisHome.testing.ts";
 import { UserDecisionOutcome } from "./userDecisions.ts";
 import {
   cid,
@@ -31,6 +32,8 @@ import {
   waitFor,
   waitUntil,
 } from "./testing.ts";
+
+ownPolarisHome();
 
 type Env = Engine | EventStore;
 
