@@ -218,7 +218,7 @@ export class EventStore extends Context.Service<
     readonly readSubagents: (
       options: TurnsUpTo
     ) => Effect.Effect<ReadonlyMap<TurnId, ReadonlyArray<SubagentDetail>>, ServiceError>;
-    /** The Turns with a command, or a file tool's change, that names one of `paths`; Subagents' too. */
+    /** The Turns with a command, or a file tool's change, that may name one of `paths`; Subagents' too. */
     readonly turnsNaming: TurnsNaming;
     /** Risk Summaries and Verdicts, which live in SQL only (`review.ts`). */
     readonly review: ReviewReads;
