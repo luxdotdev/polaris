@@ -101,7 +101,7 @@ export interface HostConnection {
   readonly run: <A, E>(use: (client: DaemonClient) => Effect.Effect<A, E>) => Promise<A>;
   readonly retryNow: () => void;
   /**
-   * The app came back to the front (ADR 0155), the one call for it, whatever the state. The
+   * The app came back to the front (ADR 0167), the one call for it, whatever the state. The
    * route checks its shared socket. A live connection must also answer a ping in time, or it is
    * dropped and reconnected. A Host that isn't live is tried at once, its backoff and Offline
    * clock started afresh, unless only the user can fix its failure.

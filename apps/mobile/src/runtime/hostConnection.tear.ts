@@ -1,7 +1,7 @@
 /**
  * A Host's connection status (19-6) under interleavings: attempts that fail, hang or connect,
  * Retry now while waiting or while an attempt is in flight, and close at any point. The app also
- * leaves, is suspended and comes back, and a live link dies in silence (ADR 0155).
+ * leaves, is suspended and comes back, and a live link dies in silence (ADR 0167).
  */
 import { assert, choice, type Choice, host, test } from "@anomaly/tear/mbt";
 import { ConnectFailure } from "@polaris/client/failures";

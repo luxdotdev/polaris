@@ -220,7 +220,7 @@ test("after Unlink on the phone, the Host refuses its old key", async () => {
 
 // ENG-484: the relay's pings never reach JS, so only the phone itself finds a dead link: by its
 // pings, or at once when the app comes back to the front (`checkAlive`), which replaces the
-// socket itself (ADR 0155): the connection's own pong would take minutes here.
+// socket itself (ADR 0167): the connection's own pong would take minutes here.
 test.each([
   { found: "by its pings", pingIntervalMs: 200, aliveTimeoutMs: 500, checkAlive: false },
   {

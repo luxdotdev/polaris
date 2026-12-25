@@ -19,7 +19,7 @@
  *   Offline, retried every `offlineRetryMs`.
  * - A Client that gets suspended (a phone's app) counts only the time it was in use: a
  *   failure while `away`, and coming back (`resumed`), start the Offline clock again, and
- *   `resumed` starts the backoff again too (ADR 0155).
+ *   `resumed` starts the backoff again too (ADR 0167).
  */
 import type { ConnectionState } from "@polaris/protocol";
 import { setup, types } from "xstate/fsm";

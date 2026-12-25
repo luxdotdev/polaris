@@ -4,7 +4,7 @@
  * records to the sessions listening for them. Reconnects with backoff and full jitter
  * while it is wanted; idle, it sends nothing (the relay pings). The relay's pings never
  * reach JS, so a socket that died without closing is found out by a session (`suspect`), or
- * when the app comes back to the front (`cameToFront`, ADR 0155).
+ * when the app comes back to the front (`cameToFront`, ADR 0167).
  */
 import {
   decodeDataFrame,
@@ -175,7 +175,7 @@ export class RelaySocket {
   /**
    * The app came back to the front: a pending backoff ends now, and a socket that looks open
    * proves it. One that doesn't answer within `STANDBY_AFTER_MS` gets a stand-by dialled beside
-   * it, and whichever the relay answers on first is kept (ADR 0155). Calling it again, as each
+   * it, and whichever the relay answers on first is kept (ADR 0167). Calling it again, as each
    * Host on this relay does, starts nothing new.
    */
   cameToFront(): void {

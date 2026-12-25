@@ -68,7 +68,7 @@ Verified on WSL 2.7.11 / Windows 11 (October 2026; results in ADR 0036). To repe
 | `polaris` not installed, no Daemon running, protocol mismatch | Needs Attention | every 2 min, or `retryNow` after the install / upgrade flow |
 | No Daemon running within 30 s of a drop | Reconnecting | backoff (a Daemon restart or upgrade) |
 | Transient failures for 10 min since the last good connection | Offline | every 10 min, or `retryNow` |
-| The app came back to the front (the Mobile App only) | Reconnecting, unless only the user can fix the failure | at once; the backoff and the 10 min start afresh ([ADR 0155](../../docs/adr/0155-coming-to-the-front-checks-the-relay-socket-with-a-stand-by.md)) |
+| The app came back to the front (the Mobile App only) | Reconnecting, unless only the user can fix the failure | at once; the backoff and the 10 min start afresh ([ADR 0167](../../docs/adr/0167-coming-to-the-front-checks-the-relay-socket-with-a-stand-by.md)) |
 
 The policy is a pure machine, `connectionMachine` in `connection.ts`, built with `xstate/fsm` (XState v6's flat transition table, ~3 KB bundled with its handlers, no runtime). `HostConnection` owns the attempts and the timers: it feeds the machine `connected` when `hello` succeeds, `failed { failure, now, jitter }` when an attempt fails or a connection ends, and `retry` for `retryNow`, and then waits the `delay` the machine put in its context (`null`: until `retryNow`). Time and jitter come in with the events (`Clock` and `Math.random` in production), so the machine is deterministic.
 
