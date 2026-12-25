@@ -46,38 +46,26 @@ const goneClaims = ({ mine, others }: Evidence, left: Left): ReadonlyArray<Claim
   });
 };
 
-/** The lines a writer left in a file, by its claims in order; a command may have seen another's removal. */
-const linesLeft = (claims: ReadonlyArray<Claim>): ReadonlySet<string> => {
-  const left = new Set<string>();
-
-  for (const { how, edits } of claims)
-    for (const { removed, added } of edits ?? []) {
-      if (how !== "command") for (const line of removed) left.delete(line);
-
-      for (const line of added) left.add(line);
-    }
-
-  return left;
-};
-
-/** What others left in files still there that the diff no longer holds. */
+/** What others added to files still there that the diff doesn't hold, whoever took it out. */
 const goneLines = ({ others }: Evidence, left: Left, diffs: Diffs): ReadonlyArray<LineEdit> =>
   [...others.values()].flatMap((writer) =>
     [...writer.claims].flatMap(([path, claims]) => {
       if (!isHere(left, path)) return [];
       const now = new Set((diffs.get(path) ?? []).flatMap((edit) => edit.added));
-      const added = [...linesLeft(claims)].filter((line) => !now.has(line));
+
+      const added = known(claims)
+        .flatMap((edit) => edit.added)
+        .filter((line) => !now.has(line));
 
       return added.length === 0 ? [] : [{ removed: [], added }];
     })
   );
 
-/** The files still there that another changed in a way known by name alone: its text may have left. */
+/** The files still there that another changed, or may have, by name alone: its text may have left. */
 const namedHere = ({ others }: Evidence, left: Left): ReadonlyArray<string> =>
-  [...others.values()].flatMap((writer) =>
-    [...writer.claims].flatMap(([path, claims]) =>
-      isHere(left, path) && nameOnly(claims) ? [path] : []
-    )
+  [...left.keys()].filter(
+    (path) =>
+      isHere(left, path) && [...others.values()].some((writer) => nameOnly(claimsOn(writer, path)))
   );
 
 /** Both have commands that changed more files than they list: a gone one may be in neither list. */

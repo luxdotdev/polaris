@@ -73,7 +73,7 @@ for them the Daemon decides more strictly than for the owner, on every request m
   mark would carry the other's lines, and a proven part has them as context. The rule is
   `ownFiles.ts`, over the same verdicts. It also leaves out a file the other's text may have been
   moved into, once that text isn't where the other put it: its file is gone, whoever removed it, or
-  no longer holds a line the other left in it, or the other's change to it is known by name alone.
+  no longer holds a line the other put in it, or the other's change to it is known by name alone.
   Then a file stays only if this session's evidence accounts for every edit of its diff, and its
   commands and Turns put none of those lines in it, nor any they took out of a file the other changed
   by name alone. When the lines aren't known on either side, or the file is gone and the other's

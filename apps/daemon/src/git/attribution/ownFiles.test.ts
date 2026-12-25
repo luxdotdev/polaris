@@ -72,25 +72,22 @@ test("text of a file that is gone stays out of one only this session's tools edi
   expect(read(mine, theirs, { "a.md": "mine" })).toEqual(["a.md"]);
 });
 
-test("so does text gone from a file still there, unless the other took it out itself", () => {
-  const mine = writer({ "a.md": command("plan") });
+test("so does text gone from a file still there, in whatever order the other wrote it", () => {
   const files = { "a.md": "plan", "b.md": "new" };
+  const [put, took] = [tool(["new"], ["plan"]), tool(["plan"], ["new"])];
 
-  expect(read(mine, writer({ "b.md": tool([], ["plan"]) }), files)).toEqual([]);
+  for (const claims of [[put], [put, took], [took, put]])
+    expect(
+      read(
+        writer({ "a.md": command("plan") }),
+        { ...writer({}), claims: new Map([["b.md", claims]]) },
+        files
+      )
+    ).toEqual([]);
 
-  const rewritten = {
-    ...writer({}),
-    claims: new Map([["b.md", [tool([], ["plan"]), tool(["plan"], ["new"])]]]),
-  };
-
-  expect(read(mine, rewritten, files)).toEqual(["a.md"]);
-
-  const putBack = {
-    ...writer({}),
-    claims: new Map([["b.md", [tool(["plan"], ["new"]), tool(["new"], ["plan"])]]]),
-  };
-
-  expect(read(mine, putBack, files)).toEqual([]);
+  expect(
+    read(writer({ "a.md": command("mine") }), writer({ "b.md": put }), { ...files, "a.md": "mine" })
+  ).toEqual(["a.md"]);
 });
 
 test("nor is a file shown that may hold text moved from one the other changed by name alone", () => {
@@ -100,6 +97,14 @@ test("nor is a file shown that may hold text moved from one the other changed by
 
   expect(read(writer({ "a.md": command("plan"), "b.md": took }), theirs, files)).toEqual([]);
   expect(read(writer({ "a.md": command("plan"), "b.md": named }), theirs, files)).toEqual([]);
+  // Past the end of the other's cut-short list, it may be one of theirs.
+  expect(
+    read(
+      writer({ "a.md": command("plan"), "b.md": took }),
+      writer({ "a0.md": command() }, ["a0.md"]),
+      { ...files, "a0.md": "" }
+    )
+  ).toEqual([]);
   // This session's commands took nothing out of that file.
   expect(read(writer({ "a.md": command("plan") }), theirs, files)).toEqual(["a.md"]);
 });
