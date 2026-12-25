@@ -275,7 +275,7 @@ export const positional =
 
 // A whole shell word without code or an escape in it.
 const argument =
-  /[^\S\r\n]*("(?:[^"\\$`\r\n]|\$(?![({]))*"|'[^'\r\n]*'|(?:[^\s"'`;|&()\\$]|\$(?![({'"])){1,256})(?=[\s;|&)"'`]|$)/y;
+  /[^\S\r\n]*("(?:[^"\\$`\r\n]|\$(?![({]))*"|'[^'\r\n]*'|(?:[^\s"'`;|&()<>\\$]|\$(?![({'"])){1,256})(?=[\s;|&)<>"'`]|$)/y;
 
 // `$PASSWORD` is where the value is.
 const shellVariable = /^"?\$\w+"?$/;
@@ -299,7 +299,7 @@ const argumentsAt = (text: string, offset: number): ReadonlyArray<Argument> => {
   return words;
 };
 
-// `-b` takes the password as an argument, last: after the file, unless `-n` prints it, and the user.
+// `-b` takes the password as an argument: after the file, unless `-n` prints it, and the user.
 const htpasswdValue = (words: ReadonlyArray<Argument>): ReadonlyArray<Argument> => {
   const hasFlag = (letter: string) =>
     words.some(({ word }) => /^-[A-Za-z]/.test(word) && word.includes(letter));
@@ -312,7 +312,9 @@ const htpasswdValue = (words: ReadonlyArray<Argument>): ReadonlyArray<Argument> 
     ({ word }, at) => !word.startsWith("-") && (cost < 0 || at !== cost + 1)
   );
 
-  return plain.slice(hasFlag("n") ? 1 : 2);
+  const place = hasFlag("n") ? 1 : 2;
+
+  return plain.slice(place, place + 1);
 };
 
 // The first word names the remote, whatever it says.
@@ -329,10 +331,7 @@ export const positionalCredentials = (
   offset: number
 ): ReadonlyArray<Range> => {
   const words = argumentsAt(text, offset);
-  const isHtpasswd = /^htpasswd$/i.test(command);
-  const found = isHtpasswd ? htpasswdValue(words) : rcloneValues(words);
-
-  if (isHtpasswd && found.length > 1) return [];
+  const found = /^htpasswd$/i.test(command) ? htpasswdValue(words) : rcloneValues(words);
 
   return found.flatMap(({ start, end, word }) => {
     if (shellVariable.test(word)) return [];

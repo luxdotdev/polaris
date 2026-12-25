@@ -478,6 +478,17 @@ const withoutQuotedPair = (text: string, start: number, url: string): string => 
   return key === null ? url : url.slice(0, -key[0].length);
 };
 
+// A URL that starts in a guessed word: what it hides after the word goes ahead of the scan, which reads
+// the rest again, so code after the word stays visible (V-547).
+const redactRestOfUrl = (start: number, url: string, safeUrl: string, scan: Scan) => {
+  const rest = hiddenIn(url, safeUrl)
+    .map((span) => ({ start: Math.max(start + span.start, scan.copied), end: start + span.end }))
+    .filter((span) => span.end > span.start);
+
+  addAhead(scan, rest);
+  scan.tokens.pattern.lastIndex = Math.max(scan.copied, start + 1);
+};
+
 const redactUrl = (text: string, match: RegExpExecArray, found: string, scan: Scan) => {
   const url = withoutQuotedPair(text, match.index, found);
   const safeUrl = scrubUrl(url);
@@ -486,11 +497,7 @@ const redactUrl = (text: string, match: RegExpExecArray, found: string, scan: Sc
 
   if (url === safeUrl) return;
 
-  if (match.index < scan.copied) {
-    scan.copied = Math.max(scan.copied, match.index + url.length);
-
-    return;
-  }
+  if (match.index < scan.copied) return redactRestOfUrl(match.index, url, safeUrl, scan);
 
   if (codeInUrl.test(url) && redactUrlCode(text, match.index, url, safeUrl, scan)) return;
 
