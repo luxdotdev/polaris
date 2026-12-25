@@ -1,5 +1,5 @@
 /** Credentials in fixed forms: userinfo, XML elements and their attributes, Bearer tokens, SQL, calls and tuples. */
-import { sensitive } from "./keys.ts";
+import { sensitive, vendorToken } from "./keys.ts";
 import {
   closeOf,
   credential,
@@ -9,6 +9,7 @@ import {
   marker,
   nextIndex,
   nextQuote,
+  opaqueCredential,
   openLength,
   type Range,
   recent,
@@ -34,11 +35,37 @@ const addressLabel = /^(?:to|from|cc|bcc|by|user|email|mail|mailto|author|contac
 const loginNext =
   /\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget)(?:[^\S\r\n]+-[\w-]+(?:[^\S\r\n]+\w+)?)*[^\S\r\n]+["']?$/;
 
+// Labels of an address, a package or a record, whose `label:word@host` is no login.
+const recordLabel =
+  /^(?:to|from|cc|bcc|by|user|e?mail|mailto|author|contact|login|account|reply-to|sender|recipient|owner|assignee|reviewer|maintainer|sips?|xmpp|acct|name|id|[\w.-]{0,64}[-_.](?:by|id|to|from|email|name)|npm|jsr|workspace|patch|link|file|catalog|git|github|gitlab|image|tag|ref|branch|version|v?\d[\w.-]*)$/i;
+
+// A password and a host: letters and digits, or a symbol, before a name that is no digest or version.
+const loginAhead =
+  /(?=[^\s@/?#:]{6,256}@)(?=[^\s@\d]{0,256}(?:\d|[!$%^&*~+]))(?=[^\s@A-Za-z]{0,256}[A-Za-z])[^\s@/?#:"'`<>,;(){}[\]]{6,256}@(?!sha\d|latest\b|next\b|canary\b)[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}(?![\w@=(])/y;
+
+/** Whether `label:` starts a `user:password@host` with nothing else to say so (V-260). */
+export const isPlainLogin = (label: string, text: string, offset: number): boolean =>
+  !recordLabel.test(label) && endOf(loginAhead, text, offset) > offset;
+
+// `a:b@c.d/e`: one character is a placeholder, not a password.
+const placeholder = /[A-Za-z]@[\w.-]+\//y;
+
+// `node:20-alpine@sha256:0a1b…`: an image's tag and digest.
+const imageDigest = /[\w.-]{1,128}@sha(?:256|512):[0-9a-f]{8,}/y;
+
 const hostAhead = /[^\s@/?#:]{1,256}@(?=[A-Za-z]|\d{1,3}\.\d{1,3}\.)/y;
 
 /** Whether a `userinfo` match is a login: a port or path follows its host, or a command connects to it. */
 export const isUserinfo = (text: string, match: RegExpExecArray, offset: number): boolean => {
-  if (match[0].startsWith("//") || endOf(userinfoHost, text, offset) > offset) return true;
+  if (match[0].startsWith("//")) return true;
+
+  if (endOf(imageDigest, text, offset) > offset) return false;
+
+  if (endOf(userinfoHost, text, offset) > offset) {
+    return endOf(placeholder, text, offset) === offset;
+  }
+
+  if (isPlainLogin(match[0].slice(0, -1), text, offset)) return true;
 
   if (endOf(hostAhead, text, offset) === offset) return false;
   const named = addressLabel.test(match[0].slice(0, -1));
@@ -523,8 +550,13 @@ const looksLikeCredential = (scheme: string, token: string): boolean => {
   );
 };
 
+// Nouns that follow the word itself, and are nobody's token.
+const schemeProse =
+  /^(?:basic\s+(?:information|training|authentication|authorization|knowledge|principles|concepts|education|research|settings|features|functionality|operations|overview|structure|requirements|configuration|examples|understanding)|bearer\s+(?:instruments?|certificates?|authentication|authorization|credentials?))$/i;
+
 // HTTP scheme names are case-insensitive, and an opaque token may be letters only (V-248).
 const wholeValue = (text: string, index: number, start: number, end: number): boolean => {
+  if (schemeProse.test(text.slice(index, end))) return false;
   const length = end - start;
   const tokenLike = length >= 8 || (length >= 6 && /[0-9+/=_~.-]/.test(text.slice(start, end)));
 
@@ -714,6 +746,9 @@ const netrcEntry =
 const passwordLine =
   /[^\S\r\n]+(?!(?:sha|md|base|argon|pbkdf|oauth|utf|bcrypt|scrypt|totp|v)-?\d)(?=[^\s\d]*\d)(?=[^\sA-Za-z]*[A-Za-z])[^\s:=()[\]{}]{6,128}[^\S\r\n]*(?![^\r\n])/iy;
 
+// The rest of an entry whose `machine` stands on another line: `login bob password hunter2`.
+const loginLine = /(?:^|[\r\n])[^\S\r\n]{0,64}login[^\S\r\n]+[^\s:=]{1,128}[^\S\r\n]+$/;
+
 const startsLine = /(?:^|[\r\n])[^\S\r\n]{0,64}$/;
 
 /** netrc's `machine host login bob password x`, or its `password` line alone: the word after `password` (V-251). */
@@ -722,7 +757,7 @@ export const netrcCredential = (text: string, match: RegExpExecArray, offset: nu
   const before = recent(text, match.index);
 
   const alone =
-    startsLine.test(before) &&
+    (startsLine.test(before) || loginLine.test(before)) &&
     (before.length < match.index ? /[\r\n]/.test(before) : true) &&
     endOf(passwordLine, text, offset) > offset;
 
@@ -730,6 +765,36 @@ export const netrcCredential = (text: string, match: RegExpExecArray, offset: nu
   const start = endOf(spaces, text, offset);
 
   return credential(text, start, valueEnd(text, start, "word"));
+};
+
+/** Redis's command, alone on its line or after its prompt. */
+export const redisAuth = /\bAUTH(?=[^\S\r\n]+\S)/;
+
+const redisPrompt = /(?:^|[\r\n])[^\S\r\n]{0,64}(?:[\w.:[\]-]{1,128}>[^\S\r\n]{0,16})?$/;
+
+const redisWord =
+  /[^\S\r\n]+(?=[^\s\d]{0,256}\d)(?=[^\sA-Za-z]{0,256}[A-Za-z])[^\s:()[\]{}]{6,256}[^\S\r\n]*(?![^\r\n])/y;
+
+const redisUser = /[^\S\r\n]+[\w.-]{1,128}(?=[^\S\r\n]+\S)/y;
+
+/** `AUTH x` and `AUTH user x`: a word with letters and digits that ends the line. */
+export const redisAuthCredential = (text: string, index: number, offset: number) => {
+  if (!text.startsWith("AUTH", index) || !redisPrompt.test(recent(text, index))) return;
+  const alone = endOf(redisWord, text, offset) > offset;
+  const from = alone ? offset : endOf(redisUser, text, offset);
+
+  if (!alone && (from === offset || endOf(redisWord, text, from) === from)) return;
+  const start = endOf(spaces, text, from);
+  const user = text.slice(endOf(spaces, text, offset), from);
+
+  // A user that is a token itself goes too.
+  const both = !alone && (vendorToken.test(user) || opaqueCredential(user, 0) !== undefined);
+
+  return credential(
+    text,
+    both ? endOf(spaces, text, offset) : start,
+    valueEnd(text, start, "word")
+  );
 };
 
 // Getters and factories take a credential's name, not the credential.
@@ -789,6 +854,14 @@ const secretName = /pass(?:word|phrase|code)|secret|credential|cookie/i;
 
 const setter = /^(?:[Ss]et|[Pp]ut|[Ss]tore|[Ss]ave|[Aa]dd|[Uu]pdate)(?:_|[A-Z])/;
 
+const checkVerb = /^(?:verify|hash|check|compare|validate|is|decode|parse|encode)[A-Z_]/;
+
+const sample = /(["'`])[A-Za-z]{0,3}\1\s{0,16}\)/y;
+
+// `verifyToken("abc")` and `hashPassword("x")`: up to three letters are a test's sample.
+const isSample = (text: string, last: string, offset: number): boolean =>
+  checkVerb.test(last) && endOf(sample, text, offset) > offset;
+
 /** `setPassword("x")`, `password('x')`, `.withToken("x")`: the first quoted argument, and any after it for a setter or a secret's name. */
 export const callCredential = (text: string, name: string, offset: number): Range | undefined => {
   const last = name.slice(name.lastIndexOf(".") + 1);
@@ -799,7 +872,7 @@ export const callCredential = (text: string, name: string, offset: number): Rang
 
   if (/^authenticate$/i.test(last)) return singleAuthCredential(text, offset);
 
-  if (nameVerb.test(last) || !sensitive(last)) return;
+  if (nameVerb.test(last) || !sensitive(last) || isSample(text, last, offset)) return;
 
   if (secretName.test(last) || setter.test(last))
     return credential(text, offset, argumentsEnd(text, offset));
@@ -807,6 +880,10 @@ export const callCredential = (text: string, name: string, offset: number): Rang
 
   return credential(text, offset, close > offset ? close : lineEnd(text, offset));
 };
+
+// `["token", "count"]`: a list of fields, not a name and its value.
+const fieldNoun =
+  /(["'])(?:count|name|type|id|user|username|email|length|url|host|port|value|kind|status|expires|expires_?(?:at|in)|created_?at|updated_?at|label|role|scope|limit|total|usage)\1/iy;
 
 /** `["password", "x"]` and argv text `[…, "--password", "x"]`: the element after a credential name. */
 export const tupleCredential = (text: string, label: string, index: number, offset: number) => {
@@ -818,6 +895,8 @@ export const tupleCredential = (text: string, label: string, index: number, offs
     .at(-1);
 
   if (opener !== "[" && !label.startsWith("-")) return;
+
+  if (!label.startsWith("-") && endOf(fieldNoun, text, offset) > offset) return;
   const close = closeOf(text, offset, false);
 
   return credential(text, offset, close > offset ? close : lineEnd(text, offset));

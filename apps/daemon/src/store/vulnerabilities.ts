@@ -162,6 +162,13 @@ const leadRecordOf = (dismissal: Dismissal) =>
         })
       );
 
+const agreementField = (agreement: Vulnerability["labelAgreement"]) =>
+  agreement === undefined ? {} : { labelAgreement: agreement };
+
+/** ADR 0129: `v`'s Lead agreement, voided unless what the Lead agreed to still stands. */
+const keptAgreement = (v: Vulnerability, stands: boolean) =>
+  agreementField(v.labelAgreement === undefined || stands ? v.labelAgreement : null);
+
 /** The Sweep that first recorded `v`, kept across later finds and merges (ADR 0146). */
 export const firstSweepOf = (v: Vulnerability): SweepId | undefined =>
   v.firstSweep ?? v.credits[0]?.sweepId;
@@ -185,6 +192,7 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     workspaceId: v.workspaceId,
     title: v.title,
     ...originField(v.preExisting),
+    ...agreementField(v.labelAgreement),
     severity: v.severity,
     locations: v.locations,
     description: v.description,
@@ -460,6 +468,10 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
         ...originField(
           v.preExisting === true && e.clearsPreExisting === true ? false : v.preExisting
         ),
+        ...keptAgreement(
+          v,
+          e.clearsPreExisting !== true && !e.reopens && locations.length === v.locations.length
+        ),
         ...after,
         ...addedByFind(v, after, book.sweeps.get(e.sweepId)?.sessionId),
         retainsAttribution:
@@ -496,6 +508,7 @@ const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: str
       ? undefined
       : { suggestedFixBy: e.sessionId }),
     fixes: fix === null ? v.fixes : [...v.fixes, fix],
+    ...agreementField(v.status === "open" && v.preExisting === true ? e.labelAgreement : undefined),
     links: joinLinks(v.links, [
       ...(e.sessionId === null
         ? []
@@ -611,6 +624,8 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
   const joined = patchVulnerability(into, {
     credits,
     ...originField(into.preExisting === true ? from.preExisting === true : into.preExisting),
+    // A merge brings what the Lead never saw under this id: it agrees again, or the record counts.
+    ...keptAgreement(into, false),
     severity: severityOf(credits, into.severity),
     ...after,
     ...addedByMerge(into, from, after, finderOf(book, from)),
@@ -785,6 +800,7 @@ export const foldVulnerabilityEvent = (
       const next = changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
         ...reopened,
         proposedDismissal: null,
+        ...keptAgreement(v, false),
         reopenedByUser: true,
         ...reopenedLead(v.lastLeadDismissal, at),
       }));

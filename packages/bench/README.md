@@ -154,6 +154,36 @@ bun packages/bench/src/noise.ts --baseline packages/bench/baselines/ci-ubuntu-la
 
 A metric can override its tolerance (idle CPU, for example, is held to 0.3 points over a bare Bun process), and informational metrics (`info`) never gate. The numbers come from the spread of the three runs behind the Mac Studio baseline (the `range` column of a `--runs 3` table shows it for any machine). If a metric flaps, loosen that metric's tolerance in its scenario with a comment saying why; do not loosen the defaults.
 
+## Opening the Mobile App
+
+How long the Mobile App's own connection code takes to go live (ENG-1821):
+
+```sh
+bun apps/mobile/scripts/goLive/main.ts                      # every scenario, about a minute
+bun apps/mobile/scripts/goLive/main.ts --samples 20 --hosts 1 --rtt 60 --json /tmp/go-live.json
+```
+
+It runs `openHostConnection` over `relayTransport`, `RelaySocket` and `openSession`, with Home's `followHost` feed, against a real relay process and real source Daemons on throwaway homes. It takes the `bench` lease and builds the relay with cargo the first time. Each scenario runs with 1 and 4 Hosts, at no added delay and at 60 ms of added round trip, and prints p50 and p95 (with 10 samples, p95 is the slowest) from the trigger until:
+
+- **connected**: every Host's status is Connected for good. A socket that is dead but not yet noticed still says Connected; only its return after the redial counts. 0 means the status never left Connected.
+- **Snapshot**: a feed opened at the trigger has every Host's Snapshot. The app's own feed resumes with only what it missed, so this is what shows that a link works.
+
+**labels shown** counts the samples where a user would have read Reconnecting or Offline.
+
+| Scenario | What happens |
+|---|---|
+| Cold start | A new device and new connections, with the keys already in memory. Three warm-up connects first, so Bun's compiler isn't measured. |
+| Healthy socket | The app sleeps 30 s or 5 min; the network is fine. |
+| Silently dead socket | The path drops every byte both ways without closing, and takes new dials. |
+| Attempts failing | The path closes and refuses for 2 to 10 s, a different time each sample, then the app sleeps 30 s, 5 min or 20 min; the network is back when it wakes. |
+
+- **Sleeping isn't waited for.** The phone's `Date.now` and timers move on together, and timers that fell due fire at once on waking, as React Native's do (`RCTTiming.mm` keeps wall-clock targets). Waits that only a timer can end, such as the 5 s for a pong on a dead socket, are skipped too and counted in full.
+- **The delay** is on the phone's side of the relay only. A new connection first costs two round trips for TCP and TLS 1.3, which the plain local socket doesn't make; TLS's CPU isn't simulated. The Daemon's own leg to the relay adds nothing here and does in real life.
+- **CPU is Bun's on this machine.** Hermes interprets, so the phone's share of the handshake is slower there.
+- **To swap the trigger**, change `comeToFront` in `apps/mobile/scripts/goLive/phone.ts`: every resume goes through it.
+
+The baseline before ENG-1821's changes is in [`measurements/eng-1821`](measurements/eng-1821/README.md).
+
 ## Profiles and snapshots
 
 `--profile` adds, per scenario run, into `results/<timestamp>/<scenario>-run<N>/`:

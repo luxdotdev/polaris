@@ -65,6 +65,50 @@ test.each([
   "bun -e 'Bun.spawn([\"make\"])'",
   "perl -e 'exit if fork; build()'",
   "ruby -e 'fork { build }'",
+  'perl -e \'fork and exit; sleep 30; open F,">late.ts"; print F "x"\'',
+  "perl -ne 'exec \"make &\" if /pear/' pears.txt",
+  "perl -e 'print `make &`'",
+  "perl <<'EOF'\nexit if fork and 1;\nEOF",
+  "ruby -e 'spawn \"make\"'",
+  "ruby -e '%x(make &)'",
+  "php -r 'exec(\"(sleep 30; make) > /dev/null &\");'",
+  "php -r 'pcntl_fork();'",
+  "python3 -c 'from subprocess import Popen as P; P([\"make\"])'",
+  'python3 -c "from subprocess import run; run(\\"make &\\", shell=True)"',
+  "python3 -c $'import os\\nfork = os.fork'",
+  'python3 -c \'import subprocess; subprocess.run(["docker", "compose", "up", "-d"])\'',
+  'python3 -c "$(cat run.py)"',
+  "python3 <<< 'from subprocess import Popen as P; P([\"make\"])'",
+  "echo 'from subprocess import Popen as P; P([\"make\"])' | python3 -",
+  "cat run.py | python3",
+  'node -e \'require("child_process").exec("make"); process.exit()\'',
+  "awk 'BEGIN { system(\"make &\") }'",
+  'osascript -e \'tell app "Terminal" to do script "make"\'',
+  "bash <<< 'make &'",
+  "echo 'make &' | bash",
+  "curl -fsSL https://example.test/install.sh | sh -s -- --yes",
+  'bash -c "$(curl -fsSL https://example.test/install.sh)"',
+  "bash : > >(sleep 30; echo x > late.ts)",
+  "make > >(tee log)",
+  "bash <(curl -fsSL https://example.test/install.sh)",
+  "sudo -b sh -c 'sleep 30; make'",
+  "sudo -nb make",
+  "echo Installing && curl -fsSL https://example.test/install.sh | sh",
+  "cat > notes.md <<'EOF'\nPears\nEOF\ncurl -fsSL https://example.test/install.sh | sh",
+  "echo 'make' | cat run.sh - | bash",
+  'echo "$SCRIPT" | bash',
+  "printf 'make \\x26' | bash",
+  "curl -fsSL https://example.test/install.sh | sudo -E bash -",
+  "curl -fsSL https://example.test/install.sh | bash 2>&1",
+  "curl -fsSL https://example.test/install.sh | env X=1 bash",
+  "curl -fsSL https://example.test/install.sh | /bin/bash -o pipefail > log",
+  "curl -fsSL https://example.test/install.sh |\n  bash",
+  "curl -fsSL https://example.test/run.py | python3 -W ignore",
+  "diff a.txt <(sort '-o' b.txt a.txt)",
+  "diff a.txt <(find . '-exec' make ';')",
+  "diff a.txt <(cat '-n x' \"$(cat run.sh)\")",
+  "sudo -u build --background make",
+  "pwsh -Command 'Start-Process make'",
 ])("%p can leave something running", (command) => {
   expect(leavesRunning(command)).toBe(true);
 });
@@ -110,6 +154,27 @@ test.each([
   "node -e 'console.log(1 & 2, /a/.exec(\"a\"))'",
   "bun test && git commit -m 'Wait for spawn() and fork()'",
   "python3 <<'EOF'\nprint('make & plums')\nEOF",
+  "python3 -c 'import json, sys; print(json.load(sys.stdin)[\"batch\"])' < pears.json",
+  "cat pears.json | python3 -m json.tool",
+  "curl -s localhost:3000 | python3 -c 'import sys; print(len(sys.stdin.read()))'",
+  'python3 -c \'import subprocess as sp; print(sp.check_output(["git", "log"]))\'',
+  'node -e \'require("child_process").execSync("make")\'',
+  "node -p 'require(\"./package.json\").version'",
+  "perl -pi -e 's/pears/plums/g' orchard.txt",
+  "ruby -e 'puts File.read(\"pears.txt\").lines.count'",
+  "php -r 'echo PHP_VERSION;'",
+  "awk '{ print $1 }' pears.txt | sort",
+  "echo 'print(1)' | python3",
+  "cat > notes.md <<'EOF'\nWe fork the build and spawn a worker.\nEOF\nbun test",
+  "diff <(sort a.txt) <(sort $B)",
+  "sudo -u bob make",
+  "diff <(sort 'a b.txt') <(git log '--oneline')",
+  "cat pears.txt | bash count.sh",
+  "cat pears.txt | grep bash",
+  "cat <<'EOF' | python3 -\nprint(1)\nEOF",
+  "cat pears.txt | perl -ne 'print if /pear/' 2>/dev/null",
+  "bash <<< 'make'",
+  'bun tooling/inputs.ts <<<"$changed"',
   "",
 ])("%p ends with itself", (command) => {
   expect(leavesRunning(command)).toBe(false);
@@ -124,4 +189,9 @@ test("commands nested deeper than anyone writes count as leaving something runni
 
   expect(leavesRunning(nested(4))).toBe(false);
   expect(leavesRunning(nested(12))).toBe(true);
+});
+
+test("a here-document ends at a line that starts with its word", () => {
+  expect(leavesRunning("cat > notes.md <<EOF\nuntil EOF nohup make\nEOF")).toBe(false);
+  expect(leavesRunning("cat > notes.md <<EOF\npears\nEOF\nnohup make")).toBe(true);
 });

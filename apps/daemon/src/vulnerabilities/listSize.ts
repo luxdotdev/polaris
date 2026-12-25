@@ -5,6 +5,7 @@
  */
 import {
   DismissalProposal,
+  LabelAgreement,
   DomainEvent,
   EvidenceAttachment,
   Sweep,
@@ -184,9 +185,10 @@ const VulnerabilityPart = Schema.Union([
   DismissalProposal,
   EvidenceAttachment,
   VulnerabilityLink,
+  LabelAgreement,
 ]);
 
-/** A part of a record one session adds to it: a fix, a proposal, an attachment or a link. */
+/** A part one session adds to a record: a fix, proposal, attachment, link or label agreement. */
 export type VulnerabilityPart = typeof VulnerabilityPart.Type;
 
 const encodePart = Schema.encodeSync(VulnerabilityPart);

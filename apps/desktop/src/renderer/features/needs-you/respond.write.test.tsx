@@ -30,7 +30,7 @@ let seen: Seen;
 
 const COVER = document.createElement("div");
 
-const OWN = ["visibilityState", "hasFocus", "elementFromPoint"] as const;
+const OWN = ["visibilityState", "hasFocus", "elementFromPoint", "elementsFromPoint"] as const;
 
 let saved: ReadonlyArray<readonly [string, PropertyDescriptor | undefined]> = [];
 
@@ -48,6 +48,10 @@ beforeEach(() => {
   Object.defineProperty(document, "elementFromPoint", {
     configurable: true,
     value: () => (seen.covered ? COVER : (screen.queryByTestId("data-write-run") ?? document.body)),
+  });
+  Object.defineProperty(document, "elementsFromPoint", {
+    configurable: true,
+    value: () => (seen.covered ? [COVER] : [screen.getByTestId("data-write-run")]),
   });
 });
 

@@ -76,12 +76,10 @@ export const DataSourceApprovalCard = ({
   // Approved already, the request only holds the agent up: answering it lets it go on, once.
   useEffect(() => {
     if (forUser && open)
-      void send(
-        { hostKey, sessionId: request.sessionId, request },
-        approveDecision("target"),
-        true
-      );
-  }, [forUser, open, hostKey, request]);
+      void send({ hostKey, sessionId: request.sessionId, request }, approveDecision("target"), {
+        revokeWins,
+      });
+  }, [forUser, open, hostKey, request, revokeWins]);
 
   const { settled, problem } = ApprovalCardView.$match(view, {
     Asking: ({ problem: p }) => ({ settled: null, problem: p }),

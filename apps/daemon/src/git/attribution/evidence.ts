@@ -9,7 +9,7 @@ import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
 import { patchEdits } from "./edits.ts";
 import { leavesRunning } from "./leavesRunning.ts";
-import { resolvedPath, spellings, type Window } from "./neighbours.ts";
+import { resolvedPath, spellingOn, type Window } from "./neighbours.ts";
 import type { Claim, Writer } from "./verdicts.ts";
 
 export type PathOf = (path: string) => string | null;
@@ -112,6 +112,8 @@ const writesUnseen = Match.type<TurnItem>().pipe(
 /** A checkout, as a session at work outside it may reach it. */
 export interface Away {
   readonly root: string;
+  /** Reads a command's text as the root's volume reads paths; `names` are as it gives them. */
+  readonly spelled: (text: string) => string;
   /** `rootNames` of it. */
   readonly names: ReadonlyArray<string>;
   /** The session's own folder when that lies inside `root` (a nested repository or Worktree). */
@@ -120,13 +122,13 @@ export interface Away {
 
 export const awayFrom = (root: string, names: ReadonlyArray<string>, own: string): Away => {
   const there = resolvedPath(own);
+  const spelled = spellingOn(root);
+  const each = (paths: ReadonlyArray<string>) => [...new Set(paths.map(spelled))];
 
   const inner =
-    there !== root && isWithin(root, there)
-      ? { path: there, names: [...new Set([there, own].flatMap(spellings))] }
-      : null;
+    there !== root && isWithin(root, there) ? { path: there, names: each([there, own]) } : null;
 
-  return { root, names, inner };
+  return { root, spelled, names: each(names), inner };
 };
 
 /** Goes on with the folder's name (`app.worktrees`), so it isn't that folder. */
@@ -145,7 +147,8 @@ const withoutInner = (text: string, inner: string) =>
     : text.split(inner).reduce((left, rest) => left + (ENDS.test(rest) ? "\0" : inner) + rest);
 
 /** Whether a command's text names the checkout, other than by a session's own folder in it. */
-const namesRoot = ({ names, inner }: Away, text: string) => {
+const namesRoot = ({ spelled, names, inner }: Away, written: string) => {
+  const text = spelled(written);
   const read = inner === null ? text : inner.names.reduce(withoutInner, text);
 
   return names.some((name) => read.split(name).some((rest, at) => at > 0 && !GOES_ON.test(rest)));

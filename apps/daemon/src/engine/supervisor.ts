@@ -37,7 +37,7 @@ import {
   isWatchOutput,
 } from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
-import { logRedactedError, logRedactedWarning, shownSoFar } from "../secrets/liveRedaction.ts";
+import { heldItem, logRedactedError, logRedactedWarning } from "../secrets/liveRedaction.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { type ReadModel, workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
@@ -484,12 +484,6 @@ const make = (
       Exited: (e) => onExited(sessionId, entry, e.error, at),
     }).pipe(Effect.asVoid);
 
-  // A running command's output may end inside a live secret; that tail waits for the next update.
-  const heldOutput = (item: TurnItem) =>
-    TurnItem.guards.CommandExecution(item)
-      ? TurnItem.cases.CommandExecution.make({ ...item, output: shownSoFar(item.output) })
-      : item;
-
   const repliesToWatch = (
     model: ReadModel,
     sessionId: SessionId,
@@ -511,7 +505,7 @@ const make = (
 
     const located = yield* withRealCwd(event.item, items.get(event.item.id)?.item);
     yield* codes.seen(model, { sessionId, turnId: event.turnId, item: located });
-    const item = heldOutput(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
+    const item = heldItem(foldNavigatorReply(redact(located), model, sessionId, fromWatch));
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
 

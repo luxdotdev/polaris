@@ -3,13 +3,8 @@
  * base64 at 76 columns), in a hex dump (`xxd`, `hexdump -C`, `od -c`), or quoted and escaped
  * (shell, repr, JSON `\uXXXX`, HTML). Each is found in a view of the text and its span replaced.
  */
-import type { byteLists, byteListTails } from "./byteLists.ts";
+import type { byteListRanges, byteListTails, Range } from "./byteLists.ts";
 import { decodedRanges, MAX_PERCENT_LAYERS } from "../requests/decodedRuns.ts";
-
-export interface Range {
-  readonly start: number;
-  readonly end: number;
-}
 
 /** What the views look for: patterns of the secrets' forms, literal text, and a test on decoded text. */
 export interface ViewMatchers {
@@ -373,15 +368,6 @@ const matchRanges = (view: View, { patterns, literals, holdsSecret }: ViewMatche
   ].map(({ start, end }) => ({ start: view.at[start]!, end: view.until[end - 1]! }));
 };
 
-const byteListRanges = (view: View, bytes: ReadonlyArray<string>, readBytes: typeof byteLists) =>
-  readBytes(view.text)
-    .map(inSource(view))
-    .flatMap((list) =>
-      bytes
-        .flatMap((secret) => literalRanges(list.text, secret))
-        .map(({ start, end }) => ({ start: list.at[start]!, end: list.until[end - 1]! }))
-    );
-
 /** A dump line's offset, also quoted or marked by another tool (`> `, `+ `). */
 const OFFSET = /^[\s>|+#*-]{0,8}([0-9a-fA-F]{6,16}):?(?=\s|$)/;
 
@@ -541,7 +527,7 @@ export const redactViews = (
   plain: ViewMatchers,
   compact: ViewMatchers,
   marker: string,
-  readBytes: typeof byteLists
+  findBytes: typeof byteListRanges
 ): string => {
   const markers = [
     ...text.matchAll(new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")),
@@ -554,7 +540,10 @@ export const redactViews = (
     ...(clean ? [] : matchRanges(controls, plain)),
     ...unescapedViews(controls).flatMap((view) => matchRanges(view, plain)),
     ...matchRanges(viewOf(text, new RegExp(`${VT.source}|\\s+`, "gu")), compact),
-    ...byteListRanges(controls, compact.bytes ?? [], readBytes),
+    ...findBytes(controls.text, compact.bytes ?? []).map(({ start, end }) => ({
+      start: controls.at[start]!,
+      end: controls.until[end - 1]!,
+    })),
     ...dumpRanges(controls.text, plain.holdsSecret).map(({ start, end }) =>
       clean ? { start, end } : { start: controls.at[start]!, end: controls.at[end - 1]! + 1 }
     ),

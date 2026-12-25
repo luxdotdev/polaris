@@ -44,7 +44,14 @@ import {
   type McpToolResult,
   type ToolCaller,
 } from "./shared.ts";
-import { dismissalLine, listing, oneLine, outcomes, runner } from "./vulnerabilitiesFormat.ts";
+import {
+  dismissalLine,
+  earlierLines,
+  listing,
+  oneLine,
+  outcomes,
+  runner,
+} from "./vulnerabilitiesFormat.ts";
 import {
   CheckoutInput,
   commitLinks,
@@ -216,6 +223,7 @@ const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
         if (sweep === undefined)
           return text(["That Sweep has finished.", "Next: Call sweep_start for a new one."]);
         const open = listed(book).filter((v) => v.status === "open");
+        const earlier = yield* tools.earlierHere(caller.sessionId).pipe(Effect.mapError(failed));
 
         const said = text([
           `Sweep ${sweep.id} started on ${sweep.scope} (${runner(sweep)}).`,
@@ -225,6 +233,7 @@ const sweepStart = (caller: ToolCaller, sessions: SessionTools) =>
                 `Open Vulnerabilities in this checkout (${open.length}); re-check the ones in your scope:`,
                 ...listing(open, DEFAULT_LIMIT),
               ]),
+          ...earlierLines(earlier),
           "Next: Record each flaw with vulnerability_record (known for one listed here), then call sweep_finish with what you checked and which of these you no longer find.",
         ]);
 
@@ -575,9 +584,12 @@ const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
         if (input.id !== undefined)
           return yield* readRecord(tools, caller.sessionId, book, input.id);
 
-        return input.sweep === undefined
-          ? overview(book, input)
-          : yield* readSweep(tools, caller.sessionId, book, input.sweep);
+        if (input.sweep !== undefined)
+          return yield* readSweep(tools, caller.sessionId, book, input.sweep);
+
+        const earlier = yield* tools.earlierHere(caller.sessionId).pipe(Effect.mapError(failed));
+
+        return overview(book, input, undefined, earlier);
       })
     )
   ),

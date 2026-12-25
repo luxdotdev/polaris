@@ -22,6 +22,7 @@ import {
   ConstellationTransferError,
   type HostId,
 } from "@polaris/protocol";
+import { waitBriefly } from "../cleanup/background.ts";
 import { cleanupCommittedWorktrees } from "./cleanup.ts";
 import { Schema } from "effect";
 
@@ -32,6 +33,7 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
   const worktrees = yield* ConstellationWorktrees;
   const storage = yield* TransferStorage;
   const hostId = yield* ConstellationOwner;
+  const scope = yield* Effect.scope;
 
   const context = yield* Effect.context<EventStore | ConstellationWorktrees | TransferStorage>();
 
@@ -48,10 +50,13 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
     afterCommit: (binding, command, envelopes) =>
       runtime.afterCommit(binding, command, envelopes).pipe(
         Effect.andThen(
-          cleanupCommittedWorktrees(envelopes, hostId).pipe(
-            Effect.provide(context),
-            // Best-effort: the commit already stands, so no cleanup failure reaches its caller.
-            Effect.catchCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
+          waitBriefly(
+            cleanupCommittedWorktrees(envelopes, hostId).pipe(
+              Effect.provide(context),
+              // Best-effort: the commit already stands, so no cleanup failure reaches its caller.
+              Effect.catchCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
+            ),
+            scope
           )
         )
       ),

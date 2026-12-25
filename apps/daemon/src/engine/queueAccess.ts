@@ -1,11 +1,13 @@
 /**
  * A queued Turn's sender is checked again as the Turn would start (ENG-941, README.md here):
  * whoever sent it must still be allowed to send a Turn into the session, and to approve in one
- * that approves for itself. A Teammate's Command is checked again as it commits (ENG-960).
+ * that approves for itself, and only the owner's starts in a paused worker (`pausedInput.ts`). A
+ * Teammate's Command is checked again as it commits (ENG-960).
  */
 import {
   type Actor,
   type Command,
+  type Constellation,
   decideShareAccess,
   type Grant,
   isShareLive,
@@ -27,6 +29,7 @@ import type { ReadModel, SessionRecord } from "../store/model.ts";
 import { queueOf } from "../store/queuedTurns.ts";
 import type { DecideContext } from "./decider.ts";
 import type { EngineRuntime } from "./runtime.ts";
+import { mirroredGraphs, pausedInputRefusal } from "./sessionBoundary.ts";
 import type { BarredTurn } from "./session.inputs.ts";
 
 /** The Host's Pairings for the Engine, built before the Pairing store: null until it is bound. */
@@ -54,6 +57,8 @@ export interface Senders {
   readonly shares: ReadonlyArray<Share> | null;
   readonly pairings: ReadonlyArray<Pairing> | null;
   readonly now: number;
+  /** Other Hosts' Constellations the session works for (`DecideContext.mirrors`). */
+  readonly mirrors?: ReadonlyArray<Constellation>;
 }
 
 type Touch = Parameters<typeof shareCovers>[1];
@@ -125,7 +130,7 @@ const scheduleBarred = (model: ReadModel, queued: QueuedTurn): string | null => 
     : null;
 };
 
-/** The session's queued Turns whose sender lost the access they queued with, each with why. */
+/** The session's queued Turns whose sender may not start them now, each with why. */
 export const barredTurns = (
   model: ReadModel,
   sessionId: SessionId,
@@ -139,7 +144,9 @@ export const barredTurns = (
 
   return queueOf(record).flatMap((queued) => {
     const reason =
-      lostAccess(senders, touch, queued.actor, selfApproves) ?? scheduleBarred(model, queued);
+      lostAccess(senders, touch, queued.actor, selfApproves) ??
+      scheduleBarred(model, queued) ??
+      pausedInputRefusal(model, sessionId, queued, senders.mirrors);
 
     return reason === null ? [] : [{ turnId: queued.id, reason }];
   });
@@ -168,6 +175,7 @@ export const queueAccess = (
         shares: Option.isSome(shares) ? yield* shares.value.all : null,
         pairings: paired,
         now: yield* Clock.currentTimeMillis,
+        mirrors: yield* mirroredGraphs(store, sessionId),
       });
     });
   });

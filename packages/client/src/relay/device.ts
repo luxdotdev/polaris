@@ -93,6 +93,11 @@ export interface RelayDevice {
   readonly transport: (
     host: RelayHostAddress
   ) => Effect.Effect<ByteTransport, TransportError, Scope.Scope>;
+  /**
+   * The app came back to the front: each relay's socket proves it still answers or is replaced,
+   * and one waiting to redial does so now. Safe to call once per Host: a relay is asked once.
+   */
+  readonly cameToFront: () => void;
   readonly close: () => void;
 }
 
@@ -148,6 +153,9 @@ export const makeRelayDevice = (
           options.openTimeoutMs
         );
       }),
+    cameToFront: () => {
+      for (const socket of sockets.values()) socket.cameToFront();
+    },
     close: () => {
       for (const socket of sockets.values()) socket.stop();
       sockets.clear();

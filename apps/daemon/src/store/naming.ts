@@ -10,13 +10,65 @@ export interface TurnsUpTo {
   readonly upTo: number;
 }
 
-/**
- * A GLOB finding an item's JSON that names `path`, or something in it: not `app` in `app.worktrees`.
- */
-export const namingGlob = (path: string): string => {
-  const text = JSON.stringify(path).slice(1, -1);
+/** GLOB text matching `text` in an item's JSON; an accent, composed or not, matches anything. */
+const literal = (text: string, foldCase: boolean): string => {
+  const written = JSON.stringify(text.normalize("NFC")).slice(1, -1);
 
-  return `*${text.replaceAll(/[*?[]/g, "[$&]")}[^A-Za-z0-9_.-]*`;
+  const glob = written.replaceAll(/[*?[]/g, "[$&]").replaceAll(/[^\p{ASCII}]+/gu, "*");
+
+  // Only ASCII letters are left, which SQLite's `lower` folds the same.
+  return foldCase ? glob.toLowerCase() : glob;
+};
+
+/** Not `app` in `app.worktrees`. */
+const ENDS = "[^A-Za-z0-9_.-]*";
+
+/** How a doubled slash or a `.` step reads after the folder it is in. */
+const RESPELLED = ["//*", "/./*"];
+
+/** A path up to each of its folders: `/code/app` gives `/code`. */
+const above = (path: string) =>
+  [...path.matchAll(/\//g)].flatMap(({ index }) => (index === 0 ? [] : [path.slice(0, index)]));
+
+/** GLOBs for `path` as it is, or respelled: it reads as it is up to the first step that isn't. */
+const spelledLike = (path: string, foldCase: boolean): ReadonlyArray<string> => {
+  // Windows takes either slash at each step.
+  if (path.includes("\\"))
+    return [
+      `*${path
+        .split(/[\\/]/)
+        .map((name) => literal(name, foldCase))
+        .join("[/\\]*")}${ENDS}`,
+    ];
+
+  return [
+    `*${literal(path, foldCase)}${ENDS}`,
+    ...above(path).flatMap((folder) =>
+      RESPELLED.map((step) => `*${literal(folder, foldCase)}${step}`)
+    ),
+  ];
+};
+
+export interface Naming {
+  /** GLOBs, by a path's last name: one that matches none names no path. */
+  readonly ends: ReadonlyArray<string>;
+  /** GLOBs that say an item may name a path whose last name it has. */
+  readonly whole: ReadonlyArray<string>;
+}
+
+/**
+ * GLOBs finding an item's JSON that may name one of `paths`, or something in it, in any spelling
+ * its volume takes. One that reads the items found must still tell a namesake elsewhere apart.
+ */
+export const namingGlobs = (paths: ReadonlyArray<string>, foldCase: boolean): Naming => {
+  const last = [...new Set(paths.map((path) => path.split(/[\\/]/).at(-1)!))];
+  // Windows takes either slash.
+  const before = paths.some((path) => path.includes("\\")) ? "[/\\]" : "/";
+
+  return {
+    ends: last.map((name) => `*${before}${literal(name, foldCase)}${ENDS}`),
+    whole: [...new Set(paths.flatMap((path) => spelledLike(path, foldCase)))],
+  };
 };
 
 /**
@@ -28,19 +80,31 @@ export const WRITTEN_WHERE = `CASE
   WHEN data GLOB '{"_tag":"FileChange"*' THEN data
   ELSE '' END`;
 
-/** The Turns with an item that names one of `paths` (`EventStore.turnsNaming`). */
+/** The Turns with an item that may name one of `paths` (`EventStore.turnsNaming`). */
 export const turnsNaming = (
   sql: SqlClient,
-  options: TurnsUpTo & { readonly paths: ReadonlyArray<string> }
+  options: TurnsUpTo & {
+    readonly paths: ReadonlyArray<string>;
+    /** The volume takes the paths in any case. */
+    readonly foldCase: boolean;
+  }
 ): Effect.Effect<ReadonlyArray<TurnId>, ServiceError> =>
   Effect.gen(function* () {
     if (options.turnIds.length === 0 || options.paths.length === 0) return [];
-    const where = sql.literal(WRITTEN_WHERE);
-    const named = sql.or(options.paths.map((path) => sql`${where} GLOB ${namingGlob(path)}`));
+    const where = sql.literal(options.foldCase ? `lower(${WRITTEN_WHERE})` : WRITTEN_WHERE);
+    const { ends, whole } = namingGlobs(options.paths, options.foldCase);
+    const written = sql.literal("written");
 
+    const any = (text: typeof where, globs: ReadonlyArray<string>) =>
+      sql.or(globs.map((glob) => sql`${text} GLOB ${glob}`));
+
+    // Most items fail the first, short test, so the rest is asked of few and their text read once.
     const rows = yield* sql<{ turn_id: string }>`
-      SELECT DISTINCT turn_id FROM turn_items
-      WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo} AND ${named}`;
+      WITH near AS MATERIALIZED (
+        SELECT turn_id, ${where} AS written FROM turn_items
+        WHERE turn_id IN ${sql.in(options.turnIds)} AND sequence <= ${options.upTo}
+          AND ${any(where, ends)})
+      SELECT DISTINCT turn_id FROM near WHERE ${any(written, whole)}`;
 
     return rows.map((row) => TurnId.make(row.turn_id));
   }).pipe(storeRead("search turn items", "EventStore.turnsNaming"));

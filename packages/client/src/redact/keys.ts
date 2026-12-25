@@ -114,7 +114,6 @@ const vendorTokens = [
   String.raw`glpat-[\w-]+`,
   String.raw`xox[a-z]-[\w-]+`,
   String.raw`xapp-\d[\w-]{8,}`,
-  "(?:AKIA|ASIA)[A-Z0-9]{16}",
   String.raw`AIza[\w-]{20,}`,
   String.raw`ya29\.[\w-]{16,}`,
   "npm_[A-Za-z0-9]{20,}",
@@ -137,7 +136,7 @@ export const sentryOrgToken = /sntrys_[A-Za-z0-9+/]{16,}={0,2}_[A-Za-z0-9+/]{43}
 
 const newerTokens = [
   "apify_api_[A-Za-z0-9_-]{20,}",
-  "cfut_[A-Za-z0-9_-]{41,}",
+  "cf(?:ut|at|k)_[A-Za-z0-9_-]{40,}",
   "dckr_pat_[A-Za-z0-9_-]{15,}",
   "pscale_(?:pw|tkn)_[A-Za-z0-9_-]{32,}",
   "glsa_[A-Za-z0-9]{32}_[a-f0-9]{8}",
@@ -153,10 +152,49 @@ const newerTokens = [
   "shp(?:at|pa)_[a-f0-9]{32}",
   "sbp_[a-f0-9]{40}",
   "ops_eyJ[A-Za-z0-9_-]{100,}",
+  "pplx-[A-Za-z0-9]{40,}",
+  "CFPAT-[A-Za-z0-9_-]{40,}",
+  "duffel_(?:live|test)_[A-Za-z0-9_=-]{40,}",
+  String.raw`hv[sbr]\.[\w-]{24,}`,
+  String.raw`sk\.eyJ[\w-]{16,}\.[\w-]{16,}`,
+  String.raw`sl\.(?:[uB]\.)?[\w-]{60,}`,
+  String.raw`snyk_[us]at\.[\w-]{4,}\.[\w.-]{16,}`,
+  "sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}",
+  "wandb_v1_[A-Za-z0-9_-]{32,}",
+  "APA91b[A-Za-z0-9_-]{100,}",
 ].join("|");
 
+// Digits and both cases: what a random body has and a name like `re_exported_names` has not.
+const mixedBody = (characters: string, least: number): string =>
+  `(?=[a-zA-Z_-]{0,64}[0-9])(?=[a-z0-9_-]{0,64}[A-Z])(?=[A-Z0-9_-]{0,64}[a-z])[${characters}]{${least},512}`;
+
+// Prefixes short enough to start an ordinary name; a file's extension after one makes it a file.
+const mixedTokens = [
+  `(?:gsk|nfp|secret|exa|fly|rnd|dd[pw]|pnu|vc[pikar]|pcsk|lmsq)_${mixedBody("A-Za-z0-9_", 24)}`,
+  `expo_${mixedBody("A-Za-z0-9_-", 24)}`,
+  `exa-${mixedBody("A-Za-z0-9", 32)}`,
+  `re_${mixedBody("A-Za-z0-9_", 24)}`,
+  `rzp_(?:live|test)_${mixedBody("A-Za-z0-9", 14)}`,
+  `(?:napi|zpka)_(?=[A-Za-z_]{0,32}[0-9])[A-Za-z0-9_]{32,}`,
+  `EAA${mixedBody("A-Za-z0-9_-", 56)}`,
+  `EZ[AT]K${mixedBody("A-Za-z0-9", 54)}`,
+  `(?:LTAI|AKID)${mixedBody("A-Za-z0-9", 16)}`,
+].join("|");
+
+/** An Atlassian token whole, with the checksum after its `=`. */
+const atlassianToken = "AT[ACS]TT3[A-Za-z0-9_-]{40,}(?:=[0-9A-F]{8})?";
+
+// Microsoft Entra marks a client secret in its middle, not at its start.
+const entraSecret = String.raw`(?<![\w~.-])[\w~.-]{3}\dQ~[\w~.-]{31,}`;
+
+/** An AWS key id, also glued to a word: `idAKIA…`. In the scanner, which ignores case, `isKeyId` checks it. */
+export const keyId = /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/;
+
+/** Tokens that hold an `=`, which would read as a key's separator. */
+export const paddedToken = new RegExp(`${sentryOrgToken.source}|${atlassianToken}(?![\\w-])`, "y");
+
 export const vendorToken = new RegExp(
-  String.raw`(?:\b(?:(?:${vendorTokens})\b|(?:${newerTokens})(?![\w-]))|${jwt}\b)`
+  String.raw`(?:\b(?:(?:${vendorTokens})\b|(?:${newerTokens}|${atlassianToken})(?![\w-])|(?:${mixedTokens})(?![\w-]|\.\w))|${jwt}\b|${entraSecret}|${keyId.source})`
 );
 
 // Names of tools that are no words of prose. The shell runs any name; free text needs this evidence.

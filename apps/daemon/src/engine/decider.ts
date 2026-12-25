@@ -17,6 +17,7 @@ import {
   Command,
   type CommandId,
   CommandRejected,
+  type Constellation,
   decideTurnAccess,
   teammateCommandRefusal,
   type Grant,
@@ -64,9 +65,10 @@ import {
 import type { PathProbe } from "./pathProbe.ts";
 import { userTurn } from "./session.turns.ts";
 import { stopScope } from "./session.interrupt.ts";
+import { pausedCommandRefusal } from "./sessionBoundary.ts";
 import { sendsWithApprove, subagentSendRefusal } from "./queueAccess.ts";
 import { reviewDeciders } from "./review.ts";
-import { commentDeciders } from "./comments.ts";
+import { commentDeciders, writingActor } from "./comments.ts";
 import { type PairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import type { BarredTurn } from "./session.inputs.ts";
@@ -96,6 +98,8 @@ export interface DecideContext {
   readonly shared?: boolean;
   /** For ResumeQueue: the queued Turns whose sender lost access since (`queueAccess.ts`). */
   readonly barred?: ReadonlyArray<BarredTurn>;
+  /** Other Hosts' Constellations the session works for, as this Host mirrors them. */
+  readonly mirrors?: ReadonlyArray<Constellation>;
   /** Fresh ids, used only by the commands that create something. */
   readonly newTurnId: TurnId;
   readonly newWorkspaceId: WorkspaceId;
@@ -184,8 +188,10 @@ export interface Deciding {
 }
 
 /** The machine decides; the decider says who asked (history: "approved by Raycast"). */
-const withActor = (actor: Actor, event: DomainEvent): DomainEvent =>
-  Match.value(event).pipe(
+const withActor = (ctx: DecideContext, event: DomainEvent): DomainEvent => {
+  const { actor } = ctx;
+
+  return Match.value(event).pipe(
     Match.tags({
       SessionCreated: (e) => DomainEvent.cases.SessionCreated.make({ ...e, actor }),
       TurnStarted: (e) =>
@@ -193,11 +199,13 @@ const withActor = (actor: Actor, event: DomainEvent): DomainEvent =>
       ApprovalResolved: (e) => DomainEvent.cases.ApprovalResolved.make({ ...e, actor }),
       TurnQueued: (e) =>
         DomainEvent.cases.TurnQueued.make({
-          turn: patchQueuedTurn(e.turn, { actor }),
+          // Kept as the agent's: whether it may still start is asked again later.
+          turn: patchQueuedTurn(e.turn, { actor: writingActor(ctx) }),
         }),
     }),
     Match.orElse((e) => e)
   );
+};
 
 const deciding = (model: ReadModel, ctx: DecideContext): Deciding => {
   const reject = (reason: string) =>
@@ -239,7 +247,7 @@ const deciding = (model: ReadModel, ctx: DecideContext): Deciding => {
 
       return decision.rejection !== null
         ? reject(decision.rejection)
-        : ok(...decision.events.map((event) => withActor(ctx.actor, event)));
+        : ok(...decision.events.map((event) => withActor(ctx, event)));
     },
     newTurn: (session, prompt, attachments = ctx.attachments) =>
       userTurn(session, { id: ctx.newTurnId, prompt, attachments, at: ctx.now }),
@@ -727,6 +735,9 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
 
   // `/btw` is an Aside, never a Turn (ADR 0125): refused before any session rule applies.
   if (reserved !== null) return d.reject(reserved);
+  const paused = pausedCommandRefusal(model, command, ctx, ctx.mirrors);
+
+  if (paused !== null) return d.reject(paused);
 
   return Command.match<Decision>(command, {
     RegisterWorkspace: (c) => registerWorkspace(d, c),

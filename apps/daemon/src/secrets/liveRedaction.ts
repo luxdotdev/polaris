@@ -2,6 +2,7 @@
  * The Host's live Secret Request redaction, for writers outside the Engine (the Send Log). Each
  * secret store registers itself for its scope; every registered one applies.
  */
+import type { TurnItem } from "@polaris/protocol";
 import { Cause, Effect, Logger, Predicate } from "effect";
 import { heldTail, REDACTED, type TextRedaction } from "./redaction.ts";
 
@@ -39,6 +40,18 @@ export const shownSoFar = (text: string): string => {
   const redacted = live.text(text);
 
   return redacted.slice(0, redacted.length - heldTail(redacted, live));
+};
+
+/** A running item, already redacted, without a tail of its text that may begin a live secret. */
+export const heldItem = (item: TurnItem): TurnItem => {
+  const live = liveRedaction();
+
+  if (live === null) return item;
+  // SAFETY: this literal resolves to the bundled module typed below.
+  // oxlint-disable-next-line typescript/no-require-imports -- Publishing is synchronous; a Daemon that never has a secret doesn't load it.
+  const { holdItem } = require("./heldItem.ts") as typeof import("./heldItem.ts");
+
+  return holdItem(item, live);
 };
 
 /** Output cut at a cap, redacted, with a tail that may begin a live secret replaced by the marker. */

@@ -3,17 +3,16 @@ import {
   CommandId,
   ConstellationEvent,
   type ConstellationId,
-  DomainEvent,
   MessageTarget,
   navigatedLead,
-  SessionNotification,
 } from "@polaris/protocol";
 import { Clock, Effect } from "effect";
+import { decideSession } from "../../engine/session.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import type { SessionRecord } from "../../store/model.ts";
+import type { ReadModel, SessionRecord } from "../../store/model.ts";
 import {
-  HARNESS_QUESTION_AWAY_NOTE,
+  HARNESS_QUESTION_FOR_USER_NOTE,
   HARNESS_QUESTION_NOTE,
   watchMessageExcerpt,
 } from "../delivery/watchContent.ts";
@@ -22,7 +21,7 @@ import { navigatorAway, navigatorStateOf } from "../messages.ts";
 const leadOf = ({ graph }: ConstellationRecord) =>
   navigatedLead(graph, graph.settings.navigator === true);
 
-/** The Lead's own questions that every attention surface keeps quiet (`attentionRequests`). */
+/** The Lead's own questions, which no attention surface shows until they are `forUser`. */
 const quietQuestions = (session: SessionRecord | undefined) =>
   [...(session?.pending.values() ?? [])].filter(
     (request) => request.kind === "question" && request.subagent === undefined
@@ -39,30 +38,70 @@ const questionText = ({ title, detail, options, questions }: ApprovalRequest) =>
     .join("\n\n");
 };
 
-/** Most of what a notification's body shows, as for a typed question (`attention.ts`). */
-const BODY_LIMIT = 400;
+/** How long a live Navigator has to take a question before the user gets it. */
+export const QUESTION_FALLBACK_MS = 60_000;
 
-/** The user's notice of a question its away Navigator can't pass on (ENG-1778). */
-const userNotice = (id: ConstellationId, request: ApprovalRequest, at: number) => {
-  const text = questionText(request);
+/**
+ * When each quiet question still open becomes the user's: at once while the Navigator is away,
+ * else a while after it was told, if no Watch has carried the question by then.
+ */
+const fallbacks = ({ sessions }: Pick<ReadModel, "sessions">, record: ConstellationRecord) => {
+  const lead = leadOf(record);
 
-  return DomainEvent.cases.SessionNotified.make({
-    sessionId: request.sessionId,
-    notification: new SessionNotification({
-      id: `attention:${id}:harness-question:${request.id}`,
-      title: "The Lead asks you",
-      body: text.length <= BODY_LIMIT ? text : `${text.slice(0, BODY_LIMIT - 1)}…`,
-      at: new Date(at).toISOString(),
-      automatic: true,
-      constellationId: id,
-    }),
+  if (lead === null) return [];
+  const away = navigatorAway(navigatorStateOf(sessions, record.graph));
+  const owed = [...(record.watch?.signals.values() ?? [])];
+
+  return quietQuestions(sessions.get(record.graph.leadSessionId)).flatMap((request) => {
+    if (request.forUser === true) return [];
+
+    if (away) return [{ request, at: 0 }];
+    const told = owed.find(({ requestId }) => requestId === request.id);
+
+    return told === undefined ? [] : [{ request, at: Date.parse(told.at) + QUESTION_FALLBACK_MS }];
   });
 };
 
-/**
- * Tell the Navigator once about each question the Lead's Harness holds open, and the user too
- * when the Navigator is away at that point (ADR 0124).
- */
+/** The next time after `now` that a question falls back to the user, if no Watch carries it. */
+export const nextQuestionFallback = (
+  model: Pick<ReadModel, "sessions">,
+  record: ConstellationRecord,
+  now: number
+): number | null => {
+  const times = fallbacks(model, record).flatMap(({ at }) => (at > now ? [at] : []));
+
+  return times.length === 0 ? null : Math.min(...times);
+};
+
+/** Puts the Lead's questions no Navigator took in time in the user's Needs You (ADR 0124). */
+export const handQuestionsToUser = Effect.fnUntraced(function* (id: ConstellationId) {
+  const store = yield* EventStore;
+  const now = yield* Clock.currentTimeMillis;
+
+  const due = (model: ReadModel) => {
+    const record = model.constellations.get(id);
+
+    return record === undefined ? [] : fallbacks(model, record).filter(({ at }) => at <= now);
+  };
+
+  if (due(yield* store.model).length === 0) return;
+
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed(
+        due(model).flatMap(
+          ({ request }) =>
+            decideSession(model.sessions.get(request.sessionId), {
+              type: "approval.handToUser",
+              requestId: request.id,
+            }).events
+        )
+      ),
+  });
+});
+
+/** Tell the Navigator once about each question the Lead's Harness holds open (ADR 0124). */
 export const relayHarnessQuestions = Effect.fnUntraced(function* (record: ConstellationRecord) {
   const store = yield* EventStore;
   const { id, navigatorSessionId } = record.graph;
@@ -76,8 +115,6 @@ export const relayHarnessQuestions = Effect.fnUntraced(function* (record: Conste
     const commandId = CommandId.make(messageId);
 
     if (yield* store.hasCommandReceipt(commandId)) continue;
-
-    const at = yield* Clock.currentTimeMillis;
 
     yield* store.commit({
       commandId,
@@ -94,8 +131,8 @@ export const relayHarnessQuestions = Effect.fnUntraced(function* (record: Conste
         )
           return Effect.succeed([]);
 
-        const away = navigatorAway(navigatorStateOf(model.sessions, latest.graph));
-        const note = away ? HARNESS_QUESTION_AWAY_NOTE : HARNESS_QUESTION_NOTE;
+        const note =
+          request.forUser === true ? HARNESS_QUESTION_FOR_USER_NOTE : HARNESS_QUESTION_NOTE;
 
         return Effect.succeed([
           ConstellationEvent.cases.OperatorMessageSent.make({
@@ -108,7 +145,6 @@ export const relayHarnessQuestions = Effect.fnUntraced(function* (record: Conste
             text: watchMessageExcerpt(`${note}\n\n${questionText(request)}`),
             harnessRequestId: request.id,
           }),
-          ...(away ? [userNotice(id, request, at)] : []),
         ]);
       },
     });

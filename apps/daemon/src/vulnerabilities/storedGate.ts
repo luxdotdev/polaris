@@ -12,7 +12,7 @@ import {
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 import type { LeadSeat } from "./commands.ts";
-import type { Deciding } from "./decider.ts";
+import type { Deciding } from "./deciding.ts";
 import { writeUnavailable } from "./refusals.ts";
 
 /** Two pairings name one pair's worker Task; two Sweeps of no pair are the same too. */

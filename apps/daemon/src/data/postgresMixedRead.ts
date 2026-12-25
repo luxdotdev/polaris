@@ -150,7 +150,14 @@ export const PURE_EXTENSIONS = [
 ];
 
 /** Objects from here on were created after the server was set up. */
-const FIRST_USER_OID = 16_384;
+export const FIRST_USER_OID = 16_384;
+
+/** An SQL condition: function `p` in language `l` runs code Polaris hasn't reviewed. */
+export const unreviewedCode = (tx: SQL) =>
+  tx`(p.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND (l.lanname NOT IN ('internal', 'c')
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+      WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.deptype = 'e'
+        AND e.extname <> ALL(${PURE_EXTENSIONS}::pg_catalog.text[]))))`;
 
 interface MixedStatement {
   readonly sql: string;
@@ -161,14 +168,23 @@ interface MixedStatement {
   readonly held: ReadonlyArray<string>;
   /** Built-ins known not to run SQL text or show a catalog. */
   readonly reviewed: ReadonlyArray<string>;
+  /** Count only these functions, not every written one, and none of the rules an owner skips. */
+  readonly only?: {
+    readonly functions: ReadonlyArray<string>;
+    /** Those the statement calls itself. */
+    readonly called: ReadonlyArray<string>;
+    /** Whether a view that reads a catalog, or calls an unreviewed built-in, counts too. */
+    readonly rules: boolean;
+  };
 }
 
 /**
  * An SQL condition: a SQL or procedural function behind an operator, a cast, a domain, or a view or
- * row policy among the relations `held`, could run in this statement. An unrelated one doesn't count; the undecided cases do (ADR 0091). So
- * does a function of an unreviewed extension, or a built-in the agent couldn't call itself.
+ * row policy among the relations `held`, could run in this statement. An unrelated one doesn't count;
+ * the undecided cases do (ADR 0091). So does a function of an unreviewed extension, or a built-in the
+ * agent couldn't call itself.
  */
-export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: MixedStatement) {
+export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed, only }: MixedStatement) {
   const tokens = readTokens(sql, mode) ?? [];
   const names = [...new Set(spell(tokens))];
   const types = typeNames(tokens);
@@ -177,10 +193,8 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
   return tx`EXISTS (
     WITH RECURSIVE bodies AS MATERIALIZED (
       SELECT p.oid FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
-      WHERE p.oid >= ${FIRST_USER_OID}::pg_catalog.int8 AND (l.lanname NOT IN ('internal', 'c')
-        OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
-          WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.deptype = 'e'
-            AND e.extname <> ALL(${PURE_EXTENSIONS}::pg_catalog.text[])))
+      WHERE ${unreviewedCode(tx)}
+        AND (${only === undefined} OR p.oid::pg_catalog.text = ANY(${[...(only?.functions ?? [])]}::pg_catalog.text[]))
     ), generic AS MATERIALIZED (
       -- A function of any type can turn a literal into the checked type it was given beside it.
       SELECT ${symbols.some((symbol) => symbol === "||" || symbol === "#=")} OR EXISTS (
@@ -197,6 +211,10 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
       SELECT 'pg_catalog.pg_policy'::pg_catalog.regclass, w.oid, w.polqual::pg_catalog.text
       FROM pg_catalog.pg_policy w JOIN pg_catalog.pg_class c ON c.oid = w.polrelid
       WHERE c.relrowsecurity AND c.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])
+        AND (${only === undefined} OR pg_catalog.row_security_active(c.oid) OR EXISTS (
+          SELECT 1 FROM pg_catalog.pg_class v WHERE v.relkind = 'v'
+            AND v.oid >= ${FIRST_USER_OID}::pg_catalog.int8
+            AND v.oid::pg_catalog.text = ANY(${[...held]}::pg_catalog.text[])))
     ), steps(aggregate, step) AS MATERIALIZED (
       SELECT a.aggfnoid::pg_catalog.oid, step.id::pg_catalog.oid FROM pg_catalog.pg_aggregate a
       CROSS JOIN LATERAL pg_catalog.unnest(ARRAY[a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
@@ -212,7 +230,7 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
       SELECT oid FROM bodies UNION ALL
       SELECT p.oid FROM used JOIN pg_catalog.pg_proc p ON p.oid = used.oid
       WHERE p.oid < ${FIRST_USER_OID}::pg_catalog.int8 AND (p.provolatile <> 'i' OR p.proretset)
-        AND p.proname <> ALL(${[...reviewed]}::pg_catalog.text[])
+        AND p.proname <> ALL(${[...reviewed]}::pg_catalog.text[]) AND ${only?.rules !== false}
     ), written AS MATERIALIZED (
       SELECT oid FROM unsafe UNION ALL
       SELECT s.aggregate FROM steps s WHERE s.step IN (SELECT oid FROM unsafe)
@@ -264,9 +282,12 @@ export function mixedCode(tx: SQL, { sql, projected, mode, held, reviewed }: Mix
       SELECT o.oprname, o.oprleft, o.oprright FROM pg_catalog.pg_operator o
       WHERE o.oid < ${FIRST_USER_OID}::pg_catalog.int8 AND o.oprname = ANY(${symbols}::pg_catalog.text[])
     )
-    SELECT 1 FROM rules w WHERE EXISTS (
+    SELECT 1 FROM written
+    WHERE oid::pg_catalog.text = ANY(${[...(only?.called ?? [])]}::pg_catalog.text[])
+    UNION ALL
+    SELECT 1 FROM rules w WHERE (${only?.rules !== false} AND EXISTS (
         SELECT 1 FROM pg_catalog.regexp_matches(w.tree, ':relid ([0-9]+)[[:space:]]', 'g') AS reads(parts)
-        WHERE reads.parts[1]::pg_catalog.int8 BETWEEN 1 AND ${FIRST_USER_OID - 1}::pg_catalog.int8)
+        WHERE reads.parts[1]::pg_catalog.int8 BETWEEN 1 AND ${FIRST_USER_OID - 1}::pg_catalog.int8))
       OR EXISTS (SELECT 1 FROM pg_catalog.regexp_matches(w.tree, ':(?:funcid|aggfnoid|winfnoid) ([0-9]+)[[:space:]]', 'g') AS calls(parts)
         WHERE calls.parts[1]::pg_catalog.oid IN (SELECT oid FROM written))
       OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d

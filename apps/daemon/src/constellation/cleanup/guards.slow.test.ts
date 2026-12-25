@@ -5,12 +5,13 @@ import {
   Attempt,
   Constellation,
   ConstellationId,
+  type ConstellationTransferError,
   HostId,
   SessionId,
   TaskDefinition,
   TaskId,
 } from "@polaris/protocol";
-import { Effect, Layer, Struct } from "effect";
+import { Deferred, Effect, Fiber, Layer, Struct } from "effect";
 import { CID, draft, HOST, planned, task } from "../../engine/constellation.testing.ts";
 import { HEAVY_GIT_MS } from "../../git/testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
@@ -18,7 +19,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
 import { decodePlacement, TransferStorage } from "../transfers/storage.ts";
-import { ConstellationWorktrees } from "../worktrees.ts";
+import { ConstellationWorktrees, transferError } from "../worktrees.ts";
 import { leadWorktreePath } from "../leadCheckout.ts";
 import { CleanupReports, cleanupText } from "./reports.ts";
 import { branchExists, git, initRepo, place, prepared, workerTree } from "./repo.testing.ts";
@@ -301,6 +302,37 @@ test("a removal lists the git-ignored files it deletes, without dependencies (V-
   });
   expect(cleanupText(results)).toContain(
     `- removed A ${JSON.stringify(a.path)}; git-ignored files deleted with it: "). Accept every Claim (.local", "cache/"`
+  );
+});
+
+test("a cleanup reports its worktrees before its first git, then why it could not go on (V-5)", async () => {
+  const a = merged("A");
+  const answer = Deferred.makeUnsafe<string, ConstellationTransferError>();
+
+  await run(
+    Effect.gen(function* () {
+      yield* place(CID, prepared(repo, a.path, a.branch), a.id);
+      const reports = yield* CleanupReports;
+
+      const cleaning = yield* Effect.forkChild(
+        Effect.exit(
+          cleanupConstellationWorktrees(graphOf("final", [a]), Deferred.await(answer), HOST)
+        ),
+        { startImmediately: true }
+      );
+
+      expect(cleanupText((yield* reports.last(CID)) ?? [])).toContain(
+        `- still being cleaned A ${JSON.stringify(a.path)}`
+      );
+
+      yield* Deferred.fail(answer, transferError("E-LEAD", "The Lead checkout is unavailable"));
+      yield* Fiber.join(cleaning);
+
+      const text = cleanupText((yield* reports.last(CID)) ?? []);
+      expect(text).toContain(`- kept A ${JSON.stringify(a.path)}: "The cleanup stopped: `);
+      expect(text).toContain("The Lead checkout is unavailable");
+      expect(text).not.toContain("still being cleaned");
+    })
   );
 });
 

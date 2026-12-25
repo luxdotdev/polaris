@@ -6,6 +6,7 @@ import {
   listed,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
+import { labelAgreement } from "./labelAgreement.ts";
 import { loopBaseline, loopCountBasis } from "./baseline.ts";
 import { unchangedCode } from "./preExisting.ts";
 import { checkoutOf, sameCheckout, sweepInCheckout } from "./scope.ts";
@@ -40,7 +41,10 @@ const checkoutsOf = (
   return [...ids];
 };
 
-/** A stored label alone is not evidence for this Loop's current reviewed checkout. */
+/**
+ * A stored label alone is not evidence for this Loop's current reviewed checkout, and a verified
+ * one leaves the count only once a second party agreed with it (`agreedBy`).
+ */
 export const loopAttribution = Effect.fnUntraced(function* (
   model: ReadModel,
   book: VulnerabilityBook,
@@ -93,14 +97,21 @@ export const loopAttribution = Effect.fnUntraced(function* (
     { concurrency: 2, discard: true }
   ).pipe(Effect.timeoutOption("4 seconds"));
 
+  const agreed = labelAgreement(model, book, graph, loop);
+
   return {
     basis: loopCountBasis(baseline),
-    records: records.map((v) => ({
-      id: v.id,
-      status: v.status,
-      severity: v.severity,
-      preExisting:
-        candidates.get(v)?.every((id) => verified.get(id)?.(v.locations) === true) === true,
-    })),
+    records: records.map((v) => {
+      const preExisting =
+        candidates.get(v)?.every((id) => verified.get(id)?.(v.locations) === true) === true;
+
+      return {
+        id: v.id,
+        status: v.status,
+        severity: v.severity,
+        preExisting,
+        agreedBy: preExisting ? agreed(v) : null,
+      };
+    }),
   };
 });

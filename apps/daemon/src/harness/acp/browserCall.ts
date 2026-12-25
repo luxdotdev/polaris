@@ -12,9 +12,19 @@ const cursorInput = Schema.decodeUnknownOption(
   })
 );
 
-const callInput = Schema.Struct({ calls: Schema.Array(Schema.Unknown) });
+const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 
-const hasCalls = Schema.is(Schema.Union([callInput, Schema.Struct({ args: callInput })]));
+const isList = Schema.is(Schema.Array(Schema.Unknown));
+
+/** How deep a wrapper's own fields are looked through for the gateway's. */
+const DEEPEST = 6;
+
+/** Whether an input holds the gateway's `calls`, however a wrapper nests it. */
+const hasCalls = (input: P.ToolCallFields["rawInput"], depth = 0): boolean =>
+  (isRecord(input) || isList(input)) &&
+  ((isRecord(input) && isList(input.calls)) ||
+    depth >= DEEPEST ||
+    Object.values(input).some((value) => hasCalls(value, depth + 1)));
 
 const mentionsBrowser = (fields: P.ToolCallFields) =>
   /polaris[^a-z0-9]*browser/i.test(`${fields.name ?? ""} ${fields.title ?? ""}`);
@@ -49,6 +59,54 @@ const nativeCall = (call: P.ToolCallFields) =>
     FILE_KINDS.has(call.kind) &&
     ((call.locations ?? []).length > 0 || (call.content ?? []).some((c) => c.type === "diff")));
 
+const Text = Schema.NonEmptyString;
+
+const namesFile = Schema.is(
+  Schema.Union([
+    Schema.Struct({ path: Text }),
+    Schema.Struct({ file_path: Text }),
+    Schema.Struct({ filePath: Text }),
+  ])
+);
+
+const searches = Schema.is(
+  Schema.Union([
+    Schema.Struct({ pattern: Text }),
+    Schema.Struct({ query: Text }),
+    Schema.Struct({ glob: Text }),
+  ])
+);
+
+const fetches = Schema.is(Schema.Struct({ url: Text }));
+
+/**
+ * A built-in tool of Cursor CLI, fx or Muse Code: its kind and its own input agree. Cursor's shell
+ * request carries no input, only the command as its title (measured on 2026.12.01).
+ */
+const builtIn = (harness: AcpKind, call: P.ToolCallFields) => {
+  if (nativeCall(call)) return true;
+
+  switch (call.kind) {
+    case "execute":
+      return harness === "cursor" && /^`[^]+`$/.test(call.title ?? "");
+    case "read":
+    case "edit":
+    case "delete":
+    case "move":
+      return namesFile(call.rawInput);
+    case "search":
+      return namesFile(call.rawInput) || searches(call.rawInput);
+    case "fetch":
+      return fetches(call.rawInput);
+    default:
+      return false;
+  }
+};
+
+/** Muse Code's name for a tool of another MCP server; the caller has ruled the Browser's out. */
+const otherMuseServer = (harness: AcpKind, call: P.ToolCallFields) =>
+  harness === "muse" && /^mcp__(?!_)(?:(?!__).)+__[^_].*$/.test(call.name ?? "");
+
 /** A possible wrapper needs a one-shot response, even when its identity isn't good enough to display. */
 const possibleGateway = (
   harness: AcpKind,
@@ -71,9 +129,12 @@ const possibleGateway = (
   // Copilot's gateway request was never measured, so only a recognized built-in tool isn't one.
   if (harness === "copilot") return !nativeCall(call);
 
-  if (known || cursor || P.shellCommand(call) !== null) return false;
+  const target = known || cursor;
 
-  return !call.name?.trim() || /^(?:mcp|call|call_mcp_tool)$/i.test(call.name);
+  // Only a request known to be something else may be remembered by the Harness (V-491).
+  if (target) return target.server === BROWSER_GATEWAY;
+
+  return !otherMuseServer(harness, call) && !builtIn(harness, call);
 };
 
 /** Only verified identities can replace the raw call or reuse a remembered approval. */

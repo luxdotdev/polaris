@@ -12,6 +12,18 @@ export class ToolCallReference extends Schema.Class<ToolCallReference>("ToolCall
 }) {}
 
 /**
+ * The code a Constellation's passing command ran on (ADR 0011): the checkout, or the directory when
+ * it is none of the Constellation's, and the git tree its files had from start to end; null when
+ * they changed meanwhile. Absent when the Daemon couldn't tell.
+ */
+export const CommandCode = Schema.Struct({
+  root: Schema.String,
+  tree: Schema.NullOr(Schema.String),
+});
+
+export type CommandCode = typeof CommandCode.Type;
+
+/**
  * How the code a recorded check ran on compares with the code reviewed (ADR 0011): the claimed or
  * the merged code, other code, files that changed while it ran, another directory, or not known.
  */

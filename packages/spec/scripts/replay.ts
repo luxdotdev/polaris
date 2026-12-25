@@ -121,6 +121,19 @@ const DROPPED = new Set([
 /** Outside the spec even with a command id (an agent's `notify`, a failed move): left out of the log. */
 const UNMODELLED = new Set(["SessionNotified", "SessionBackgroundCommandFailed"]);
 
+/** A question handed to the user is recorded again under its id, changing no state (ADR 0124). */
+const modelled = (log: Trace["log"]) => {
+  const requested = new Set<string>();
+
+  return log.filter((e) => {
+    if (e.tag !== "ApprovalRequested" || e.requestId === undefined) return !UNMODELLED.has(e.tag);
+    const again = requested.has(e.requestId);
+    requested.add(e.requestId);
+
+    return !again;
+  });
+};
+
 const SESSIONS = ["s1", "s2"];
 
 /** The spec's session for host events (`HOST`). */
@@ -298,7 +311,7 @@ class Replayer {
   private i = 0;
 
   constructor(private readonly trace: Trace) {
-    this.log = trace.log.filter((e) => !UNMODELLED.has(e.tag));
+    this.log = modelled(trace.log);
     this.recoveryOf = recoveryPoints(trace);
   }
 

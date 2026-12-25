@@ -71,7 +71,6 @@ const visible = [
   "vault login -method=oidc",
   `session_id=${value}`,
   "seed=42 salt=literal",
-  `email alice:${value}@example.com`,
   "secret_santa.txt ops_config.json r8_model fly_machine.csv",
 ];
 

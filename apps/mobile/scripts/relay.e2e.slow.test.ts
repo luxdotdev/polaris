@@ -219,10 +219,16 @@ test("after Unlink on the phone, the Host refuses its old key", async () => {
 }, 60_000);
 
 // ENG-484: the relay's pings never reach JS, so only the phone itself finds a dead link: by its
-// pings, or at once when the app comes back to the front (`checkAlive`).
+// pings, or at once when the app comes back to the front (`checkAlive`), which replaces the
+// socket itself (ADR 0167): the connection's own pong would take minutes here.
 test.each([
-  { found: "by its pings", pingIntervalMs: 200, checkAlive: false },
-  { found: "coming back to the front", pingIntervalMs: 600_000, checkAlive: true },
+  { found: "by its pings", pingIntervalMs: 200, aliveTimeoutMs: 500, checkAlive: false },
+  {
+    found: "coming back to the front",
+    pingIntervalMs: 600_000,
+    aliveTimeoutMs: 600_000,
+    checkAlive: true,
+  },
 ])(
   "a feed over a link that dies without closing is found $found and catches up",
   async (how) => {
@@ -238,7 +244,7 @@ test.each([
       transport: relayTransport(device, { ...linked, relayUrl: path.url }),
       policy: { initialDelayMs: 100, maxDelayMs: 1_000 },
       pingIntervalMs: how.pingIntervalMs,
-      aliveTimeoutMs: 500,
+      aliveTimeoutMs: how.aliveTimeoutMs,
     });
 
     const feedScope = Effect.runSync(Scope.make());

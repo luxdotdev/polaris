@@ -42,20 +42,21 @@ import {
   fullBookListing,
   heldByAnotherLoop,
   listBooks,
+  scopeOfBookKey,
   selectBooks,
   sweepHomesOf,
 } from "./books.ts";
 import { projectBookNames } from "./bookNames.ts";
-import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { isLeadCommand, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
   confinedCrossBook,
   resolveAgentHomeTarget,
   resolveUserHomeTarget,
-  scopeOfBookKey,
   stampWrittenFrom,
 } from "./crossBookCommand.ts";
 import { decide, pairMergeRefused } from "./decider.ts";
+import { earlierBooks } from "./earlierBooks.ts";
 import {
   answerOf,
   asLead,
@@ -63,6 +64,7 @@ import {
   countedByAnotherLoop,
   leadDismissalOf,
   leadOutsideCommit,
+  ownLabelRefusal,
 } from "./leadDismissal.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
 import { unchangedCode } from "./preExisting.ts";
@@ -258,9 +260,8 @@ export const VulnerabilitiesLive = Layer.effect(
       Effect.gen(function* () {
         const { workspaceId } = request;
         const importing = VulnerabilityCommand.$is("Import")(request.command);
-        const isLeadDismiss = VulnerabilityCommand.$is("Dismiss")(request.command);
 
-        if (isLeadDismiss) {
+        if (isLeadCommand(request.command)) {
           yield* sessionCheckout(model, workspaceId, sessionId);
 
           // V-405: a confined session's dismiss gets one fixed answer, before any Lead check.
@@ -320,7 +321,7 @@ export const VulnerabilitiesLive = Layer.effect(
       }
     ) =>
       Effect.gen(function* () {
-        if (VulnerabilityCommand.$is("Dismiss")(request.command))
+        if (isLeadCommand(request.command))
           return answerOf(request.caller, request.command, postView.all, emptyBook);
 
         if (resolved.recordHome !== null) {
@@ -409,9 +410,7 @@ export const VulnerabilitiesLive = Layer.effect(
       const preExisting = yield* classification(snapshot, request, sessionId);
       const importing = VulnerabilityCommand.$is("Import")(request.command);
 
-      const mode: AgentViewMode = VulnerabilityCommand.$is("Dismiss")(request.command)
-        ? "lead"
-        : "agent";
+      const mode: AgentViewMode = isLeadCommand(request.command) ? "lead" : "agent";
 
       let committed:
         | {
@@ -500,6 +499,10 @@ export const VulnerabilitiesLive = Layer.effect(
                 )
               )
                 return yield* countedByAnotherLoop(dismissal.id);
+
+            const ownLabel = ownLabelRefusal(model, storedAll, decided);
+
+            if (ownLabel !== null) return yield* ownLabel;
 
             const stamped = stampWrittenFrom(decided, resolved.writtenFrom);
 
@@ -621,7 +624,7 @@ export const VulnerabilitiesLive = Layer.effect(
       };
     });
 
-    const seenBy = Effect.fnUntraced(function* (sessionId: SessionId, workspaceId: WorkspaceId) {
+    const ownBook = Effect.fnUntraced(function* (sessionId: SessionId, workspaceId: WorkspaceId) {
       const model = yield* store.model;
 
       if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
@@ -636,12 +639,18 @@ export const VulnerabilitiesLive = Layer.effect(
         "agent"
       );
 
-      return checkoutBook(
-        view.all,
-        checkout,
-        relatedSweeps(model, workspaceId, sessionId, checkout)
-      );
+      const related = relatedSweeps(model, workspaceId, sessionId, checkout);
+
+      return { all: view.all, checkout, shown: checkoutBook(view.all, checkout, related) };
     });
+
+    const seenBy = (sessionId: SessionId, workspaceId: WorkspaceId) =>
+      Effect.map(ownBook(sessionId, workspaceId), ({ shown }) => shown);
+
+    const earlierHere = (sessionId: SessionId, workspaceId: WorkspaceId) =>
+      Effect.map(ownBook(sessionId, workspaceId), ({ all, checkout, shown }) =>
+        earlierBooks(all, shown, checkout)
+      );
 
     const watch = (workspaceId: WorkspaceId, worktreeId?: WorktreeId) =>
       Stream.unwrap(
@@ -846,6 +855,7 @@ export const VulnerabilitiesLive = Layer.effect(
       book,
       agentBook,
       seenBy,
+      earlierHere,
       watch,
       linkFinding,
     });

@@ -15,6 +15,7 @@ import {
 import { Match, Predicate } from "effect";
 import { frameInline, frameLine, frameText } from "../../constellation/delivery/framing.ts";
 import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import type { EarlierBook } from "../../vulnerabilities/earlierBooks.ts";
 
 const capital = (word: string) => (word[0]?.toUpperCase() ?? "") + word.slice(1);
 
@@ -181,6 +182,15 @@ const proposalRows = (v: Vulnerability): ReadonlyArray<string> => {
   ];
 };
 
+/** The Lead's agreement with the pre-existing label, its note framed (ADR 0129). */
+const agreementRows = (v: Vulnerability): ReadonlyArray<string> =>
+  v.labelAgreement == null
+    ? []
+    : [
+        `Pre-existing, agreed by the Lead of ${v.labelAgreement.lead.constellationId} (${runner(v.labelAgreement.lead)}): that Constellation's Loops leave it out of their count:`,
+        ...quotedBlock(v.labelAgreement.note),
+      ];
+
 /** One Vulnerability in full: every untrusted note is framed as a quoted, indented block (V-359). */
 export const detail = (v: Vulnerability): ReadonlyArray<string> => [
   oneLine(v),
@@ -198,6 +208,7 @@ export const detail = (v: Vulnerability): ReadonlyArray<string> => [
     ...(fix.note === null ? [] : quotedBlock(fix.note)),
   ]),
   ...optional("Fixed", v.fixedBy === null ? null : `confirmed by ${v.fixedBy}`),
+  ...agreementRows(v),
   ...statusRows(v),
   ...proposalRows(v),
   ...optional("Merged here", v.merged.length === 0 ? null : v.merged.join(", ")),
@@ -233,6 +244,21 @@ export const sweepLine = (sweep: Sweep) =>
       ? `running, found ${sweep.found.length}`
       : `finished, found ${sweep.found.length}, fixed ${sweep.fixed.length}`,
   ].join(" · ");
+
+/** ADR 0129: this path's earlier books, when nothing says whether they are this Worktree's. */
+export const earlierLines = (earlier: ReadonlyArray<EarlierBook>): ReadonlyArray<string> =>
+  earlier.length === 0
+    ? []
+    : [
+        "This Worktree's directories were made again without Polaris seeing it removed, so what was recorded here before is in another book:",
+        ...earlier
+          .slice(0, 5)
+          .map(
+            ({ handle, sweeps, open }) =>
+              `${handle} · Sweeps: ${sweeps} · Open: ${open} · read it with vulnerabilities { checkout: "${handle}" }`
+          ),
+        ...(earlier.length > 5 ? [`… and ${earlier.length - 5} more`] : []),
+      ];
 
 const named = (label: string, items: ReadonlyArray<string>) =>
   items.length === 0 ? [] : [`${label}: ${items.join(", ")}`];

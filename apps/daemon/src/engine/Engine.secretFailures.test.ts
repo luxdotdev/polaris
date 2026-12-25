@@ -2,12 +2,19 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { Command, SessionId, SessionPlacement, TurnId, TurnTrigger } from "@polaris/protocol";
-import { Effect, Layer, Logger } from "effect";
+import {
+  Command,
+  SessionId,
+  SessionPlacement,
+  TurnId,
+  TurnItem,
+  TurnTrigger,
+} from "@polaris/protocol";
+import { Effect, Layer, Logger, Predicate, type Scope, Stream } from "effect";
 import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
 import { registerLiveRedaction } from "../secrets/liveRedaction.ts";
 import { sessionRedaction } from "../secrets/sessionRedaction.ts";
-import type { EventStore } from "../store/EventStore.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -50,7 +57,7 @@ const loggedPayloads = (filename: string) => {
 /** Runs `program` on a session whose first Turn is working, with the secret live. */
 const run = async <A, E>(
   driver: FakeDriver,
-  program: (filename: string) => Effect.Effect<A, E, Engine | EventStore>
+  program: (filename: string) => Effect.Effect<A, E, Engine | EventStore | Scope.Scope>
 ) => {
   const filename = join(tempDir(), "state.sqlite");
   const lines: Array<string> = [];
@@ -186,4 +193,54 @@ test("a message a Harness-started Turn refused records its words without the liv
 
   expect(payloads).toContain("bad key [secret]");
   expect(payloads).not.toContain(VALUE);
+});
+
+test("a running item's snapshots never end inside a live secret, whatever its kind (V-309)", async () => {
+  const driver = makeFakeDriver("claude");
+  const cut = `key ${VALUE.slice(0, -2)}`;
+
+  const items = [
+    TurnItem.cases.ToolCall.make({
+      id: "tool",
+      startedAt: null,
+      name: "deploy",
+      input: {},
+      output: cut,
+      status: "running",
+    }),
+    TurnItem.cases.AssistantMessage.make({ id: "said", text: cut, startedAt: null }),
+    TurnItem.cases.Reasoning.make({ id: "thought", text: cut, startedAt: null, endedAt: null }),
+  ];
+
+  const shown: Array<string> = [];
+
+  const { payloads } = await run(driver, () =>
+    Effect.gen(function* () {
+      const live = yield* (yield* EventStore).subscribe({ sessionId: S });
+      yield* Stream.runForEach(live, (item) =>
+        Effect.sync(() => {
+          if (Predicate.isTagged(item, "ItemProgress")) shown.push(JSON.stringify(item.item));
+        })
+      ).pipe(Effect.forkScoped);
+
+      const harness = driver.latest(S)!;
+      const { turnId } = harness.turns[0]!;
+
+      for (const item of items) harness.emit(HarnessEvent.ItemUpdated({ turnId, item }));
+      yield* waitUntil(() => shown.length === items.length);
+
+      const said = TurnItem.cases.AssistantMessage.make({ id: "said", text: cut, startedAt: null });
+      harness.emit(HarnessEvent.ItemCompleted({ turnId, item: said }));
+      harness.emit(HarnessEvent.TurnEnded({ turnId, status: "completed", error: null }));
+      yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+    })
+  );
+
+  for (const snapshot of shown) {
+    expect(snapshot).toContain('"key "');
+    expect(snapshot).not.toContain("tskey");
+  }
+
+  // The finished item carries its whole text: nothing more can follow what was held.
+  expect(payloads).toContain(`"text":"${cut}"`);
 });

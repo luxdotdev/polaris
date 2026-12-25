@@ -30,6 +30,8 @@ export class UsageSessions extends Context.Service<
     readonly history: Effect.Effect<ReadonlyArray<SessionLink>>;
     /** New cursors and Turn ends as they are committed. Ends if it falls behind; subscribe again. */
     readonly activity: Stream.Stream<SessionActivity>;
+    /** Whether an Agent Session on `harness` is in a Turn, now and at each change. Ends as `activity` does. */
+    readonly inTurn?: (harness: HarnessKind) => Stream.Stream<boolean>;
   }
 >()("polaris/daemon/usage/UsageSessions") {
   static readonly layer = Layer.effect(
@@ -108,7 +110,30 @@ export class UsageSessions extends Context.Service<
         )
       );
 
-      return UsageSessions.of({ current, history, activity });
+      const inTurn = (harness: HarnessKind) => {
+        const working = Effect.map(store.model, (model) =>
+          [...model.sessions.values()].some(
+            ({ session }) =>
+              session.harness === harness &&
+              (session.state === "working" || session.state === "needs-you")
+          )
+        );
+
+        const changed = (item: LiveItem) =>
+          Predicate.isTagged(item, "Event") &&
+          Predicate.isTagged(item.envelope.event, "SessionStateChanged");
+
+        return Stream.unwrap(
+          Effect.map(store.subscribe({ filter: changed }), (items) =>
+            Stream.concat(
+              Stream.fromEffect(working),
+              Stream.mapEffect(items, () => working)
+            ).pipe(Stream.changes)
+          )
+        );
+      };
+
+      return UsageSessions.of({ current, history, activity, inTurn });
     })
   );
 }

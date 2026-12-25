@@ -7,7 +7,16 @@ import { TWO } from "../constellation/sweeps/testing.ts";
 import { gitText } from "../git/git.ts";
 import { commitAll, HEAVY_GIT_MS, write } from "../git/testing.ts";
 import { v } from "./decider.testing.ts";
-import { commit, count, found, placed, registered, repo, run } from "./label.testing.ts";
+import {
+  commit,
+  count,
+  found,
+  foundByOtherPair,
+  placed,
+  registered,
+  repo,
+  run,
+} from "./label.testing.ts";
 import { start } from "./service.testing.ts";
 
 const startReview = Effect.fnUntraced(function* (
@@ -35,6 +44,7 @@ test(
           yield* startReview(root, outside, base, accepted);
           const before = yield* found(TWO, "values.ts", 1);
           expect(before.vulnerabilities.get(v(1))?.preExisting).toBe(true);
+          yield* foundByOtherPair(["values.ts", 1]);
           expect((yield* count)?.count).toBe(0);
 
           yield* Effect.promise(async () => {
@@ -63,6 +73,7 @@ test(
           yield* startReview(root, outside, base, accepted);
           yield* found(TWO, "README.md", 1);
           yield* found(TWO, "values.ts", 1);
+          yield* foundByOtherPair(["README.md", 1], ["values.ts", 1]);
           expect(yield* count).toMatchObject({
             count: 1,
             remaining: [{ id: v(1), preExisting: true }],

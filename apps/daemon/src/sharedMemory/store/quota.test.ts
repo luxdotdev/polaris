@@ -71,11 +71,17 @@ const fixture = async (use: (root: string) => Promise<void>) => {
   }
 };
 
+/** Shares wide enough that one Workspace alone can reach the Host totals a test sets. */
+const wideShare = { workspaceLessons: 256, workspaceGuards: 4_096, workspaceRequests: 4_096 };
+
 const run = <A, E>(
   root: string,
   limits: Partial<StoreBudget>,
   use: (store: SharedMemory["Service"]) => Effect.Effect<A, E>
-) => Effect.runPromise(Effect.provide(SharedMemory.use(use), sharedMemoryLayer(root, limits)));
+) =>
+  Effect.runPromise(
+    Effect.provide(SharedMemory.use(use), sharedMemoryLayer(root, { ...wideShare, ...limits }))
+  );
 
 const ref = ({ id, revision }: Pick<Lesson, "id" | "revision">) => ({
   id,
@@ -300,7 +306,7 @@ test("the approval-turn migration preserves legacy receipts and exact abandoned 
 
     using db = new Database(lessonStorePath(root));
     db.exec(
-      "DROP INDEX requests_approval_turn; ALTER TABLE requests DROP COLUMN approval_turn; PRAGMA user_version = 1;"
+      "DROP INDEX requests_workspace; ALTER TABLE requests DROP COLUMN workspace; DROP INDEX requests_approval_turn; ALTER TABLE requests DROP COLUMN approval_turn; PRAGMA user_version = 1;"
     );
 
     await run(root, {}, (store) =>
@@ -425,3 +431,87 @@ test("store boundary rejects oversized Approval content without retaining its re
       })
     )
   ));
+
+test("a Workspace at its share still reads, forgets and frees a slot; the Host's room doesn't help it", () =>
+  fixture((root) =>
+    run(root, { workspaceLessons: 1 }, (store) =>
+      Effect.gen(function* () {
+        const saved = applied(yield* store.create(agent, first, guard));
+        expect((yield* Effect.flip(store.create(nextTurn, second, guard))).reason).toBe("capacity");
+        expect((yield* store.search(agent, {})).lessons.map(({ id }) => id)).toEqual([saved.id]);
+        yield* store.forget(agent, ref(saved), guard);
+        expect(applied(yield* store.create(nextTurn, second, guard)).title).toBe(second.title);
+      })
+    )
+  ));
+
+test("a Workspace over its share after an upgrade can still have its agents forget lessons", () =>
+  fixture(async (root) => {
+    const saved = await run(root, {}, (store) =>
+      Effect.gen(function* () {
+        applied(yield* store.create(agent, first, guard));
+        applied(yield* store.create(agent, third, guard));
+
+        return applied(yield* store.create(agent, second, guard));
+      })
+    );
+
+    await run(root, { workspaceLessons: 1 }, (store) =>
+      Effect.gen(function* () {
+        const edit = { ...ref(saved), ...second };
+        expect((yield* Effect.flip(store.revise(agent, edit, guard))).reason).toBe("capacity");
+        yield* store.forget(agent, ref(saved), guard);
+        expect((yield* store.search(agent, {})).lessons).toHaveLength(2);
+      })
+    );
+  }));
+
+test("the owner's receipts for a Workspace lesson count towards that Workspace's share", () =>
+  fixture((root) =>
+    run(root, { workspaceRequests: 3 }, (store) =>
+      Effect.gen(function* () {
+        const input = { ...first, requestId: RequestId.make("save") };
+        const saved = applied(yield* store.create(agent, input, guard));
+        const forget = { ...ref(saved), requestId: RequestId.make("owner-forget") };
+        yield* store.forget(owner, forget, guard);
+
+        const again = { ...second, requestId: RequestId.make("save-again") };
+        expect((yield* Effect.flip(store.create(agent, again, guard))).reason).toBe("capacity");
+      })
+    )
+  ));
+
+test("one Agent Session that saves and forgets until refused leaves other Workspaces able to write", () =>
+  fixture((root) => {
+    const limits = { lessons: 30, revision: 5, guards: 100, requests: 80 };
+
+    const program = SharedMemory.use((store) =>
+      Effect.gen(function* () {
+        const cycle = (round: number) =>
+          Effect.gen(function* () {
+            const asked = (name: string) => ({ requestId: RequestId.make(`${name}-${round}`) });
+            const content = { title: `Note ${round}`, body: `Text ${round}`, ...asked("save") };
+            const saved = applied(yield* store.create(agent, content, guard));
+            yield* store.forget(agent, { ...ref(saved), ...asked("forget") }, guard);
+          });
+
+        const refused = yield* Effect.flip(
+          Effect.forEach(
+            Array.from({ length: limits.requests }, (_, round) => round),
+            cycle
+          )
+        );
+
+        expect(refused.reason).toBe("capacity");
+
+        const other: MemoryAgent = {
+          kind: "agent",
+          context: { ...agent.context, workspaceId: WorkspaceId.make("ws_other") },
+        };
+
+        expect(applied(yield* store.create(other, second, guard)).title).toBe(second.title);
+      })
+    );
+
+    return Effect.runPromise(Effect.provide(program, sharedMemoryLayer(root, limits)));
+  }));

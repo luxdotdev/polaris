@@ -61,7 +61,11 @@ export class ConstellationRelay extends Context.Service<
       >();
 
       const deliveries = new Map<string, Pending<RemoteDeliveryPacket>>();
-      const graphs = new Map<ConstellationId, Constellation>();
+      // By owner Host and id: a Host's graph never replaces another's under the same id.
+      const graphs = new Map<string, Constellation>();
+
+      const graphKey = (owner: HostId, id: ConstellationId) => `${owner} ${id}`;
+
       const hosts = new Map<string, { scope: Scope.Closeable; connection: HostConnection }>();
       const epochs = new Map<string, Scope.Closeable>();
       const observations = connectionObservations();
@@ -77,14 +81,16 @@ export class ConstellationRelay extends Context.Service<
 
       const mirrorGraphs = Effect.gen(function* () {
         for (const graph of graphs.values()) {
-          if (byId(graph.hostId) === undefined) continue;
+          const owner = byId(graph.hostId);
+
+          if (owner === undefined) continue;
 
           for (const worker of connected.values()) {
             if (
               worker.host.hostId !== graph.hostId &&
               graph.attempts.some((a) => a.hostId === worker.host.hostId)
             )
-              yield* ignore(mirrorRemoteAssignments(graph, worker, byId(graph.hostId)));
+              yield* ignore(mirrorRemoteAssignments(graph, worker, owner));
           }
         }
       });
@@ -110,7 +116,10 @@ export class ConstellationRelay extends Context.Service<
           delivering.has(value.id)
         )
           return;
-        const revision = graphs.get(value.constellationId)?.revision ?? -1;
+
+        const revision =
+          graphs.get(graphKey(value.ownerHostId, value.constellationId))?.revision ?? -1;
+
         const previous = deliveryAttempts.get(value.id);
 
         const attempt =
@@ -226,6 +235,12 @@ export class ConstellationRelay extends Context.Service<
         );
         const observed = new Set<ConstellationId>();
 
+        // Only its owner Host sends a graph (V-8).
+        const keep = (graph: Constellation) => {
+          if (graph.hostId === session.host.hostId)
+            graphs.set(graphKey(graph.hostId, graph.id), graph);
+        };
+
         const watch = Effect.fnUntraced(function* (id: ConstellationId) {
           if (observed.has(id)) return;
           observed.add(id);
@@ -255,14 +270,14 @@ export class ConstellationRelay extends Context.Service<
           yield* feed.stream.pipe(
             Stream.runForEach((item) =>
               Effect.gen(function* () {
-                if (Predicate.isTagged(item, "Snapshot")) graphs.set(id, item.constellation);
+                if (Predicate.isTagged(item, "Snapshot")) keep(item.constellation);
                 else if (Predicate.isTagged(item, "Event")) {
                   const result = yield* session.client["constellation.status"]({
                     constellationId: id,
                     json: true,
                   });
 
-                  if (result.constellation !== null) graphs.set(id, result.constellation);
+                  if (result.constellation !== null) keep(result.constellation);
                 } else return;
                 yield* signal;
               })

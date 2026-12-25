@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AppState } from "react-native";
 import { devBridgeTransport, parseDevBridge } from "./devBridge.ts";
 import {
   type HostConnection,
@@ -58,6 +59,7 @@ const devHost = (): HostConnection | null => {
         hostId: bridge.hostId,
         name: "Dev daemon",
         transport: devBridgeTransport(bridge),
+        isAway: () => AppState.currentState === "background",
       });
 };
 
@@ -81,7 +83,13 @@ export const HostsProvider = ({ children }: { readonly children: ReactNode }) =>
       hosts: hosts.filter((h) => h.teammate === null),
       shared: hosts.filter((h) => h.teammate !== null),
       addHost: (hostId, name, transport, shared) => {
-        const opened = openHostConnection({ hostId, name, transport, ...shared });
+        const opened = openHostConnection({
+          hostId,
+          name,
+          transport,
+          isAway: () => AppState.currentState === "background",
+          ...shared,
+        });
 
         setHosts((open) => {
           for (const old of open) if (old.hostId === hostId) void old.close();

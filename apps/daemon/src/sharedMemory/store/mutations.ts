@@ -9,6 +9,7 @@ import {
   LessonScope,
   type RequestId,
   type ReviseLessonInput,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type {
@@ -22,7 +23,12 @@ import type {
 import { memoryError } from "./errors.ts";
 import { isGuarded, newGuardCount, rememberGuard } from "./guards.ts";
 import { insertLesson, readLesson, removeLesson, reviseLesson } from "./lessons.ts";
-import { checkRetainedBudget, checkRevisionSlot, type MutationStore } from "./quota.ts";
+import {
+  checkRetainedBudget,
+  checkRevisionSlot,
+  checkWorkspaceShare,
+  type MutationStore,
+} from "./quota.ts";
 import {
   completeApproval,
   mutationRequest,
@@ -91,12 +97,17 @@ const requiresAgentApproval = ({ scope, protection }: Lesson) =>
 const retainsGuards = (actor: MemoryActor, lesson: Lesson) =>
   actor.kind === "user" || requiresAgentApproval(lesson);
 
+/** The Workspace whose share a write spends: the agent's own, or that of the lesson the owner edits. */
+const payer = (actor: MemoryActor, lesson: Lesson) =>
+  actor.kind === "agent" ? actor.context.workspaceId : scopeWorkspace(lesson.scope);
+
 const applied = <A extends MemoryMutationReceipt>(
   db: Database,
   request: Request | null,
-  value: A
+  value: A,
+  chargedTo: WorkspaceId | null
 ): LessonMutation<A> => {
-  saveReceipt(db, request, value);
+  saveReceipt(db, request, value, chargedTo);
 
   return { kind: "applied", value };
 };
@@ -105,7 +116,10 @@ const applied = <A extends MemoryMutationReceipt>(
 const withinBudget = <A>(store: MutationStore, actor: MemoryActor, apply: () => A): A => {
   const result = apply();
 
-  if (actor.kind === "agent") checkRetainedBudget(store);
+  if (actor.kind === "agent") {
+    checkWorkspaceShare(store, actor.context.workspaceId);
+    checkRetainedBudget(store);
+  }
 
   return result;
 };
@@ -119,19 +133,21 @@ const approval = (
 ): LessonMutation<never> => {
   const { db } = store;
   reserveApproval(db, request, actor, change, fingerprint);
-  checkRetainedBudget(store, {
-    lessons: Number(change.kind === "create"),
-    guards:
-      change.kind === "revise"
-        ? newGuardCount(
-            db,
-            scopeWorkspace(change.before.scope),
-            change.before.id,
-            change.before,
-            change.before.protection === "user-protected" ? change.after : undefined
-          )
-        : 0,
-  });
+  const scope = change.kind === "create" ? null : scopeWorkspace(change.before.scope);
+
+  const guards =
+    change.kind === "revise"
+      ? newGuardCount(
+          db,
+          scope,
+          change.before.id,
+          change.before,
+          change.before.protection === "user-protected" ? change.after : undefined
+        )
+      : 0;
+
+  checkWorkspaceShare(store, actor.context.workspaceId, { guards: scope === null ? 0 : guards });
+  checkRetainedBudget(store, { lessons: Number(change.kind === "create"), guards });
 
   return { kind: "approval-required", change };
 };
@@ -174,7 +190,8 @@ export const create = (
     applied(
       db,
       request,
-      insertLesson(db, { workspaceId: actor.context.workspaceId, content, sourceTurn, now })
+      insertLesson(db, { workspaceId: actor.context.workspaceId, content, sourceTurn, now }),
+      actor.context.workspaceId
     )
   );
 };
@@ -245,7 +262,7 @@ export const revise = (
   checkGuard(db, actor, after);
 
   return withinBudget(store, actor, () =>
-    applied(db, request, applyRevision(store, actor, before, after, now))
+    applied(db, request, applyRevision(store, actor, before, after, now), payer(actor, before))
   );
 };
 
@@ -282,8 +299,9 @@ export const forget = (
     return approval(store, request, actor, { kind: "forget", before }, fingerprint);
   }
 
-  const result = applied(db, request, applyForget(db, actor, before));
+  const result = applied(db, request, applyForget(db, actor, before), payer(actor, before));
 
+  // A forget spends only what its lesson reserved, so it needs no room in the Workspace's share.
   // Owner forget spends the deleted lesson's reserved charges, even in an oversized legacy store.
   if (actor.kind === "agent") checkRetainedBudget(store);
 

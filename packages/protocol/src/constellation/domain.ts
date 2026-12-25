@@ -171,6 +171,11 @@ export const LEAD_DISMISSED_MAX = 50;
 
 export const LEAD_DISMISSED_NOTE_MAX = 500;
 
+/** The second party to a pre-existing label: another session in the same Round, or the Lead. */
+export const LabelParty = Schema.Literals(["session", "lead"]);
+
+export type LabelParty = typeof LabelParty.Type;
+
 /** What the Daemon read when it checked an exit condition; whether it held is `LoopRound.met`. */
 export const LoopReading = Schema.TaggedUnion({
   /**
@@ -188,9 +193,17 @@ export const LoopReading = Schema.TaggedUnion({
   Count: {
     count: Schema.NullOr(Revision),
     breakdown: optionalArray(Schema.Struct({ severity: Severity, count: Revision })),
-    /** Open Lows and open pre-existing records, for the exit report. */
+    /**
+     * Open Lows and open pre-existing records, for the exit report. `agreedBy`: who agreed with
+     * the label, null while it counts; absent on a Low, and on readings from before ENG-1806.
+     */
     remaining: optionalArray(
-      Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
+      Schema.Struct({
+        id: VulnerabilityId,
+        severity: Severity,
+        preExisting: Schema.Boolean,
+        agreedBy: Schema.optionalKey(Schema.NullOr(LabelParty)),
+      })
     ),
     remainingTotal: Schema.optionalKey(Revision),
     /**

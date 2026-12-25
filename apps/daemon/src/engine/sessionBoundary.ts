@@ -1,4 +1,4 @@
-import { CommandId, type Constellation, type SessionId } from "@polaris/protocol";
+import { Command, CommandId, type Constellation, type SessionId } from "@polaris/protocol";
 import {
   Context,
   Deferred,
@@ -10,6 +10,8 @@ import {
   SubscriptionRef,
 } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
+import type { ReadModel } from "../store/model.ts";
+import type { InputSender } from "./pausedInput.ts";
 
 type Store = EventStore["Service"];
 
@@ -62,6 +64,62 @@ export const registerStartupGraphs = (
   value.remoteChanges = changes;
   value.remoteHasGraphs = hasGraphs;
 };
+
+/** The graphs other Hosts own that `sessionId` works for here, as this Host last mirrored them. */
+export const mirroredGraphs = (store: Store, sessionId: SessionId) =>
+  boundaries(store).remote(sessionId);
+
+/** Commands that start a Turn: they wait at the session's boundary and need worker admission. */
+export const TURN_COMMANDS = [
+  "SendTurn",
+  "Continue",
+  "Retry",
+  "SendFeedback",
+  "RunShellCommand",
+  "CompactSession",
+] as const;
+
+const isInput = Command.isAnyOf([...TURN_COMMANDS, "EditQueuedTurn", "ResumeQueue", "Steer"]);
+
+/** Why `sender` may not give a worker input now: its Constellation is paused; null when it may. */
+export const pausedInputRefusal = (
+  model: ReadModel,
+  sessionId: SessionId,
+  sender: InputSender,
+  mirrors: ReadonlyArray<Constellation> = []
+): string | null => {
+  if (model.constellations.size === 0 && mirrors.length === 0) return null;
+
+  // SAFETY: this literal resolves to the bundled module typed below.
+  // oxlint-disable-next-line typescript/no-require-imports -- A decision is synchronous; a Daemon with no Constellation doesn't load it.
+  const rule = require("./pausedInput.ts") as typeof import("./pausedInput.ts");
+
+  return rule.pausedInputRefusal(model, sessionId, sender, mirrors);
+};
+
+/** `pausedInputRefusal` for a Command; null for one that gives a session no input. */
+export const pausedCommandRefusal = (
+  model: ReadModel,
+  command: Command,
+  sender: InputSender,
+  mirrors: ReadonlyArray<Constellation> = []
+): string | null =>
+  isInput(command) ? pausedInputRefusal(model, command.sessionId, sender, mirrors) : null;
+
+/** Resolves when an owner's mirror for `sessionId` next changes; null when none can. */
+export const nextMirrorChange = Effect.fnUntraced(function* (store: Store, sessionId: SessionId) {
+  const changes = boundaries(store).remoteChanges;
+
+  if (changes === null) return null;
+  const versions = yield* changes(sessionId);
+  const version = yield* SubscriptionRef.get(versions);
+
+  return SubscriptionRef.changes(versions).pipe(
+    Stream.filter((value) => value !== version),
+    Stream.take(1),
+    Stream.runDrain
+  );
+});
 
 export class SessionInputContended extends Context.Reference<
   ((sessionId: SessionId) => Effect.Effect<void>) | undefined

@@ -71,6 +71,9 @@ export type ConnectionStep =
   /** Time passes: the restart grace. */
   | { readonly type: "tick" };
 
+/** What a phone's app adds: it comes back to the front, whatever the Host is doing. */
+export type AppStep = ConnectionStep | { readonly type: "resume" };
+
 export const CONNECTION_STEPS: ReadonlyArray<ConnectionStep> = [
   { type: "connect" },
   ...Struct.keys(FAILURES).map((reason) => ({ type: "fail" as const, reason })),
@@ -79,6 +82,8 @@ export const CONNECTION_STEPS: ReadonlyArray<ConnectionStep> = [
   { type: "elapse" },
   { type: "tick" },
 ];
+
+export const APP_STEPS: ReadonlyArray<AppStep> = [...CONNECTION_STEPS, { type: "resume" }];
 
 export interface ConnectionModel {
   readonly status: "active";
@@ -144,6 +149,22 @@ const retryModel = (model: ConnectionModel): ConnectionModel => {
   };
 };
 
+/** A wait ends unless only the user can fix the failure; an attempt in flight goes on. */
+const resumeModel = (model: ConnectionModel): ConnectionModel => {
+  if (model.phase === "live") return model;
+
+  const [machine] = connectionMachine.transition(model.machine, {
+    type: "resumed",
+    now: model.clock,
+  });
+
+  return {
+    ...model,
+    machine,
+    phase: machine.value === "needs-attention" ? "waiting" : "attempting",
+  };
+};
+
 const elapseModel = (model: ConnectionModel): ConnectionModel => {
   const delay = model.machine.context.delay;
 
@@ -165,7 +186,7 @@ const tickModel = (model: ConnectionModel): ConnectionModel => {
 };
 
 /** The model after `step`; the same snapshot when the step can't happen. */
-export const stepConnection = (model: ConnectionModel, step: ConnectionStep): ConnectionModel => {
+export const stepConnection = (model: ConnectionModel, step: AppStep): ConnectionModel => {
   switch (step.type) {
     case "connect":
       return connectModel(model);
@@ -179,6 +200,8 @@ export const stepConnection = (model: ConnectionModel, step: ConnectionStep): Co
       return elapseModel(model);
     case "tick":
       return tickModel(model);
+    case "resume":
+      return resumeModel(model);
   }
 };
 
@@ -224,31 +247,29 @@ export const serializeConnection = (model: ConnectionModel): string => {
   });
 };
 
-export const connectionModelLogic: ActorLogic<ConnectionModel, ConnectionStep> = {
+const connectionModelLogic = <S extends AppStep>(): ActorLogic<ConnectionModel, S> => ({
   transition: (model, step) => [stepConnection(model, step), []],
   initialTransition: () => [initial, []],
   getInitialSnapshot: () => initial,
   getPersistedSnapshot: (model) => model,
-};
+});
 
-const traversal: TraversalOptions<ConnectionModel, ConnectionStep, unknown> = {
-  events: CONNECTION_STEPS,
-  serializeState: serializeConnection,
-};
-
-type Path = ReadonlyArray<ConnectionStep>;
-
-const stepsOf = (path: {
-  readonly steps: ReadonlyArray<{ readonly event: ConnectionStep }>;
-}): Path => path.steps.slice(1).map((s) => s.event);
+const stepsOf = <S extends AppStep>(path: {
+  readonly steps: ReadonlyArray<{ readonly event: S }>;
+}): ReadonlyArray<S> => path.steps.slice(1).map((s) => s.event);
 
 /**
  * The paths to test: one shortest path to every state, and one per
  * state-changing transition (the shortest path to its source, then it).
  * Simple paths (no state twice) are too many here to enumerate.
  */
-export const connectionPaths = () => {
-  const logic = connectionModelLogic;
+const pathsOver = <S extends AppStep>(events: ReadonlyArray<S>) => {
+  const logic = connectionModelLogic<S>();
+
+  const traversal: TraversalOptions<ConnectionModel, S, unknown> = {
+    events,
+    serializeState: serializeConnection,
+  };
 
   const shortest = getShortestPaths(logic, traversal);
 
@@ -256,7 +277,7 @@ export const connectionPaths = () => {
 
   const adjacency = getAdjacencyMap(logic, traversal);
 
-  const transitions: Array<Path> = [];
+  const transitions: Array<ReadonlyArray<S>> = [];
 
   for (const [key, vertex] of Record.toEntries(adjacency)) {
     for (const edge of Record.values(vertex.transitions)) {
@@ -268,3 +289,9 @@ export const connectionPaths = () => {
 
   return { states: shortest.map(stepsOf), transitions };
 };
+
+/** The paths a Client that is never suspended can take (the Desktop App). */
+export const connectionPaths = () => pathsOver(CONNECTION_STEPS);
+
+/** The same with the app coming back to the front at any point (the Mobile App). */
+export const appPaths = () => pathsOver(APP_STEPS);

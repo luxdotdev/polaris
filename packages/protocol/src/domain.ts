@@ -47,6 +47,7 @@ export * from "./turnTrigger.ts";
 
 import { FilePatch } from "./filePatch.ts";
 import { AttemptId, ConstellationId } from "./constellation/domain.ts";
+import { CommandCode } from "./constellation/receipts.ts";
 import { FeedbackBatch, PullRequestRef, ReviewSubject } from "./review.ts";
 
 import { Compaction, ContextUsage } from "./contextUsage.ts";
@@ -490,18 +491,6 @@ export const ItemFileChange = Schema.Struct({
 
 export type ItemFileChange = typeof ItemFileChange.Type;
 
-/**
- * The code a Constellation's passing command ran on (ADR 0011): the checkout, or the directory when
- * it is none of the Constellation's, and the git tree its files had from start to end; null when
- * they changed meanwhile. Absent when the Daemon couldn't tell.
- */
-export const CommandCode = Schema.Struct({
-  root: Schema.String,
-  tree: Schema.NullOr(Schema.String),
-});
-
-export type CommandCode = typeof CommandCode.Type;
-
 /** One normalized piece of Harness output within a Turn. `raw` keeps the native frame. */
 export const TurnItem = Schema.TaggedUnion({
   AssistantMessage: {
@@ -752,6 +741,8 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
    * show the card there; null when unknown, and from Daemons before ENG-1141.
    */
   callId: optionalNullable(Schema.String),
+  /** A quiet Lead's question its Navigator did not take: the user's to see (ADR 0124). */
+  forUser: Schema.optionalKey(Schema.Literal(true)),
   openedAt: Timestamp,
 }) {}
 

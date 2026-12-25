@@ -114,6 +114,16 @@ export const sameChain = (sessions: SessionRecords, a: SessionId, b: SessionId):
   return one === null || other === null || one.includes(other[0]!) || other.includes(one[0]!);
 };
 
+/**
+ * Whether two sessions hold one session's work: the same one, or its Subagents and Forks (ADR 0129).
+ * Unlike `sameChain` a Starter is another party. True when a chain can't be followed.
+ */
+export const samePrincipal = (sessions: SessionRecords, a: SessionId, b: SessionId): boolean => {
+  const [one, other] = [principalChain(sessions, a), principalChain(sessions, b)];
+
+  return one === null || other === null || one[0] === other[0];
+};
+
 /** A running review Task the caller is a pair of. */
 export interface PairedSide {
   readonly constellationId: ConstellationId;

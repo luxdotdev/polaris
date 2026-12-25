@@ -4,13 +4,13 @@ import {
   appDecisionRefusal,
   ApprovalDecision,
   ApprovalQuestion,
-  type ApprovalRequest,
+  ApprovalRequest,
   DomainEvent,
   QuestionOption,
   type RequestId,
 } from "@polaris/protocol";
 import type { SessionInput } from "./session.inputs.ts";
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { workingTurn } from "../store/model.ts";
 
@@ -437,6 +437,22 @@ export const rememberedGrant = (
       scope: decision.grantScope ?? "session",
     }),
   ];
+};
+
+/** Records a pending question again as the user's; every fold replaces a request by its id. */
+export const handedToUser = (
+  record: SessionRecord,
+  requestId: RequestId
+): ReadonlyArray<DomainEvent> => {
+  const request = record.pending.get(requestId);
+
+  return request?.kind !== "question" || request.forUser === true
+    ? []
+    : [
+        DomainEvent.cases.ApprovalRequested.make({
+          request: new ApprovalRequest(Struct.assign(request, { forUser: true as const })),
+        }),
+      ];
 };
 
 export const resolvedApproval = (

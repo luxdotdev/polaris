@@ -1,22 +1,28 @@
 /**
- * Coming back to the front, each live connection proves it still answers: a link can die
- * while the app is suspended without its socket closing (ADR 0084). Mount once, under
- * HostsProvider.
+ * Coming back from the background, every Host, shared ones too, proves it still answers or is
+ * tried again at once (ADR 0167). Control Centre or a banner only makes the app inactive, which
+ * suspends nothing, so that asks nothing. Mount once, under HostsProvider.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
-import { useHosts } from "./hosts.tsx";
+import { useHostRegistry } from "./hosts.tsx";
 
 export const CheckAlive = () => {
-  const hosts = useHosts();
+  const { hosts, shared } = useHostRegistry();
+  const left = useRef(AppState.currentState === "background");
 
   useEffect(() => {
     const listener = AppState.addEventListener("change", (state) => {
-      if (state === "active") for (const host of hosts) host.checkAlive();
+      if (state === "background") left.current = true;
+
+      if (state !== "active" || !left.current) return;
+      left.current = false;
+
+      for (const host of [...hosts, ...shared]) host.checkAlive();
     });
 
     return () => listener.remove();
-  }, [hosts]);
+  }, [hosts, shared]);
 
   return null;
 };

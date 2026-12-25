@@ -37,6 +37,7 @@ export const lazyVulnerabilities = Layer.fromBuild((memoMap, scope) =>
         seenIn: (...args) => Effect.flatMap(load, (v) => v.seenIn(...args)),
         agentBook: (...args) => Effect.flatMap(load, (v) => v.agentBook(...args)),
         seenBy: (...args) => Effect.flatMap(load, (v) => v.seenBy(...args)),
+        earlierHere: (...args) => Effect.flatMap(load, (v) => v.earlierHere(...args)),
         watch: (...args) => Stream.unwrap(Effect.map(load, (v) => v.watch(...args))),
         linkFinding: (...args) => Effect.flatMap(load, (v) => v.linkFinding(...args)),
       })

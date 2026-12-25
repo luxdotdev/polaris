@@ -69,7 +69,12 @@ const UpdateInput = Schema.Struct({
   duplicateOf: opt(Str),
 });
 
-const DismissInput = Schema.Struct({ id: opt(Str), reason: opt(DismissalReason), note: opt(Str) });
+const DismissInput = Schema.Struct({
+  id: opt(Str),
+  reason: opt(DismissalReason),
+  agreePreExisting: opt(Schema.Boolean),
+  note: opt(Str),
+});
 
 const FinishInput = Schema.Struct({
   clean: opt(Schema.Array(Str)),
@@ -328,9 +333,32 @@ export const update = (item: ToolCallItem): Built => {
   };
 };
 
+/** "Agreed on V-9 · pre-existing": the Lead's agreement with the label (ADR 0129); it stays Open. */
+const agree = (item: ToolCallItem, input: typeof DismissInput.Type): Built => {
+  const v = tagged(item, "Updated")?.vulnerability;
+  const id = v?.id ?? input.id;
+
+  return {
+    head: head(
+      ["Agreeing on", "Agreed on", "agree on"],
+      id === undefined ? null : mono(id),
+      v === undefined ? [{ text: "· pre-existing" }] : [badge(v.severity), ...preExistingLabel(v)],
+      v === undefined ? null : "stays open; loops leave it out"
+    ),
+    well: well({
+      prose: prose("Note", input.note),
+      lines: v === undefined ? [] : [rowLine(v)],
+    }),
+    links: [],
+    vulnerabilities: { id: v?.id ?? null },
+  };
+};
+
 /** "Dismissed V-9 · False positive": the Lead's own dismissal, opening to its note (ADR 0146). */
 export const dismiss = (item: ToolCallItem): Built => {
   const input = decodeInput(DismissInput, item);
+
+  if (input.agreePreExisting === true) return agree(item, input);
   const view = tagged(item, "LeadDismissed");
   const v = view?.vulnerability;
   const id = v?.id ?? input.id;
@@ -518,7 +546,6 @@ type ViewTag = VulnerabilityToolView["_tag"];
 const ANSWER = new Map<string, ViewTag>([
   ["sweep_start", "SweepStarted"],
   ["vulnerability_record", "Recorded"],
-  ["vulnerability_dismiss", "LeadDismissed"],
   ["sweep_finish", "SweepFinished"],
 ]);
 
@@ -526,6 +553,11 @@ const ANSWER = new Map<string, ViewTag>([
 const answers = (name: string, item: ToolCallItem): ReadonlyArray<ViewTag> => {
   if (name === "vulnerability_update")
     return decodeInput(UpdateInput, item).duplicateOf === undefined ? ["Updated"] : ["Merged"];
+
+  if (name === "vulnerability_dismiss")
+    return decodeInput(DismissInput, item).agreePreExisting === true
+      ? ["Updated"]
+      : ["LeadDismissed"];
 
   if (name !== "vulnerabilities") return [ANSWER.get(name) ?? "Refused"];
   const input = decodeInput(QueryInput, item);

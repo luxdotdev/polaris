@@ -1,5 +1,6 @@
 /** What the Navigator is owed, folded from graph and Lead Session events (ADR 0124). */
 import {
+  type ApprovalRequest,
   type ConstellationEvent,
   type ConstellationId,
   type DomainEvent,
@@ -109,6 +110,8 @@ export interface NavigatorSignal {
   readonly from?: SessionId;
   /** The Harness question `text` relays: the signal lasts only while it is pending. */
   readonly requestId?: RequestId;
+  /** That question was handed to the user while this signal was owed. */
+  readonly forUser?: true;
   readonly immediate?: boolean;
 }
 
@@ -137,7 +140,7 @@ const signalOf = (
 
       return event.harnessRequestId === undefined
         ? signal
-        : { ...signal, requestId: event.harnessRequestId };
+        : { ...signal, requestId: event.harnessRequestId, immediate: true };
     }
   }
 
@@ -242,31 +245,40 @@ export const foldReopenedLeadTurn = (watch: NavigatorWatch, id: TurnId): Navigat
   return { ...watch, pending, watched, lateReplies, proseCandidates };
 };
 
-/** Drops the signals of Harness questions no longer pending: answered, or withdrawn. */
-const withoutSettledQuestions = (
-  watch: NavigatorWatch,
-  isPending: (sessionId: SessionId | undefined, requestId: RequestId) => boolean
-): NavigatorWatch => {
-  const signals = new Map(
-    [...watch.signals].filter(
-      ([, { from, requestId }]) => requestId === undefined || isPending(from, requestId)
-    )
-  );
+type PendingRequest = Pick<ApprovalRequest, "forUser"> | undefined;
 
-  return signals.size === watch.signals.size ? watch : { ...watch, signals };
+/** Drops the signals of settled Harness questions, and marks those handed to the user. */
+const withPendingQuestions = (
+  watch: NavigatorWatch,
+  pendingOf: (sessionId: SessionId | undefined, requestId: RequestId) => PendingRequest
+): NavigatorWatch => {
+  let changed = false;
+  const signals = new Map<number, NavigatorSignal>();
+
+  for (const [revision, signal] of watch.signals) {
+    const { from, requestId } = signal;
+    const pending = requestId === undefined ? undefined : pendingOf(from, requestId);
+
+    if (requestId !== undefined && pending === undefined) {
+      changed = true;
+    } else if (pending?.forUser === true && signal.forUser !== true) {
+      changed = true;
+      signals.set(revision, { ...signal, forUser: true });
+    } else signals.set(revision, signal);
+  }
+
+  return changed ? { ...watch, signals } : watch;
 };
 
-/** A Navigator is no longer owed a Lead's Harness question once nothing waits on it (ADR 0124). */
-export const dropSettledQuestions = (model: ReadModel): ReadModel => {
+/** What a Navigator is owed of a Lead's Harness question follows the request itself (ADR 0124). */
+export const foldHarnessQuestions = (model: ReadModel): ReadModel => {
   let constellations: Map<ConstellationId, ConstellationRecord> | undefined;
 
   for (const [id, record] of model.constellations) {
     if (record.watch === null) continue;
 
-    const watch = withoutSettledQuestions(
-      record.watch,
-      (from, requestId) =>
-        from !== undefined && model.sessions.get(from)?.pending.has(requestId) === true
+    const watch = withPendingQuestions(record.watch, (from, requestId) =>
+      from === undefined ? undefined : model.sessions.get(from)?.pending.get(requestId)
     );
 
     if (watch !== record.watch)
