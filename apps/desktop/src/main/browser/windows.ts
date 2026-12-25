@@ -1,5 +1,5 @@
 /**
- * The windows of popped-out Browsers (ADR 0169), one per session: what each is told (its session,
+ * The windows of popped-out Browsers (ADR 0170), one per session: what each is told (its session,
  * the appearance, bar keys), its title, and whose events count. A window that was closed or
  * replaced says nothing more, however late its events come.
  */

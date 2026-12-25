@@ -182,7 +182,7 @@ export const BrowserRequestInputs = {
   "browser.forget": Schema.Struct({ hostKey: HostKey, sessionIds: Schema.Array(SessionId) }),
   /**
    * Moves the session's Browser into a window of its own, its live pages with it, or brings that
-   * window forward when it is out already (ADR 0169).
+   * window forward when it is out already (ADR 0170).
    */
   "browser.popOut": Schema.Struct({
     ...OnSession.fields,

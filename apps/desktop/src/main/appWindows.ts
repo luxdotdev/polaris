@@ -1,5 +1,5 @@
 /**
- * The app's own windows: every one but a popped-out Browser's (ADR 0169), which hears no app
+ * The app's own windows: every one but a popped-out Browser's (ADR 0170), which hears no app
  * events and never answers for the app, so a broadcast or a quit can't wait on one.
  */
 import { BrowserWindow } from "electron";

@@ -1,5 +1,5 @@
 /**
- * What a popped-out Browser's window may ask of main (ADR 0169): its own session's Browser and
+ * What a popped-out Browser's window may ask of main (ADR 0170): its own session's Browser and
  * nothing else. The limit follows the sender itself, since a page can change its own URL.
  */
 import { Option, Schema } from "effect";

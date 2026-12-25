@@ -1,4 +1,4 @@
-/** A popped-out Browser's window in Electron (ADR 0169), and what the main window's end means for one. */
+/** A popped-out Browser's window in Electron (ADR 0170), and what the main window's end means for one. */
 import type { BrowserWindow, WebContents } from "electron";
 import type { BrowserAt } from "../../shared/browserContract.ts";
 import { focusWindow } from "../notifications/focus.ts";

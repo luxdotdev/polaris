@@ -28,7 +28,7 @@ export interface WindowSubscriptions {
 export interface WindowSubscriptionsInput {
   readonly prediction?: PredictionBridge | undefined;
   readonly browser?: Browsers | undefined;
-  /** The session a popped-out Browser's window is limited to (ADR 0169); none for the main one. */
+  /** The session a popped-out Browser's window is limited to (ADR 0170); none for the main one. */
   readonly limit?: BrowserAt | null;
   readonly runtime: ClientRuntime;
   readonly target: WindowTarget;

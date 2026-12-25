@@ -1,5 +1,5 @@
 /**
- * A popped-out Browser's page (ADR 0169): its session's tabs and bar, and nothing else of the
+ * A popped-out Browser's page (ADR 0170): its session's tabs and bar, and nothing else of the
  * app. It has its own entry so it loads neither the shell nor the session feature.
  */
 import "../../../styles.css";

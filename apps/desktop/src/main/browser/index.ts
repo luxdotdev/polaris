@@ -38,7 +38,7 @@ export { limitOf } from "./limit.ts";
 export interface BrowsersInput {
   readonly runtime: ClientRuntime;
   readonly userData: string;
-  /** How a popped-out session's window opens (ADR 0169). */
+  /** How a popped-out session's window opens (ADR 0170). */
   readonly popout: OpenWindowDeps;
   readonly appearance: () => Appearance;
   /** H's partition setup (`configureBrowserSession`); none leaves the partition as Electron makes it. */

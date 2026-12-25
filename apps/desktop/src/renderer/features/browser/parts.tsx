@@ -1,5 +1,5 @@
 /**
- * What a session's Browser is made of, in Output and in a window of its own (ADR 0169): its tabs,
+ * What a session's Browser is made of, in Output and in a window of its own (ADR 0170): its tabs,
  * the toolbar and URL bar, and the area main lays the page's view over.
  */
 import type { WorkspaceId } from "@polaris/protocol";

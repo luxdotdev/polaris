@@ -1,5 +1,5 @@
 /**
- * The main window's side of popped-out Browsers (ADR 0169): hears which sessions are out, keeps
+ * The main window's side of popped-out Browsers (ADR 0170): hears which sessions are out, keeps
  * main told what each window shows of its session, and attaches elements picked in one.
  */
 import { isKnownHarness, type SessionId } from "@polaris/protocol";

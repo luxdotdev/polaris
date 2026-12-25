@@ -1,5 +1,5 @@
 /**
- * Where each Agent Session's Browser shows (ADR 0169): in Output of the main window, or in a
+ * Where each Agent Session's Browser shows (ADR 0170): in Output of the main window, or in a
  * window of its own. Plain data and one derived view (ADR 0145): which sessions are on screen,
  * at which bounds, and which their Hosts are told this app shows.
  */

@@ -1,5 +1,5 @@
 /**
- * The app's windows, the main one and popped-out Browsers' (ADR 0169), opened one way: the
+ * The app's windows, the main one and popped-out Browsers' (ADR 0170), opened one way: the
  * platform's title bar (chrome.ts), hardened web preferences, and no navigation away from the page.
  */
 import {

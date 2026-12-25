@@ -36,7 +36,7 @@ export const chromeOptions = (
 /** A popped-out Browser's tab strip (features/browser/window, `h-11`), which is its title bar. */
 export const BROWSER_BAR_HEIGHT = 44;
 
-/** The same for a popped-out Browser (ADR 0169); on Linux the desktop draws the frame. */
+/** The same for a popped-out Browser (ADR 0170); on Linux the desktop draws the frame. */
 export const browserChromeOptions = (
   platform: ClientPlatform,
   dark: boolean

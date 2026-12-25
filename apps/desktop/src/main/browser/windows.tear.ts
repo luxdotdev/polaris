@@ -1,5 +1,5 @@
 /**
- * Interleaving model (ADR 0143) for popped-out Browsers (ADR 0169): popping out, bringing back,
+ * Interleaving model (ADR 0143) for popped-out Browsers (ADR 0170): popping out, bringing back,
  * closing, showing, tabs, crashes, a removed Host and an archived session in any order, with each
  * window's `closed` event and each new tab's Host answer landing late. The registry and its
  * windows are the real ones; only Electron is faked (`screen.testing.ts`).

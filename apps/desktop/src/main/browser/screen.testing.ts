@@ -1,5 +1,5 @@
 /**
- * The windows and views of a real registry (ADR 0169) with no Electron: which live window each
+ * The windows and views of a real registry (ADR 0170) with no Electron: which live window each
  * view is attached to, what is on screen, and window events that land when the test says so.
  */
 import type { SessionId, WorkspaceId } from "@polaris/protocol";

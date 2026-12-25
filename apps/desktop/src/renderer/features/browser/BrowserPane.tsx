@@ -1,6 +1,6 @@
 /**
  * The Browser tab's body in Output (DESIGN.md, Output → Browser; Paper "Browser (ENG-615)" B1–B3),
- * or, while the Browser is in a window of its own (ADR 0169), where it went and how to get it back.
+ * or, while the Browser is in a window of its own (ADR 0170), where it went and how to get it back.
  */
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
 import { Button, type Harness, IconButton, PopOutIcon } from "@polaris/ui";

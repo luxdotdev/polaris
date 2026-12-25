@@ -1,5 +1,5 @@
 /**
- * Explicit view state (ADR 0145) for where a session's Browser is, as main says it (ADR 0169):
+ * Explicit view state (ADR 0145) for where a session's Browser is, as main says it (ADR 0170):
  * in Output, or in a window of its own.
  */
 import { Data } from "effect";

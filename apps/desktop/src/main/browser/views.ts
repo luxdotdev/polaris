@@ -1,7 +1,7 @@
 /**
  * The Electron side of Browser tabs: one sandboxed WebContentsView per tab in its Workspace's
  * persistent partition, laid over its window where the renderer's Browser area is: the main
- * window, or the session's own once popped out (ADR 0169), moved live between them. Every
+ * window, or the session's own once popped out (ADR 0170), moved live between them. Every
  * navigation, redirect and popup passes `allowedUrl`; a popup becomes a tab in the same session.
  */
 import type { WorkspaceId } from "@polaris/protocol";
