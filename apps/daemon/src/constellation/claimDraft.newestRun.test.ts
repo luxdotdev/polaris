@@ -151,6 +151,39 @@ test("a run still in flight isn't passed over for an older pass", async () => {
   expect(await receipt(entries, command, "codex", [row("newer", "bun lint", sent)])).toBe("older");
 });
 
+test("a run that ends while the claim is looked up isn't missed", async () => {
+  const command = `cd ${worktree} && bun test`;
+
+  const [older, newer] = await recordedIn([
+    ...run("older", command, PASSED),
+    ...run("newer", command, FAILED),
+  ]);
+
+  const found = await withEntries(
+    (store) =>
+      Effect.gen(function* () {
+        yield* store.publishEphemeral(
+          LiveItem.ItemProgress({
+            sessionId: WORKER,
+            turnId: T,
+            item: row("newer", command),
+            subagentId: null,
+          })
+        );
+
+        const end = store.commit({ commandId: null, decide: () => Effect.succeed([newer!]) });
+
+        const readTurns: typeof store.readTurns = (options) =>
+          Effect.andThen(Effect.orDie(end), store.readTurns(options));
+
+        return yield* Effect.flip(lookupReceipt({ ...store, readTurns }, { command }, worktree));
+      }),
+    [turn("t1", 0), older!]
+  );
+
+  expect(codes(found)).toEqual([UNKNOWN]);
+});
+
 test("a newer failed run counts unless it surely stayed out of the worktree", async () => {
   const older = run("older", "bun test", { ...PASSED, cwd: worktree });
 

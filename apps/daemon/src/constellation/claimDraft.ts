@@ -4,10 +4,10 @@ import { isAbsolute } from "node:path";
 import {
   type Attempt,
   CheckReceipt,
+  type HarnessKind,
   type HostId,
   shellScript,
   ToolCallReference,
-  type HarnessKind,
   type Turn,
   type TurnId,
   type TurnItem,
@@ -187,6 +187,12 @@ export const receiptItem = Effect.fnUntraced(function* (
   attempt: Pick<Attempt, "id" | "sessionId" | "worktree" | "startedAt">
 ) {
   const { sessionId, worktree } = attempt;
+
+  // Copied before the log is read: a run that ends in between is then in one of them, or in both.
+  const flight = yield* Effect.map(store.inFlight(sessionId), (live) =>
+    live === null ? null : { turnId: live.turnId, items: [...live.items.values()] }
+  );
+
   const model = yield* store.model;
 
   const recent = yield* Effect.mapError(
@@ -202,13 +208,14 @@ export const receiptItem = Effect.fnUntraced(function* (
   );
 
   const harness = model.sessions.get(sessionId)?.session.harness;
-  const flight = yield* store.inFlight(sessionId);
 
   // What still runs is newer than whatever its Turn has completed.
-  const itemsOf = (turnId: TurnId) => [
-    ...(items.get(turnId) ?? []),
-    ...(flight?.turnId === turnId ? flight.items.values() : []),
-  ];
+  const itemsOf = (turnId: TurnId) => {
+    const ended = items.get(turnId) ?? [];
+    const running = flight?.turnId === turnId ? flight.items : [];
+
+    return [...ended, ...running.filter(({ id }) => !ended.some((item) => item.id === id))];
+  };
 
   const candidates = turns.flatMap((turn) =>
     itemsOf(turn.id).flatMap((item) =>
