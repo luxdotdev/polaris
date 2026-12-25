@@ -24,7 +24,7 @@ import { TransferStorage } from "../transfers/storage.ts";
 import { transferError } from "../worktrees.ts";
 import { waitBriefly } from "./background.ts";
 import { CleanupLimits } from "./deadline.ts";
-import { tryMarkPlacements } from "./marks.ts";
+import { placementMarks } from "./marks.ts";
 import type { OccupancySource } from "./occupancy.ts";
 import { removeFenced } from "./removal.ts";
 import { place, prepared } from "./repo.testing.ts";
@@ -187,7 +187,7 @@ const accept = (app: App, daemon: Daemon, gitMs: number) =>
         if ((yield* daemon.storage.placements).every((p) => p.removed)) return;
 
         yield* removeFenced({
-          storage: daemon.storage,
+          marks: placementMarks(daemon.storage),
           occupancy: {
             read,
             readLast: read,
@@ -201,7 +201,7 @@ const accept = (app: App, daemon: Daemon, gitMs: number) =>
       })
     );
 
-    const marked = tryMarkPlacements(daemon.storage, [app.tree], "pending");
+    const marked = placementMarks(daemon.storage).tryMark([app.tree], "pending");
     yield* waitBriefly(Effect.andThen(marked, removed), daemon.scope);
     const waited = (yield* Clock.currentTimeMillis) - began;
     app.seen.longestWait = Math.max(app.seen.longestWait, waited);

@@ -1,5 +1,15 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   Attempt,
@@ -346,9 +356,81 @@ test("a placement ends once its worktree is gone from disk and from git (V-7)", 
   expect(ended).toBe(true);
 });
 
-test("a placement whose absent worktree git still lists stays (an unmounted volume)", async () => {
+test("a placement ends once its worktree was deleted by hand, and git's registry is left alone (V-7)", async () => {
   const a = merged("A");
   rmSync(a.path, { recursive: true });
 
-  expect((await cleanAlone(a)).ended).toBe(false);
+  const { results, ended } = await cleanAlone(a);
+
+  expect(results.map((r) => r.reason)).toEqual(["The worktree is already absent"]);
+  expect(ended).toBe(true);
+  expect(git(repo, "worktree", "list", "--porcelain")).toContain("prunable");
+  expect(branchExists(repo, a.branch)).toBe(true);
+});
+
+test.each([
+  {
+    why: "it is locked",
+    absent: ({ path }: ReturnType<typeof merged>) => {
+      git(lead, "worktree", "lock", path);
+      rmSync(path, { recursive: true });
+    },
+  },
+  {
+    why: "its volume, and the mount point with it, is gone",
+    absent: () => renameSync(join(dir, "trees"), join(dir, "unmounted")),
+  },
+  {
+    why: "its volume isn't mounted on the mount point left behind",
+    absent: () => {
+      renameSync(join(dir, "trees"), join(dir, "unmounted"));
+      mkdirSync(join(dir, "trees"));
+      utimesSync(join(dir, "trees"), new Date(0), new Date(0));
+    },
+  },
+  {
+    why: "its branch is checked out elsewhere",
+    absent: ({ path, branch }: ReturnType<typeof merged>) => {
+      rmSync(path, { recursive: true });
+      git(lead, "worktree", "add", "-q", "--force", join(dir, "elsewhere"), branch);
+    },
+  },
+])(
+  "a placement whose absent worktree git still lists stays when $why (V-7)",
+  async ({ absent }) => {
+    const a = merged("A");
+    absent(a);
+
+    const { results, ended } = await cleanAlone(a);
+
+    expect(results.map((r) => r.reason)).toEqual(["The worktree is already absent"]);
+    expect(ended).toBe(false);
+  }
+);
+
+test("a run looks each placement and registered worktree up once, however many it cleans (V-7)", async () => {
+  // Git lists the others first, so a search for any of the cleaned ones passes them.
+  const others = ["0", "1"].map(merged);
+  const cleaned = ["A", "B", "C"].map(merged);
+  const looked = spyOn(realpathSync, "native");
+
+  try {
+    const results = await run(
+      Effect.gen(function* () {
+        for (const t of cleaned) yield* place(CID, prepared(repo, t.path, t.branch), t.id);
+
+        for (const t of others)
+          yield* place(ConstellationId.make("c2"), prepared(repo, t.path, t.branch), t.id);
+
+        return yield* cleanupConstellationWorktrees(graphOf("final", cleaned), lead, HOST);
+      })
+    );
+
+    expect(results.map((r) => r.removed)).toEqual([true, true, true]);
+
+    for (const { path } of others)
+      expect(looked.mock.calls.filter(([p]) => p === path).length).toBeLessThanOrEqual(1);
+  } finally {
+    looked.mockRestore();
+  }
 });

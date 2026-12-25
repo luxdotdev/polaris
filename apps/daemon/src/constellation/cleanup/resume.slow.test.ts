@@ -13,7 +13,7 @@ import { resumeCleanups } from "../transfers/cleanup.ts";
 import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { CleanupLimits } from "./deadline.ts";
-import { markPlacements } from "./marks.ts";
+import { placementMarks } from "./marks.ts";
 import { place, prepared } from "./repo.testing.ts";
 import { removalsIn } from "./resume.ts";
 
@@ -56,7 +56,7 @@ const cutOff = () =>
         ]),
     });
     yield* place(CID, prepared("/repo", tree, "polaris/a"), "A");
-    yield* markPlacements(yield* TransferStorage, [tree], "removing");
+    yield* placementMarks(yield* TransferStorage).mark([tree], "removing");
   }).pipe(Effect.provide(stores()), Effect.runPromise);
 
 /** A process that lists as the git removing `tree`, and runs until `gate` is deleted. */

@@ -1,9 +1,15 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import type { Attempt, Constellation, PreparedWorktree } from "@polaris/protocol";
 import { mergedInto } from "../../git/constellationBundles.ts";
 import { resolveCommit } from "../../git/git.ts";
 import { gitStatus } from "../../git/status.ts";
-import { listWorktrees, samePath } from "../../git/WorktreeTracker.ts";
+import {
+  canonicalPath,
+  listRegistry,
+  type RegisteredWorktree,
+  samePath,
+} from "../../git/WorktreeTracker.ts";
 import type { WorktreeInfo } from "../../services.ts";
 import { finalTask } from "../final.ts";
 import { leadWorktreePath } from "../leadCheckout.ts";
@@ -23,6 +29,8 @@ export interface InspectInput extends CleanupCandidate {
   readonly leadPath: string;
   /** The ref holding the merged work: the lead branch, or a worker Host's fetched owner ref. */
   readonly mergedRef: string;
+  /** Canonical spellings of the paths git lists, looked up once per run (V-7). */
+  readonly registryPath: (path: string) => string;
 }
 
 /** What the first look found removable; `recheck` compares against it right before removal. */
@@ -38,7 +46,7 @@ export interface Inspected {
 export type Inspection =
   | {
       readonly kept: string;
-      /** The directory is absent and git no longer lists it or its branch: the placement is over. */
+      /** The worktree was removed or deleted by hand, and its branch is nowhere else: it is over. */
       readonly gone?: boolean;
     }
   | Inspected;
@@ -90,7 +98,7 @@ const recordBlock = (input: InspectInput): string | null => {
     return "The worktree is the lead checkout";
 
   if (
-    graph.attempts.some((a) => samePath(a.worktree, prepared.worktree) && LIVE_ATTEMPT.has(a.state))
+    graph.attempts.some((a) => LIVE_ATTEMPT.has(a.state) && samePath(a.worktree, prepared.worktree))
   )
     return "The worktree carries active work";
 
@@ -131,17 +139,49 @@ const gitBlock = async (
   return { kept: null, entry, head: status.head, ignored: ignoredFiles(status) };
 };
 
-const registered = async (input: InspectInput) =>
-  (await listWorktrees(input.prepared.repoPath)).find((w) =>
-    samePath(w.path, input.prepared.worktree)
-  );
+/** The entry at the placement's path. Git prints real paths, so the first pass nearly always finds it. */
+const entryOf = (entries: ReadonlyArray<RegisteredWorktree>, input: InspectInput) => {
+  const path = canonicalPath(input.prepared.worktree);
 
-/** Git may still list an absent worktree (an unmounted volume), or list its branch elsewhere. */
-const isGone = async ({ prepared }: InspectInput) =>
-  isSymlink(prepared.worktree) === null &&
-  !(await listWorktrees(prepared.repoPath)).some(
-    (w) => samePath(w.path, prepared.worktree) || w.branch === prepared.branch
+  return (
+    entries.find((e) => e.info.path === path) ??
+    entries.find((e) => input.registryPath(e.info.path) === path)
   );
+};
+
+const registered = async (input: InspectInput) =>
+  entryOf(await listRegistry(input.prepared.repoPath), input)?.info;
+
+/**
+ * Whether `path` was deleted from the directory it was in, rather than its volume unmounted: a
+ * deletion changes that directory, while a bare mount point is older than the work done on it.
+ */
+const deletedInPlace = (path: string, since: string) => {
+  try {
+    return statSync(dirname(path)).mtimeMs > Date.parse(since);
+  } catch {
+    return false;
+  }
+};
+
+/** An absent worktree is over once git dropped it, or calls it prunable after a deletion by hand. */
+const isGone = async (input: InspectInput) => {
+  const { attempt, prepared } = input;
+  const entries = await listRegistry(prepared.repoPath);
+  const own = entryOf(entries, input);
+
+  if (isSymlink(prepared.worktree) !== null) return false;
+
+  if (entries.some((e) => e !== own && e.info.branch === prepared.branch)) return false;
+
+  return (
+    own === undefined ||
+    (own.prunable &&
+      own.info.lockReason === undefined &&
+      own.info.branch === prepared.branch &&
+      deletedInPlace(prepared.worktree, attempt.startedAt))
+  );
+};
 
 /** The first look: a reason to keep the worktree, or what was found removable. */
 export const inspectCandidate = async (input: InspectInput): Promise<Inspection> => {

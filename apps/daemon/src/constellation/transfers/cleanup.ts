@@ -8,16 +8,11 @@ import {
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { Cause, Effect, Fiber, Layer, Option, Predicate } from "effect";
 import { constellationRef } from "../../git/constellationBundles.ts";
-import { canonicalPath, samePath } from "../../git/WorktreeTracker.ts";
+import { canonicalPath, pathCanonicalizer, samePath } from "../../git/WorktreeTracker.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { CleanupLimits, gitWithin } from "../cleanup/deadline.ts";
 import type { CleanupCandidate } from "../cleanup/inspect.ts";
-import {
-  mirrorsIn,
-  occupancyOf,
-  type OccupancySource,
-  pathResolver,
-} from "../cleanup/occupancy.ts";
+import { occupancyReads, type OccupancySource } from "../cleanup/occupancy.ts";
 import { CleanupReports, type CleanupResult } from "../cleanup/reports.ts";
 import { resumeRemovals } from "../cleanup/resume.ts";
 import { kept, unsettled } from "../cleanup/run.ts";
@@ -44,7 +39,12 @@ export const cleanupEligible = (graph: Constellation) => {
   );
 };
 
-const recordRemoval = (store: EventStore["Service"], candidate: CleanupCandidate) =>
+const recordRemoval = (
+  store: EventStore["Service"],
+  candidate: CleanupCandidate,
+  /** One run's look at the listed Worktrees' paths (V-7). */
+  canonical: (path: string) => string
+) =>
   store
     .commit({
       commandId: null,
@@ -59,9 +59,10 @@ const recordRemoval = (store: EventStore["Service"], candidate: CleanupCandidate
 
         if (workspaceId === undefined) return Effect.succeed([]);
         const id = worktreeIdFor(prepared.worktree);
+        const path = canonicalPath(prepared.worktree);
 
         const detected = [...model.worktrees.values()].find(
-          (tree) => tree.workspaceId === workspaceId && samePath(tree.path, prepared.worktree)
+          (tree) => tree.workspaceId === workspaceId && canonical(tree.path) === path
         );
 
         const ids = new Set([id, worktreeIdFor(attempt.worktree), detected?.id ?? id]);
@@ -151,20 +152,12 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
         : Effect.void;
     });
 
-  // The model is read afresh for each check: occupancy spans every Constellation and session here.
-  const paths = pathResolver();
-
-  const occupancyNow = Effect.gen(function* () {
-    const model = yield* store.model;
-
-    return occupancyOf(model, hostId, graph, yield* mirrorsIn(model, storage), paths.real);
-  });
-
   const occupancy: OccupancySource = {
-    read: occupancyNow,
-    readLast: Effect.andThen(Effect.sync(paths.lookAgain), occupancyNow),
+    ...occupancyReads({ model: store.model, storage, hostId, graph }),
     whileRemoving: fenced(store),
   };
+
+  const canonical = pathCanonicalizer();
 
   yield* report(candidates.map(unsettled));
 
@@ -177,7 +170,7 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
       candidates,
       occupancy,
       mergedRef,
-      (candidate) => recordRemoval(store, candidate),
+      (candidate) => recordRemoval(store, candidate, canonical),
       report
     );
   }).pipe(

@@ -558,13 +558,13 @@ const cleanedWithIdleIn = (cwd: string, beforeRead: (nth: number) => void = () =
     })
   );
 
-test("one cleanup looks for a missing directory once, and once more right before the removal (V-7)", async () => {
+test("one cleanup looks a missing directory up once while it stays missing (V-7)", async () => {
   const gone = join(dir, "gone");
   const resolved = spyOn(realpathSync, "native");
 
   try {
     expect(reasons(await cleanedWithIdleIn(gone))).toEqual(["removed"]);
-    expect(resolved.mock.calls.filter(([path]) => path === gone)).toHaveLength(2);
+    expect(resolved.mock.calls.filter(([path]) => path === gone)).toHaveLength(1);
   } finally {
     resolved.mockRestore();
   }

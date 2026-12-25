@@ -24,8 +24,15 @@ can outlive the Daemon that ran it, which that fence can't.
   the result never omits one.
 - **Who is in a worktree is read three times** for each candidate, from the model afresh each time.
   Paths are resolved once per run, missing ones too, since most past worker sessions' directories are
-  gone. The last read, inside the fence and right before the removal, looks again for every missing
-  path, so it sees a session whose directory appeared meanwhile (ENG-1835).
+  gone. The last read, inside the fence and right before the removal, lists each directory a missing
+  path would be in and looks up only the paths now there. A symlink made anywhere may lead into the
+  worktree, so no missing path is ruled out by its name. It sees a session whose directory appeared
+  meanwhile, and the lookups grow with candidates plus paths, not their product (ENG-1835, ENG-1845).
+- **A worktree deleted by hand ends its placement** when git calls it prunable, its branch is nowhere
+  else and its parent directory changed after the Attempt started. Git says prunable for an
+  unmounted volume too, but there the parent is gone, or is a mount point older than the work. A
+  parent deleted with it, or a filesystem that doesn't date directories, leaves the placement open.
+  Polaris never prunes the user's registry (ENG-1845).
 - **What a cleanup is at is on disk.** Its placement is marked before git may delete the worktree,
   in the same database as the placement. When the mark can't be written, the worktree is kept.
 - **A restart puts the fence up again** for each marked worktree, before any service can start a
