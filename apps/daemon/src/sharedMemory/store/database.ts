@@ -55,6 +55,13 @@ const addApprovalTurn = `
   PRAGMA user_version = 2;
 `;
 
+/** The Workspace a request is charged to, as a scope token; null before v3 and for Host lessons the owner edits. */
+const addRequestWorkspace = `
+  ALTER TABLE requests ADD COLUMN workspace TEXT;
+  CREATE INDEX requests_workspace ON requests(workspace) WHERE workspace IS NOT NULL;
+  PRAGMA user_version = 3;
+`;
+
 const privateDirectory = (directory: string) => {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
@@ -102,10 +109,13 @@ const verifyIndex = (db: Database) => {
 const migrate = (db: Database) => {
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
 
+  if (version === undefined || version > 3) throw new Error("Unsupported lesson store version");
+
   if (version === 0) db.exec(schema);
 
-  if (version === 0 || version === 1) db.exec(addApprovalTurn);
-  else if (version !== 2) throw new Error("Unsupported lesson store version");
+  if (version < 2) db.exec(addApprovalTurn);
+
+  if (version < 3) db.exec(addRequestWorkspace);
 
   verifyIndex(db);
 };

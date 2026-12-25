@@ -1,8 +1,20 @@
 import type { Database } from "bun:sqlite";
+import type { WorkspaceId } from "@polaris/protocol";
 import { Schema } from "effect";
 import { memoryError } from "./errors.ts";
+import { scopeToken } from "./lessons.ts";
 
-const pilotBudget = { lessons: 1_024, revision: 128, guards: 16_384, requests: 16_384 };
+const hostBudget = { lessons: 1_024, revision: 128, guards: 16_384, requests: 16_384 };
+
+/** One Workspace's agents can use up to a quarter of the Host's budget, so the others can write. */
+const withShares = (host: typeof hostBudget) => ({
+  ...host,
+  workspaceLessons: Math.ceil(host.lessons / 4),
+  workspaceGuards: Math.ceil(host.guards / 4),
+  workspaceRequests: Math.ceil(host.requests / 4),
+});
+
+const pilotBudget = withShares(hostBudget);
 
 const upTo = (maximum: number) => Schema.Int.check(Schema.isBetween({ minimum: 1, maximum }));
 
@@ -11,6 +23,9 @@ const Budget = Schema.Struct({
   revision: upTo(pilotBudget.revision),
   guards: upTo(pilotBudget.guards),
   requests: upTo(pilotBudget.requests),
+  workspaceLessons: upTo(pilotBudget.workspaceLessons),
+  workspaceGuards: upTo(pilotBudget.workspaceGuards),
+  workspaceRequests: upTo(pilotBudget.workspaceRequests),
 });
 
 export type StoreBudget = typeof Budget.Type;
@@ -19,12 +34,48 @@ const decodeBudget = Schema.decodeUnknownSync(Budget);
 
 /** Production uses the pilot budget; store fixtures can tighten it without a Host Setting. */
 export const storeBudget = (limits?: Partial<StoreBudget>) =>
-  decodeBudget({ ...pilotBudget, ...limits });
+  decodeBudget({ ...withShares({ ...hostBudget, ...limits }), ...limits });
 
 export type MutationStore = { readonly db: Database; readonly budget: StoreBudget };
 
 export const checkRevisionSlot = ({ budget }: MutationStore, revision: number) => {
   if (revision >= budget.revision) throw memoryError("capacity");
+};
+
+/**
+ * Run inside BEGIN IMMEDIATE, as `checkRetainedBudget`. Host lessons, and receipts from before the
+ * share, count only towards the Host's budget.
+ */
+export const checkWorkspaceShare = (
+  { db, budget }: MutationStore,
+  workspaceId: WorkspaceId,
+  { guards = 0 }: { guards?: number } = {}
+) => {
+  const scope = scopeToken(workspaceId);
+
+  const live =
+    db
+      .query<{ count: number }, [string, number]>(
+        "SELECT count(*) AS count FROM (SELECT 1 FROM lessons WHERE workspace_id = ? LIMIT ?)"
+      )
+      .get(workspaceId, budget.workspaceLessons + 1)?.count ?? 0;
+
+  const guardRoom = budget.workspaceGuards - 2 * live - guards;
+  const requestRoom = budget.workspaceRequests - live;
+
+  if (
+    live > budget.workspaceLessons ||
+    guardRoom < 0 ||
+    requestRoom < 0 ||
+    db
+      .query("SELECT 1 FROM guards WHERE scope_token = ? LIMIT 1 OFFSET ?")
+      .get(scope, guardRoom) !== null ||
+    db
+      .query("SELECT 1 FROM requests WHERE workspace = ? LIMIT 1 OFFSET ?")
+      .get(scope, requestRoom) !== null
+  ) {
+    throw memoryError("capacity");
+  }
 };
 
 /** Run inside BEGIN IMMEDIATE, including any rows the current write added. */
