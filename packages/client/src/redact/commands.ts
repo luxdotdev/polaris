@@ -274,8 +274,15 @@ export const positional =
   /\b(?:htpasswd|rclone[^\S\r\n]+config[^\S\r\n]+(?:create|update|password))(?=[^\S\r\n])/;
 
 // A whole shell word without code or an escape in it.
-const argument =
-  /[^\S\r\n]*("(?:[^"\\$`\r\n]|\$(?![({]))*"|'[^'\r\n]*'|(?:[^\s"'`;|&()<>\\$]|\$(?![({'"])){1,256})(?=[\s;|&)<>"'`]|$)/y;
+const plainWord = String.raw`("(?:[^"\\$\`\r\n]|\$(?![({]))*"|'[^'\r\n]*'|(?:[^\s"'\`;|&()<>\\$]|\$(?![({'"])){1,256})(?=[\s;|&)<>"'\`]|$)`;
+
+const argument = new RegExp(String.raw`[^\S\r\n]*${plainWord}`, "y");
+
+// `2>&1` and `>file` may stand between arguments, and are none.
+const redirection = new RegExp(
+  String.raw`[^\S\r\n]*(?:\d{0,3}|&)(?:>>|>\||[<>]&|<>|<<<|<<-?|[<>])[^\S\r\n]*${plainWord}`,
+  "y"
+);
 
 // `$PASSWORD` is where the value is.
 const shellVariable = /^"?\$\w+"?$/;
@@ -287,13 +294,20 @@ type Argument = Span & { readonly word: string };
 const argumentsAt = (text: string, offset: number): ReadonlyArray<Argument> => {
   const words: Argument[] = [];
 
-  argument.lastIndex = offset;
+  for (let at = offset, read = 0; read < MAX_ARGUMENTS; read++) {
+    const past = endOf(redirection, text, at);
 
-  while (words.length < MAX_ARGUMENTS) {
+    if (past > at) {
+      at = past;
+      continue;
+    }
+
+    argument.lastIndex = at;
     const word = argument.exec(text)?.[1];
 
     if (word === undefined) break;
-    words.push({ start: argument.lastIndex - word.length, end: argument.lastIndex, word });
+    at = argument.lastIndex;
+    words.push({ start: at - word.length, end: at, word });
   }
 
   return words;

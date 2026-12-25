@@ -205,6 +205,12 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("key ids glued to words", repeated("idAKIAIOSFODNN7EXAMPLE")),
   linearCase("padded tokens without an end", repeated("ATATT3a1B2-")),
   linearCase("htpasswd without a password", repeated("htpasswd -b f ")),
+  linearCase("htpasswd redirections", (n) => `htpasswd -b${repeated(" 2>&1 >f")(n)}`),
+  linearCase("htpasswd open redirections", repeated("htpasswd -b >")),
+  linearCase(
+    "URLs with empty parameters",
+    repeated("htpasswd -b f u https://b:p;q@h/?token=&sig= ")
+  ),
   linearCase("rclone settings", (n) => `rclone config create r s3 ${repeated("pass x ")(n)}`),
   linearCase("rclone commands", repeated("rclone config create r pass ")),
   linearCase("guessed words before a URL", repeated("rclone config create r s pass a://b:c@d ")),

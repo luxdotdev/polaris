@@ -409,7 +409,7 @@ const hiddenIn = (url: string, safeUrl: string): ReadonlyArray<Span> => {
   for (let index = 1; index < kept.length; index++) {
     const part = kept[index] ?? "";
     const last = index === kept.length - 1;
-    const next = last ? url.length - part.length : url.indexOf(part, at + 1);
+    const next = last ? url.length - part.length : url.indexOf(part, at);
 
     if (next < at) return [];
     hidden.push({ start: at, end: next });
@@ -481,7 +481,10 @@ const withoutQuotedPair = (text: string, start: number, url: string): string => 
 // A URL that starts in a guessed word: what it hides after the word goes ahead of the scan, which reads
 // the rest again, so code after the word stays visible (V-547).
 const redactRestOfUrl = (start: number, url: string, safeUrl: string, scan: Scan) => {
-  const rest = hiddenIn(url, safeUrl)
+  const hidden = hiddenIn(url, safeUrl);
+
+  // Where it was hidden is unknown: all of the URL goes.
+  const rest = (hidden.length === 0 ? [{ start: 0, end: url.length }] : hidden)
     .map((span) => ({ start: Math.max(start + span.start, scan.copied), end: start + span.end }))
     .filter((span) => span.end > span.start);
 
