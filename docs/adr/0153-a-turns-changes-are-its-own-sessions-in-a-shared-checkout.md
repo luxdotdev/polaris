@@ -95,9 +95,14 @@ trees, but no Share reaches them (`SHARE_RPCS`).
 **Who counts as there.** A session that only read and talked leaves the other alone. A command
 the Daemon saw change nothing (`changes: []`, ADR 0117) wrote nothing, unless its text can leave something running: `&`,
 `nohup`, `setsid`, `disown`, `at`, `tmux` or `screen`; work handed to a container or a service
-(`docker compose up -d`, `pm2 start`, `systemctl start`, `launchctl kickstart`); an inline program
-that starts a process (`python3 -c`, `node -e`); a `trap`'s or an `eval`'s own command
-(`leavesRunning.ts`). Counting every command would let a session that only ran tests hide a Codex
+(`docker compose up -d`, `pm2 start`, `systemctl start`, `launchctl kickstart`); `sudo -b`; a process
+substitution that does more than read; a `trap`'s or an `eval`'s own command; a program whose text
+isn't there (`curl … | sh`, `bash -c "$X"`); and an inline one (`python3 -c`, `perl -e`, `php -r`, a
+here-string or here-document) that has any word for starting a process, unless it is plainly waited
+for (`subprocess.run`, `execSync`, with no such text of its own) (`leavesRunning.ts`, `inlineCode.ts`,
+`pipes.ts`).
+Over the 710 commands in this repository's docs, workflows and package scripts, the inline rules
+marked none that the plain ones didn't. Counting every command would let a session that only ran tests hide a Codex
 session's shell changes.
 
 **Accept commits this session's part, or refuses.** A marked file is refused with its name and the
@@ -138,7 +143,7 @@ answer names the pair, so Review expands context from the trees it diffed.
   recorded. Until then a Teammate may read that one write as this session's. Counting every running
   Turn on the Host instead would hide this session's command files whenever anyone else works.
 - A script or a tool that detaches by itself (`./start.sh`, `make serve`, `npm run dev:daemon`) isn't
-  seen in its command's text, and what outlives its session's
+  seen in its command's text, nor is what a module an inline program loads does, and what outlives its session's
   Turn is no evidence of that session in a later one.
 - What was in the tree before the Turn is its starting point, whoever wrote it. A Teammate sees
   another session's earlier lines as context around this session's edits, and as removed lines where
