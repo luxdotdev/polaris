@@ -579,3 +579,16 @@ test("record-response-cut-inside-an-encoded-secret-keeps-none-of-it (V-307)", ()
 
   expect(masker(["s3cr3t-Tok"]).truncatedBody('{"n":[1,2],')).toBe('{"n":[1,2],');
 });
+
+test("sendRecord judges a header by its name and value together, as text does", () => {
+  const headers = [
+    { name: "Pin", value: "4821" },
+    { name: "bearer", value: "Ghi123Jkl456" },
+    { name: "Seed", value: "42" },
+    { name: "Accept", value: "text/html" },
+  ];
+
+  const record = sendRecord({ ...baseFacts(), headers }, masker([]));
+
+  expect(record.requestHeaders.map(({ value }) => value)).toEqual([MASK, MASK, "42", "text/html"]);
+});
