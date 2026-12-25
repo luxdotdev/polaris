@@ -145,6 +145,20 @@ test("a secret given as a JSON list or map of its bytes is redacted (V-311)", ()
   for (const spread of [[bytes.slice(0, 9), bytes.slice(9)], bytes.map((b) => ({ b }))])
     expect(JSON.stringify(redactDeep(spread, redaction.text))).not.toMatch(/\d/);
 
+  // Offsets, or the characters themselves, as text between the byte numbers, and the other way round.
+  const mixed = [
+    bytes.map((byte, at) => ({ at: at.toString(16).padStart(2, "0"), byte })),
+    bytes.flatMap((byte, at) => [String(at), byte]),
+    bytes.flatMap((byte, at) => [at, byte.toString(16)]),
+    bytes.map((byte, at) => (at % 2 === 0 ? byte : String(byte))),
+  ];
+
+  for (const listed of mixed) {
+    const shown = JSON.stringify(redactDeep(listed, redaction.text));
+    expect(shown, JSON.stringify(listed)).not.toMatch(/\b(?:115|107|"6b"|"73")\b/);
+    expect(shown).toContain("[secret]");
+  }
+
   const plain = { data: [115, 107, 95, 108, 105, 118, 101], sizes: { a: 1, b: 2 } };
   expect(redactDeep(plain, redaction.text)).toEqual(plain);
 });
