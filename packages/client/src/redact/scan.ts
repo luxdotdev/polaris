@@ -634,3 +634,16 @@ export const pieces = (
 
   return found;
 };
+
+/** Where a backtick substitution ends: at its first bare backtick, in a quote inside it or not. */
+export const backtickEnd = (text: string, from: number, end: number): number => {
+  for (let at = text.indexOf("`", from); at >= 0 && at < end; at = text.indexOf("`", at + 1)) {
+    let slashes = at;
+
+    while (slashes > from && text[slashes - 1] === "\\") slashes--;
+
+    if ((at - slashes) % 2 === 0) return at;
+  }
+
+  return end;
+};

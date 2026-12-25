@@ -59,6 +59,9 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   // V-255 / V-313 (ENG-1495): each backslash or blank of a run rescanned the rest of the run.
   linearCase("a run of backslashes", repeated("\\")),
   linearCase("backslashes between words", (n) => `x ${"\\".repeat(n)} y`),
+  linearCase("quotes left open in backticks", repeated("`a 'token: x` ")),
+  linearCase("escaped backticks in backticks", (n) => `\`token=${"\\\\\\`".repeat(n / 4)}`),
+  linearCase("backslashes in backticks", (n) => `\`token=${"\\".repeat(n)}\``),
   linearCase("backslashes after a URL", (n) => `https://x/${"\\".repeat(n)}`),
   linearCase("blanks after an unquoted value", (n) => `password=x${" ".repeat(n)}y`),
   linearCase("tabs after a colon value", (n) => `note: password: x${"\t".repeat(n)}y`),

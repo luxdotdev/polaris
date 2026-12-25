@@ -37,6 +37,8 @@ const urlPattern = new RegExp(
   "gi"
 );
 
+const singleUrl = new RegExp(String.raw`${urlStart}[^\s<>"']+`, "gi");
+
 const quotedParts = new RegExp(`(${quotedPart})`);
 
 const entityQuote = "&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]);";
@@ -434,7 +436,8 @@ const scrubQuoted = (_: string, url: string, rest: string): string => {
     safe.push(scrubUrl(before).replace(entityValue, "").slice(BASE.length));
   }
 
-  return safe.join("");
+  // The login of a URL inside a quoted value may hold the quote that seemed to close it.
+  return safe.join("").replace(singleUrl, scrubUrl);
 };
 
 /** Preserve URL spelling, paths and stack-frame locations; only credentials are replaced. */

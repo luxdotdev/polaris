@@ -347,3 +347,25 @@ test.each([
   expect(redactUrls(text)).toBe(expected);
   expect(redactText(text)).not.toContain("hunter2");
 });
+
+test.each([
+  `https://h/?q="https://bob:hunter2{\\"=@h/a`,
+  "https://h/?a='https://bob:hunter2&next='@h/a",
+])("redactUrls hides a nested login that holds the quote around it: %s", (text) => {
+  expect(redactUrls(text)).not.toContain("hunter2");
+});
+
+test("a login glued to a mail URL in a command goes too", () => {
+  expect(redactCommand("curl imaps://b:1/&https://bob:hunter2@h/")).not.toContain("hunter2");
+});
+
+test.each([
+  "echo `curl https://h/?token='hunter2` ; rm -r x",
+  "echo `curl -H 'token: hunter2` ; rm -r x",
+  "echo `curl -H 'token: hunter2\\`a` ; rm -r x",
+])("a quote left open in backticks ends with them, as the shell ends it: %s", (command) => {
+  const safe = redactCommand(command);
+
+  expect(safe).toEndWith("` ; rm -r x");
+  expect(safe).not.toContain("hunter2");
+});

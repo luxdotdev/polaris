@@ -453,10 +453,13 @@ const codeInUrl = /[;&|<>()$`]/;
 const pushCode = (text: string, end: number, scan: Scan) => {
   const { pattern } = scan.tokens;
   const { lastIndex } = pattern;
-  const code = text.slice(scan.copied, end);
+  // The `@` and a letter of its host make `https://bob:x` a login.
+  const host = /^@[\w[]/.exec(text.slice(end, end + 2))?.[0] ?? "";
+  const code = text.slice(scan.copied, end) + host;
   const inner = scanApart(() => redactWith(code, scan.tokens, scan.command, scan.reread));
+  const isKept = host !== "" && inner.text.endsWith(host);
 
-  push(scan, inner.text, "");
+  push(scan, isKept ? inner.text.slice(0, -host.length) : inner.text, "");
   scan.copied = end;
   scan.tokens = inner.tokens;
   scan.tokens.pattern.lastIndex = lastIndex;
