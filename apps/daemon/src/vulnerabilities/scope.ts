@@ -20,7 +20,12 @@ import { pairingVisibility, reviewRunning } from "../constellation/sweeps/visibi
 import { worktreeIdFor } from "../engine/decider.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { SweepCheckout, VulnerabilityBook } from "../store/vulnerabilities.ts";
-import { isEarlierIdentity, observeWorktreeIdentity } from "./checkoutIdentity.ts";
+import {
+  lacksAdmin,
+  lacksTree,
+  observeWorktreeIdentity,
+  sameWorktree,
+} from "./checkoutIdentity.ts";
 
 const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: Sweep) => {
   if (sweep.pairing != null)
@@ -368,8 +373,8 @@ export const leadWorktree = (model: ReadModel, graph: Constellation) => {
 };
 
 export interface CheckoutScope extends SweepCheckout {
-  readonly checkoutCreatedAtMs?: number;
-  readonly checkoutEarlierIdentity?: string;
+  readonly checkoutCreatedAtMs?: number | undefined;
+  readonly checkoutEarlierIdentity?: string | undefined;
 }
 
 export const checkoutOf = (
@@ -398,24 +403,36 @@ export const checkoutOf = (
       };
 };
 
-const sameGeneration = (a: SweepCheckout, b: SweepCheckout) =>
+export const sameGeneration = (a: SweepCheckout, b: SweepCheckout) =>
   a.worktreeId === b.worktreeId && a.checkoutGeneration === b.checkoutGeneration;
 
 export const sameCheckout = (a: SweepCheckout, b: SweepCheckout) =>
   sameGeneration(a, b) && a.checkoutIdentity === b.checkoutIdentity;
 
+/** Whether a stamp names the Worktree at `scope`, whatever git calls its directory now. */
+export const stampedHere = (stamp: SweepCheckout, scope: CheckoutScope) =>
+  sameGeneration(stamp, scope) &&
+  (stamp.checkoutIdentity === undefined || scope.checkoutIdentity === undefined
+    ? stamp.checkoutIdentity === scope.checkoutIdentity
+    : sameWorktree(stamp.checkoutIdentity, scope.checkoutIdentity));
+
 /**
- * An older Sweep, with no identity or an earlier kind, remains if it carries this checkout's own
- * earlier identity or this checkout predates its start.
+ * An older Sweep, whose stamp names no working tree directory, remains if it carries this
+ * checkout's own earlier identity or this checkout predates its start.
  */
+const olderSweepHere = ({ checkoutIdentity, startedAt }: Sweep, scope: CheckoutScope) => {
+  if (checkoutIdentity !== undefined && !lacksTree(checkoutIdentity)) return false;
+
+  return (
+    (checkoutIdentity === undefined
+      ? scope.checkoutIdentity !== undefined && lacksAdmin(scope.checkoutIdentity)
+      : checkoutIdentity === scope.checkoutEarlierIdentity) ||
+    (scope.checkoutCreatedAtMs !== undefined && scope.checkoutCreatedAtMs < Date.parse(startedAt))
+  );
+};
+
 export const sweepInCheckout = (sweep: Sweep, scope: CheckoutScope) =>
-  sameGeneration(sweep, scope) &&
-  (sweep.checkoutIdentity === scope.checkoutIdentity ||
-    (sweep.checkoutIdentity !== undefined &&
-      sweep.checkoutIdentity === scope.checkoutEarlierIdentity) ||
-    ((sweep.checkoutIdentity === undefined || isEarlierIdentity(sweep.checkoutIdentity)) &&
-      scope.checkoutCreatedAtMs !== undefined &&
-      scope.checkoutCreatedAtMs < Date.parse(sweep.startedAt)));
+  stampedHere(sweep, scope) || (sameGeneration(sweep, scope) && olderSweepHere(sweep, scope));
 
 const selectSweeps = (
   book: VulnerabilityBook,

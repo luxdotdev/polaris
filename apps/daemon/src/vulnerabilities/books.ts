@@ -44,6 +44,7 @@ import {
   type FullBookListing,
   type KnownWorktrees,
   pageBooks,
+  scopeOfBookKey,
   worktreeMetadata,
   worktreeState,
 } from "./bookMetadata.ts";
@@ -55,6 +56,7 @@ import {
   countsInLoop,
   leadWorktree,
   loopBook,
+  stampedHere,
   sweepInCheckout,
 } from "./scope.ts";
 
@@ -69,6 +71,7 @@ export {
   type KnownWorktrees,
   pageBooks,
   sameBooksListing,
+  scopeOfBookKey,
 } from "./bookMetadata.ts";
 
 export { snapshotParts } from "./parts.ts";
@@ -519,8 +522,10 @@ export const selectBooks = (
       });
 
       const live = liveScopes.get(worktreeId);
-      const isLiveKey = live !== undefined && sameBook(key, bookKeyOfScope(live));
-      const selected = selectBookByKey(liveScopes, all, key);
+      // A Client may hold the key the live book had before its git directory was renamed.
+      const isLiveKey = live !== undefined && stampedHere(scopeOfBookKey(key), live);
+
+      const selected = selectBookByKey(liveScopes, all, isLiveKey ? bookKeyOfScope(live) : key);
 
       if (!isLiveKey && selected.sweeps.size === 0)
         return Effect.fail(unknownCheckout(`Worktree ${worktreeId} (generation ${generation})`));

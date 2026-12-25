@@ -42,6 +42,16 @@ export const bookKeyOfScope = (scope: CheckoutScope): VulnerabilityBookKey =>
         identity: scope.checkoutIdentity ?? null,
       });
 
+/** A listed book as the checkout it was, without reading the disk. */
+export const scopeOfBookKey = (key: VulnerabilityBookKey): CheckoutScope =>
+  VulnerabilityBookKey.match(key, {
+    Workspace: () => ({}),
+    Worktree: ({ worktreeId, generation, identity }) =>
+      identity === null
+        ? { worktreeId, checkoutGeneration: generation }
+        : { worktreeId, checkoutGeneration: generation, checkoutIdentity: identity },
+  });
+
 const removalsOf = (model: ReadModel, workspaceId: WorkspaceId, worktreeId: WorktreeId) =>
   model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? [];
 

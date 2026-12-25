@@ -124,6 +124,10 @@ test(
           const as = toolsOf(yield* Vulnerabilities)(ROOT);
 
           return {
+            own: yield* toolsOf(yield* Vulnerabilities)(WORKER)("vulnerabilities", {}),
+            started: yield* toolsOf(yield* Vulnerabilities)(WORKER)("sweep_start", {
+              scope: "another pass",
+            }),
             earlier: yield* as("vulnerabilities", { checkout: "S-1" }),
             legacy: yield* as("vulnerabilities", { checkout: "S-2" }),
             stamped: yield* as("vulnerabilities", { checkout: "S-3" }),
@@ -134,6 +138,11 @@ test(
         }).pipe(Effect.provide(layerAt(":memory:")))
       );
 
+      // S-1's checkout went without a recorded removal: its book is named, never silently missing.
+      for (const { text } of [answers.own, answers.started])
+        expect(text).toContain(
+          'S-1 · Sweeps: 1 · Open: 0 · read it with vulnerabilities { checkout: "S-1" }'
+        );
       expect(answers.earlier.error).toBe(false);
       expect(answers.earlier.text).not.toContain("Legacy flaw");
       expect(answers.legacy.text).toContain("Legacy flaw");

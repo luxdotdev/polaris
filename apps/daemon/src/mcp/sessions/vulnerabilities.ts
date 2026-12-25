@@ -39,6 +39,12 @@ export const sessionVulnerabilityTools = (
 
     return { caller, book: yield* vulnerabilities.seenBy(sessionId, workspaceId) };
   }),
+  /** ADR 0129: earlier books at the session's path, which its own book may be missing. */
+  earlierHere: Effect.fnUntraced(function* (sessionId: SessionId) {
+    const { workspaceId } = yield* vulnerabilities.agent(sessionId);
+
+    return yield* vulnerabilities.earlierHere(sessionId, workspaceId);
+  }),
   /** ADR 0146: another book as the calling session may read it (`seenIn`). */
   bookIn: Effect.fnUntraced(function* (sessionId: SessionId, checkout: VulnerabilityCheckout) {
     const { workspaceId } = yield* vulnerabilities.agent(sessionId);
