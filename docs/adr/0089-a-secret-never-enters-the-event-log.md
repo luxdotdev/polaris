@@ -44,12 +44,29 @@ valueless `Provided` decision is committed.**
   every live secret on the Host with `[secret]`; any agent running as the Daemon's user could
   read another session's file. The value is also found in the forms tools print it in (escaped,
   base64, hex, base32, folded, coloured, dumped or as a list of bytes), and so are the credentials
-  inside a composite one: a connection URL's password, a JSON key's secrets. Reversed or respelled
+  inside a composite one: a connection URL's password, also when the URL has `jdbc:` before it,
+  quotes around it or a variable's name in front, and a JSON key's secrets. Reversed or respelled
   text isn't: undoing arbitrary commands has no end. Approval text and Turn errors are redacted
   too. A streamed delta holds back the characters that may begin a secret until the next delta or
   the item's end settles them (ENG-1643).
-- **The start-up sweep** follows no link and arms only files named as the store names them; it
-  removes links and expired secrets, and leaves anything else with a warning (ENG-1643).
+- **Numbers.** One reader takes any run of numbers as bytes, whatever marks stand between them: hex,
+  octal or decimal, one to eight bytes each, signed or not, in either byte order, with or without a
+  dump's offsets (`od`, `hexdump`, `xxd -i`, `bytes.hex(":")`, a Buffer's JSON). It masks only where a
+  secret's bytes, six or more, all follow one another. Outside its scope: binary and floating-point
+  formats, one number wider than eight bytes, and lists with words between the numbers, such as
+  several `od` formats or its `z` text column at once (ENG-1806).
+- **Running items.** A snapshot of a running item carries its text so far, so its end is held back
+  as a delta's is, until a later snapshot or the finished item settles it. Fields that usually
+  arrive whole (a tool's input, single words in a structured result, a title, a path, a patch) lose
+  their end only when three or more characters of it start a secret, so a status or a block's type
+  stays readable (ENG-1806).
+- **The start-up sweep** follows no link and arms only what this store wrote: `index.json` in the
+  store lists each secret file, by name and a salted digest of its content, and is saved before the
+  file is. A file that isn't listed is left with a warning, a link or an expired secret is removed,
+  and a listed file with other content is deleted. The first start without an index takes over the
+  store's private files once. The index tells the store's files from others'; it isn't a defence
+  against a process of the same user that rewrites the index too, which could as well rewrite the
+  Daemon's own state (ENG-1643, ENG-1806).
 - **A secret the user types.** A shell command the user types (`RunShellCommand`) that holds a
   live secret is recorded redacted, in the Turn's prompt and `shellCommand` as in its command
   item, and runs with the value as typed (decided 2026-12-23, ENG-1500). Retry of that Turn
