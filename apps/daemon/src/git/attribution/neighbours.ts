@@ -142,13 +142,14 @@ export const foldsCase = (path: string): boolean => {
 
 /**
  * Reads text that may name `root` as its volume does: every spelling of one path (`//`, `/./`,
- * another case where it takes any, an accent composed or not) comes out the same.
+ * another case where it takes any, an accent composed or not) comes out the same. A backslash
+ * before a blank stays: in Windows' bash it escapes the blank, and the name goes on.
  */
 export const spellingOn = (root: string) => {
   const folds = foldsCase(root);
 
   return (text: string): string => {
-    const slashed = sep === "/" ? text : text.replaceAll(sep, "/");
+    const slashed = sep === "/" ? text : text.replace(/\\(?!\s)/g, "/");
     const one = slashed.normalize("NFC").replace(/\/(?:\.?\/)+/g, "/");
 
     return folds ? one.toLowerCase() : one;

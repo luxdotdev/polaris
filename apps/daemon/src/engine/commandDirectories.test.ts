@@ -20,7 +20,9 @@ test.each([
   ["ls; \\cd /work", ["/repo", "/work"]],
   ["env -u CI -i bun test && ls -C", ["/repo"]],
 ])("%s worked in %j", (command, directories) => {
-  expect(commandDirectories(command, "/repo")).toEqual(directories);
+  const absolute = directories.map((directory) => resolve(directory));
+
+  expect(commandDirectories(command, resolve("/repo"))).toEqual(absolute);
 });
 
 test.each([
@@ -115,9 +117,10 @@ const FORMS: ReadonlyArray<readonly [string, string, ReadonlyArray<string> | nul
 ];
 
 test.each(FORMS)("%s", (_, command, directories) => {
-  const absolute = directories?.map((directory) => resolve("/repo/wt", directory)) ?? null;
+  const cwd = resolve("/repo/wt");
+  const absolute = directories?.map((directory) => resolve(cwd, directory)) ?? null;
 
-  expect(commandDirectories(command, "/repo/wt")).toEqual(absolute);
+  expect(commandDirectories(command, cwd)).toEqual(absolute);
 });
 
 test("a command that changes directory many times doesn't say where it worked", () => {

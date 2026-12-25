@@ -593,7 +593,8 @@ describe("a Lead's own check on its Accept (V-103)", () => {
     expect(receipt).toMatchObject({
       ran: { by: "lead", code: "elsewhere", directory: elsewhere },
     });
-    expect(receiptLine(receipt)).toContain(elsewhere);
+    // The line quotes it, which doubles a Windows path's backslashes.
+    expect(receiptLine(receipt)).toContain(JSON.stringify(elsewhere).slice(1, -1));
   });
 
   test("is reported when another repository holds the same files", async () => {

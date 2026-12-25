@@ -67,13 +67,13 @@ test("a worker's pass is recorded with its checkout and the tree it ran on", asy
         return items.find((item) => TurnItem.guards.CommandExecution(item) && item.ranOn);
       });
 
-      // A command that ends before its first tree is read has none, so they run until one has.
+      // A command that ends before its first tree is read has none, so each runs longer.
       let found = yield* recorded;
 
       for (let n = 0; found === undefined; n++) {
         const id = `c${n}`;
         harness.emit(HarnessEvent.ItemUpdated({ turnId, item: commandItem(repo, { id }) }));
-        yield* Effect.sleep("50 millis");
+        yield* Effect.sleep(50 * (n + 1));
         harness.emit(HarnessEvent.ItemCompleted({ turnId, item: passedItem(repo, { id }) }));
         yield* Effect.sleep("50 millis");
         found = yield* recorded;
