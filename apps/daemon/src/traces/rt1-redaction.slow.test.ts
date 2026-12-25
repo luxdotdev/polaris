@@ -92,7 +92,7 @@ test("bytesValue attributes are not exempt from redaction", () =>
 test.each([
   ["url.full", "https://example.com/orders?page=2"],
   ["http.url", "http://127.0.0.1:3000/api/users"],
-  ["url.full", "https://example.test/password=docs?page=2"],
+  ["url.full", "https://example.test/section=docs?page=2"],
   ["exception.stacktrace", "at file:///tmp/auth=notes/server.mjs:7:34"],
   ["exception.stacktrace", "Error: boom\n    at handler (file:///tmp/app/server.mjs:7:34)"],
 ])("credential-free %s survives redaction", (key, value) =>

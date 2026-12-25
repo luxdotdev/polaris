@@ -1,4 +1,4 @@
-/** Credentials in fixed forms: userinfo, XML elements and their attributes, Bearer tokens, SQL, calls and tuples. */
+/** Credentials in fixed forms: XML elements and their attributes, Bearer tokens, SQL, calls and tuples. */
 import { sensitive, vendorToken } from "./keys.ts";
 import {
   closeOf,
@@ -10,7 +10,6 @@ import {
   nextIndex,
   nextQuote,
   opaqueCredential,
-  openLength,
   type Range,
   recent,
   scanApart,
@@ -20,131 +19,6 @@ import {
   spaces,
   valueEnd,
 } from "./scan.ts";
-
-// `//user:pass@host` and scheme-less `user:pass@host`, which `isUserinfo` tells from `to:bob@host`.
-export const userinfo =
-  /(?:(?<![\w.:/@-])\/\/[^\s/?#@:]{0,256}:|(?:(?<![\w.:/@-])|(?<=\bmailto:))[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w[-]))/;
-
-// `[2001:db8::7]` and `[fe80::1%en0]`: a colon after the first group tells it from `[12]` or `[abc]`.
-const ipv6 = String.raw`\[(?=[\da-fA-F]{0,4}:)[\da-fA-F:.]{2,45}(?:%[\w.~-]{1,64})?\]`;
-
-const userinfoHost = new RegExp(
-  String.raw`[^\s@/?#:]{1,256}@(?:[\w-]+(?:\.[\w-]+)*|${ipv6})(?::\d|\/)`,
-  "y"
-);
-
-// A command or driver message whose argument is a login at a host.
-const connects =
-  /(?:\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget|connect(?:ed|ing|ion)?)\b[^\r\n;|]*[\s'"(=]|\bmailto:)$/i;
-
-const addressLabel = /^(?:to|from|cc|bcc|by|user|email|mail|mailto|author|contact|login|account)$/i;
-
-// Right after one of these, `user:` is a login too.
-const loginNext =
-  /\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget)(?:[^\S\r\n]+-[\w-]+(?:[^\S\r\n]+\w+)?)*[^\S\r\n]+["']?$/;
-
-// Labels of an address, a package or a record, whose `label:word@host` is no login.
-const recordLabel =
-  /^(?:to|from|cc|bcc|by|user|e?mail|mailto|author|contact|login|account|reply-to|sender|recipient|owner|assignee|reviewer|maintainer|sips?|xmpp|acct|name|id|[\w.-]{0,64}[-_.](?:by|id|to|from|email|name)|npm|jsr|workspace|patch|link|file|catalog|git|github|gitlab|image|tag|ref|branch|version|v?\d[\w.-]*)$/i;
-
-const octet = String.raw`(?:25[0-5]|2[0-4]\d|1?\d?\d)`;
-
-const address = String.raw`${octet}(?:\.${octet}){3}(?!\.?[\w@=(-])|\[[\da-fA-F:.]{2,45}\]|${ipv6}`;
-
-// A password and a host: letters and digits, or a symbol, before an address or a name that is no digest
-// or version.
-const loginAhead = new RegExp(
-  String.raw`(?=[^\s@/?#:]{6,256}@)(?=[^\s@\d]{0,256}(?:\d|[!$%^&*~+]))(?=[^\s@A-Za-z]{0,256}[A-Za-z])[^\s@/?#:"'\x60<>,;(){}[\]]{6,256}@(?:${address}|(?!sha\d|latest\b|next\b|canary\b)[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}(?![\w@=(]))`,
-  "y"
-);
-
-// A password without a letter: longer than a port, before an address or a name with a dot in it.
-const digitsAhead = new RegExp(
-  String.raw`[\d!$%^&*~+]{6,256}@(?:${address}|[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){1,8}(?![\w@=(]))`,
-  "y"
-);
-
-// Labels of a number: `ts:1734567890@node.local`.
-const numberLabel =
-  /(?:^|[-_.])(?:at|build|count|date|epoch|job|line|offset|order|pid|port|pr|rev|revision|run|seq|size|time|timestamp|ts|uid|gid)$/i;
-
-/** Whether `label:` starts a `user:password@host` with nothing else to say so (V-260). */
-export const isPlainLogin = (label: string, text: string, offset: number): boolean =>
-  !recordLabel.test(label) &&
-  (endOf(loginAhead, text, offset) > offset ||
-    (!numberLabel.test(label) && endOf(digitsAhead, text, offset) > offset));
-
-// `a:b@c.d/e`: one character is a placeholder, not a password.
-const placeholder = new RegExp(String.raw`[A-Za-z]@(?:[\w.-]+|${ipv6})\/`, "y");
-
-// `node:20-alpine@sha256:0a1b…`: an image's tag and digest.
-const imageDigest = /[\w.-]{1,128}@sha(?:256|512):[0-9a-f]{8,}/y;
-
-const hostAhead = new RegExp(
-  String.raw`[^\s@/?#:]{1,256}@(?=[A-Za-z]|\d{1,3}\.\d{1,3}\.|${ipv6})`,
-  "y"
-);
-
-/** Whether a `userinfo` match is a login: a port or path follows its host, or a command connects to it. */
-export const isUserinfo = (text: string, match: RegExpExecArray, offset: number): boolean => {
-  if (match[0].startsWith("//")) return true;
-
-  if (endOf(imageDigest, text, offset) > offset) return false;
-
-  if (endOf(userinfoHost, text, offset) > offset) {
-    return endOf(placeholder, text, offset) === offset;
-  }
-
-  if (isPlainLogin(match[0].slice(0, -1), text, offset)) return true;
-
-  if (endOf(hostAhead, text, offset) === offset) return false;
-  const named = addressLabel.test(match[0].slice(0, -1));
-
-  return (named ? loginNext : connects).test(recent(text, match.index));
-};
-
-// `sqlplus scott/tiger@db` and `jdbc:oracle:thin:scott/tiger@//h`: the match ends after the user's `/`.
-// A tool's name after a blank and `-` is a flag, not a new start: `rman -rman …` was quadratic (V-557).
-export const oracle =
-  /(?:\bjdbc:oracle:\w{1,16}:(?=[^\s@/]{1,128}\/[^\s@]{1,256}@)|(?<![^\S\r\n]-)\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?:[^\S\r\n]+(?:-\w{1,16}|target)){0,64}[^\S\r\n]+(?:(?:\\{0,7}["'])?userid=)?)(?:\\{0,7}["'])?[\w$#.-]{1,128}\//;
-
-const oraclePassword = /[^\s"']{1,256}(?=@)|[^\s"'@]{1,256}/y;
-
-const oracleQuote = /\\{0,7}["'](?=(?:userid=)?[\w$#.-]{1,128}\/$)/i;
-
-// The last `@` and a service; an `@` before other text is part of the password.
-const oracleService = /@[^\s@]*(?:\s{1,16}as\s{1,16}\w{1,16})?$/i;
-
-// `'scott/ti ger@db'`: the password goes on to the last `@` in the quotes, blanks and all (V-260).
-const quotedOracle = (text: string, index: number, offset: number): Range | undefined => {
-  const quote = oracleQuote.exec(text.slice(index, offset));
-
-  if (quote === null) return;
-  const start = index + quote.index;
-  const close = closeOf(text, start, false);
-  const end = close > start ? close - quote[0].length : lineEnd(text, offset);
-  const at = text.slice(offset, end).search(oracleService);
-
-  return credential(text, offset, at < 0 ? end : offset + at);
-};
-
-/** The password of an `oracle` match, which runs from `index` to `offset`. */
-export const oracleCredential = (
-  text: string,
-  index: number,
-  offset: number
-): Range | undefined => {
-  if (openLength(text, offset) === 0) {
-    return (
-      quotedOracle(text, index, offset) ??
-      credential(text, offset, endOf(oraclePassword, text, offset))
-    );
-  }
-
-  const close = closeOf(text, offset, false);
-
-  return credential(text, offset, close > offset ? close : lineEnd(text, offset));
-};
 
 // `<password>`, `<wsse:Password Type="…">`, `<input value="…">`: the match ends after the name.
 export const xml = /<(?:[\w.-]{1,64}:)?(?<xml>[\w.-]{1,64})(?=[\s>]|\\+[nrt])/;
@@ -175,13 +49,6 @@ export const login = new RegExp(
 // The quote's backslashes are read from the start of their run only (V-255).
 export const tuple =
   /(?<tq>(?<!\\)\\*["'])(?<tlabel>[\w.-]{1,128})\k<tq>[^\S\r\n]*,[^\S\r\n]*(?=\k<tq>)/;
-
-export const userinfoCredential = (text: string, match: RegExpExecArray, offset: number) => {
-  const password = match[0].startsWith("//") ? /[^\s@/?#]{1,256}@/y : /[^\s@/?#:]{1,256}@/y;
-  const end = endOf(password, text, offset);
-
-  return end > offset ? credential(text, offset, end - 1) : undefined;
-};
 
 const closingTag = /<\/[^\S\r\n]*(?:[\w.-]{1,64}:)?([\w.-]{1,64})/g;
 

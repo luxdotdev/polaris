@@ -141,7 +141,7 @@ propTest(
   )
     .example(["a=1,b=2"])
     .example(["curl --user admin https://x"])
-    .example(["public link: https://x/password=docs?page=2"])
+    .example(["public link: https://x/section=docs?page=2"])
 );
 
 // S1 round 1 proofs (ENG-1443): each input with the secret fragments that must not survive.

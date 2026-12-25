@@ -1,9 +1,15 @@
-import { redactCommand, redactText, redactUrls, sensitive } from "@polaris/client/redact";
+import {
+  redactCommand,
+  redactNamed,
+  redactText,
+  redactUrls,
+  sensitive,
+} from "@polaris/client/redact";
 import type { TraceAttributes } from "@polaris/protocol";
 import type { Schema } from "effect";
 import type { OtlpAttribute, OtlpValue } from "./otlp.ts";
 
-export { redactCommand, redactText, redactUrls, sensitive };
+export { redactCommand, redactNamed, redactText, redactUrls, sensitive };
 
 const bareArg = /^[A-Za-z0-9_\-./:=,@%+]+$/;
 
@@ -153,17 +159,42 @@ const namedSecrets = (items: ReadonlyArray<OtlpAttribute>): ((key: string) => bo
   return (key) => names(key, valueKey, long) || names(key, shortValueKey, short);
 };
 
-// `url.query` holds a query without its `?`, which is what makes `code=` a credential.
+// Attributes that hold a part of a URL; `url.query` has no `?`, which is what makes `code=` a credential.
+const urlPart = /(?:^|\.)(?:url\.(query|path|fragment)|http\.(?:target|route))$/;
+
+const partMarks = new Map([
+  ["query", "?"],
+  ["fragment", "#"],
+]);
+
+// The URL rules need a scheme and a host; what they leave is read as text too, past a blank or a quote.
+const redactUrlPart = (part: string, text: string): string => {
+  const mark = partMarks.get(part) ?? "/";
+  const lead = text.startsWith(mark) ? "" : mark;
+  const base = "https://x";
+  const safe = redactText(redactText(`${base}${lead}${text}`).slice(base.length));
+
+  return safe.slice(lead.length);
+};
+
 const keyedValue = (key: string, value: OtlpValue | undefined): Schema.Json => {
+  const plain = value === undefined ? undefined : scalarText(value);
+
+  // Judged with its key, as `pin: 1234` is in text (V-529).
+  const named = plain === undefined ? undefined : redactNamed(key, plain);
+
+  if (named !== undefined) return named;
   const text = value?.stringValue;
 
   if (text !== undefined && statementKey.test(key)) {
     return redactText(text.replace(redisAuth, "$1[redacted]"));
   }
 
-  if (text === undefined || !/(?:^|\.)url\.query$/.test(key)) return attributeValue(value);
+  const part = urlPart.exec(key);
 
-  return text.startsWith("?") ? redactText(text) : redactText(`?${text}`).slice(1);
+  return text === undefined || part === null
+    ? attributeValue(value)
+    : redactUrlPart(part[1] ?? "path", text);
 };
 
 // Redis takes a password after `AUTH`; in prose the word means anything, in a statement only this.

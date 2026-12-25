@@ -143,7 +143,7 @@ const newerTokens = [
   "glsa_[A-Za-z0-9]{32}_[a-f0-9]{8}",
   "glc_[A-Za-z0-9_-]{20,}",
   "xai-[A-Za-z0-9_]{80}",
-  "tskey-(?<!-tskey-)(?:[A-Za-z0-9-]{16,256}--TL[A-Za-z0-9+/]{16,}-[A-Za-z0-9+/]{43}|[A-Za-z0-9-]{16,})(?![+/])",
+  "tskey-(?<!-tskey-)(?:[A-Za-z0-9-]{16,256}--TL[A-Za-z0-9+/]{16,}-[A-Za-z0-9+/]{43}(?![+/])|[A-Za-z0-9-]{16,}(?!\\+))",
   sentryOrgToken.source,
   "tvly-[A-Za-z0-9_-]{20,}",
   "FlyV1 fm2_[A-Za-z0-9_+/-]{32,}={0,2}(?![+/=])",
