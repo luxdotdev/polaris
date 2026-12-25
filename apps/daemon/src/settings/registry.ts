@@ -15,6 +15,8 @@ import {
   SHARED_MEMORY_ENABLED_KEY,
   SharedMemoryEnabled,
   KNOWN_HARNESS_KINDS,
+  PLAN_LIMIT_TOOLS_KEY,
+  PlanLimitToolsSetting,
   PRODUCT_TELEMETRY_SETTING_KEY,
   ProductTelemetrySetting,
   ReviewerSettings,
@@ -151,6 +153,7 @@ export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   [SCHEDULE_AGENT_LIMIT_KEY, ScheduleAgentLimit],
   [SCHEDULE_TIME_READER_KEY, ScheduleTimeReaderSetting],
   [PRODUCT_TELEMETRY_SETTING_KEY, ProductTelemetrySetting],
+  [PLAN_LIMIT_TOOLS_KEY, PlanLimitToolsSetting],
   [
     "terminal.shellIntegration",
     setting(Schema.Boolean, {

@@ -17,6 +17,7 @@ import {
 } from "@polaris/ui";
 import { Match } from "effect";
 import { useMemo, useState } from "react";
+import { useApp } from "../../../shell/hooks.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { useRunningHarnesses } from "../../harness/index.ts";
 import {
@@ -26,6 +27,7 @@ import {
   type CodexBarSwitch,
   scopeOf,
 } from "../model/byHost.ts";
+import { checksOffLine, toolsOn } from "../model/planLimitTools.ts";
 import {
   type LimitRow,
   type LimitWindow,
@@ -36,6 +38,8 @@ import {
 } from "../model/planLimits.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { pricedEstimate, type RangeDays, usageSummary } from "../model/usage.ts";
+import { usePlanLimitTools } from "../planLimitTools.ts";
+import { PlanLimitToolsCard } from "./PlanLimitTools.tsx";
 import { UsageByConstellation } from "./UsageByConstellation.tsx";
 import { HostFilter, UsageByHost, useHostLabels } from "./UsageByHost.tsx";
 import { CARD_CAPTION, TokensCard } from "./UsageTokens.tsx";
@@ -165,10 +169,13 @@ const PlanLimits = ({
   rows,
   harnesses,
   heard,
+  off,
 }: {
   readonly rows: ReadonlyArray<LimitRow>;
   /** A Host in the scope was heard from, for any range: an empty list then means none. */
   readonly heard: boolean;
+  /** Says which Hosts have their checks off; null when none does. */
+  readonly off: string | null;
   /** Harnesses with Usage in the range. */
   readonly harnesses: ReadonlyArray<string>;
 }) => {
@@ -177,9 +184,17 @@ const PlanLimits = ({
 
   const scrolls = providerCount(rows) > VISIBLE_PROVIDERS;
 
-  const body = planLimitsBodyOf(heard, rows.length);
+  const body = planLimitsBodyOf(heard, rows.length, off !== null);
 
   if (PlanLimitsBody.$is("Reading")(body)) return null;
+
+  if (PlanLimitsBody.$is("Off")(body)) {
+    return (
+      <p className={CARD_CAPTION} data-testid="plan-limits-off">
+        {off}. A harness still reports its limits as it runs.
+      </p>
+    );
+  }
 
   if (PlanLimitsBody.$is("Empty")(body)) {
     return (
@@ -215,8 +230,16 @@ const PlanLimits = ({
         </div>,
       ]}
       footer={
-        quietOpenCode
-          ? { status: null, action: <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> }
+        quietOpenCode || off !== null
+          ? {
+              status:
+                off === null ? null : (
+                  <span className={CARD_CAPTION} data-testid="plan-limits-off">
+                    {off}
+                  </span>
+                ),
+              action: quietOpenCode ? <span className={CARD_CAPTION}>{OPENCODE_ASIDE}</span> : null,
+            }
           : undefined
       }
     />
@@ -233,9 +256,12 @@ const codexBarErrorText = (error: CodexBarError, host: string) =>
 /** On unless the user turned it off; the Host keeps no value until then (ADR 0128). */
 const CodexBarCard = ({
   switches,
+  checksOff,
   onChange,
 }: {
   readonly switches: ReadonlyArray<CodexBarSwitch>;
+  /** Hosts whose plan limit checks are off: CodexBar isn't run there either way. */
+  readonly checksOff: ReadonlySet<string>;
   readonly onChange: (hostKey: string, enabled: boolean) => void;
 }) => {
   const labelOf = useHostLabels();
@@ -251,13 +277,17 @@ const CodexBarCard = ({
             title="Read limits from CodexBar"
             caption={
               s.error === null ? (
-                `Plan limits for every provider CodexBar tracks on ${labelOf(s.key).label}`
+                checksOff.has(s.key) ? (
+                  checksOffLine([labelOf(s.key).label])
+                ) : (
+                  `Plan limits for every provider CodexBar tracks on ${labelOf(s.key).label}`
+                )
               ) : (
                 <span role="alert">{codexBarErrorText(s.error, labelOf(s.key).label)}</span>
               )
             }
             checked={s.checked}
-            disabled={s.disabled}
+            disabled={s.disabled || checksOff.has(s.key)}
             onCheckedChange={(on) => onChange(s.key, on)}
           />
         ))}
@@ -289,6 +319,18 @@ export const UsagePage = () => {
 
   const several = data.hosts.length > 1;
   const labelOf = useHostLabels();
+  const appHosts = useApp((s) => s.hosts);
+
+  const tools = usePlanLimitTools(
+    useMemo(() => {
+      const shown = new Set(data.hosts.map((h) => h.key));
+
+      return appHosts.filter((h) => shown.has(h.key));
+    }, [appHosts, data.hosts])
+  );
+
+  const scopeTools = Object.entries(tools).filter(([key]) => scopeKeys.includes(key));
+  const checksOff = scopeTools.flatMap(([key, row]) => (toolsOn(row) ? [] : [key]));
 
   const limitHosts = scope.limitHosts.map((h) => ({ ...h, label: labelOf(h.key).label }));
 
@@ -317,9 +359,12 @@ export const UsagePage = () => {
           <PlanLimits
             rows={limitRows(limitHosts, now, running)}
             harnesses={summary.harnesses}
+            off={checksOffLine(checksOff.map((key) => labelOf(key).label))}
             heard={scopeKeys.some((key) => data.heard[key] === true)}
           />
+          <PlanLimitToolsCard rows={scopeTools} />
           <CodexBarCard
+            checksOff={new Set(checksOff)}
             switches={data.codexbar.filter((s) => chosen === null || s.key === chosen)}
             onChange={data.setCodexbar}
           />

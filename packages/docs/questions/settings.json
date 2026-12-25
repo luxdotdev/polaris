@@ -63,7 +63,7 @@
     ]
   },
   "agents-settings": {
-    "hash": "b2c22bcb428abf1d",
+    "hash": "ba977e39b3bc6676",
     "questions": [
       "set the default model for claude code",
       "how much have i spent on tokens",
@@ -71,6 +71,18 @@
       "does polaris read my api keys",
       "configure workers for multi agent runs",
       "token usage cost estimate"
+    ]
+  },
+  "plan-limits": {
+    "hash": "dedb29356f941ba1",
+    "questions": [
+      "how much of my weekly quota is left",
+      "why does agy keep running in the background",
+      "stop polaris from running codexbar",
+      "disable quota polling on a server",
+      "where do the 5-hour window numbers come from",
+      "my remaining quota disappeared from the usage page",
+      "can an agent turn quota checks back on"
     ]
   },
   "machines-settings": {

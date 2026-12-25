@@ -4,7 +4,8 @@
  * limits past their window), `usage-one` (one token), `usage-empty`, `usage-none` (no Host reports
  * Usage), `usage-hosts` (two Hosts report Usage), `usage-sources` (six providers through
  * CodexBar on one Host, none on the other, two Claude and two Codex accounts, Claude Ultra with
- * no 5-hour window), `appearance`, and Product telemetry: `telemetry` (sending, DO_NOT_TRACK,
+ * no 5-hour window), `usage-checks` (Plan Limits, checks on; a second Host too old for the switch),
+ * `usage-checks-off` (checks off on the one Host, nothing to show), `appearance`, and Product telemetry: `telemetry` (sending, DO_NOT_TRACK,
  * offline), `telemetry-new` (held, no report yet), `telemetry-error` (the Daemon's RPCs aren't
  * implemented) and `telemetry-notice` (Paper T2); and `constellations` (two Hosts with different
  * worker defaults, a third offline); and `daybreak-reviewer` and `daybreak-replies` (one of two
@@ -50,6 +51,8 @@ const USAGE = new Map<string, UsageQueryView | null>([
   ["usage-heavy", HEAVY],
   ["usage-hosts", HEAVY],
   ["usage-sources", WITH_CODEXBAR],
+  ["usage-checks", HEAVY],
+  ["usage-checks-off", WITH_CODEXBAR],
   ["usage-one", ONE],
   ["usage-empty", EMPTY],
   ["usage-none", null],
@@ -100,6 +103,11 @@ const bridge = (usage: UsageQueryView | null, limits: Limits, scene: string): Po
       return Promise.resolve(telemetry as never);
     }
 
+    if (method === "usage.planLimitTools") {
+      // SAFETY: this method's output is a boolean.
+      return Promise.resolve({ ok: true, value: scene !== "usage-checks-off" } as never);
+    }
+
     const value = daybreakAnswer(scene, method, hostKey) ?? answer(usage, method, hostKey);
     const unset = value !== null && "unset" in value;
 
@@ -130,6 +138,10 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   const hosts: ReadonlyArray<HostView> = Match.value(scene).pipe(
     Match.when("usage-none", () => [{ ...base, status: { ...base.status, capabilities: [] } }]),
     Match.when("usage-hosts", () => [base, host(1)]),
+    Match.when("usage-checks", () => [
+      base,
+      { ...host(1), status: { ...host(1).status, capabilities: ["usage" as const] } },
+    ]),
     Match.when("constellations", () => [
       base,
       host(1),
@@ -171,7 +183,7 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   );
 
   const limits: Limits = Match.value(scene).pipe(
-    Match.whenOr("usage-heavy", "usage-hosts", () => "heavy" as const),
+    Match.whenOr("usage-heavy", "usage-hosts", "usage-checks", () => "heavy" as const),
     Match.when("usage-sources", () => "sources" as const),
     Match.orElse(() => null)
   );

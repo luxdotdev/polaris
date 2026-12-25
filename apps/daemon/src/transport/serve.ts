@@ -1,5 +1,5 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
-import { codexBarSettings } from "../usage/sources/settings.ts";
+import { limitSourceSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
 import { TelemetryRpcHandlers } from "../rpc/telemetry.ts";
 import { DaemonTelemetryLive } from "../telemetry/send/index.ts";
@@ -41,6 +41,7 @@ import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
 import {
   type Capability,
   HARNESS_CATALOGUE,
+  PLAN_LIMIT_TOOLS_CAPABILITY,
   PRODUCT_TELEMETRY_CAPABILITY,
   SHARED_MEMORY_CAPABILITY,
 } from "@polaris/protocol";
@@ -147,7 +148,7 @@ const bench = process.env.POLARIS_BENCH_HARNESS === "1";
  * The Usage index and the Plan Limit sink the drivers report to, loaded on
  * first use; `usage.watch` seeds Codex's last Plan Limits from its rollout logs.
  */
-const usageSourceSettings = codexBarSettings();
+const usageSourceSettings = limitSourceSettings();
 
 const benchLimitPath = process.env.POLARIS_BENCH_PLAN_LIMIT_PATH;
 
@@ -511,6 +512,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "usage.plan-limit-removals",
   "usage.plan-limit-window-removals",
   "usage.plan-evidence",
+  PLAN_LIMIT_TOOLS_CAPABILITY,
   "host.resources",
   "host.stats",
   "host-address",

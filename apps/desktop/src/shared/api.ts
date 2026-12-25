@@ -503,6 +503,8 @@ export interface RequestOutputs
   "usage.query": UsageQueryView;
   "usage.codexbar": boolean | null;
   "usage.setCodexbar": null;
+  "usage.planLimitTools": boolean;
+  "usage.setPlanLimitTools": null;
   "terminal.open": { readonly terminalId: TerminalId; readonly shellIntegrationNonce?: string };
   "terminal.input": null;
   "terminal.resize": null;

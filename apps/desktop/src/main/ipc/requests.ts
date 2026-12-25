@@ -67,6 +67,7 @@ import type { ClientTelemetry } from "../telemetry/index.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
 import { schedulesHandlers } from "./schedules.ts";
 import { exposureHandlers } from "./exposure.ts";
+import { usageHandlers } from "./usage.ts";
 import { voiceHandlers } from "./voice.ts";
 import { asideHandlers } from "./aside.ts";
 import { browserHandlers } from "../browser/ipc.ts";
@@ -76,7 +77,6 @@ import { secretHandlers } from "./secrets.ts";
 import { Machines } from "../machines/service.ts";
 import type { NeedsYouSummary } from "../../shared/needsYou.ts";
 import { appearanceOf, sessionPrefsOf, type Settings } from "../settings.ts";
-import { estimate } from "../estimate.ts";
 import type { Prices } from "../prices.ts";
 import { pricedStats } from "./constellationStats.ts";
 import type { SnapshotCache } from "../snapshotCache.ts";
@@ -620,26 +620,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
         )
       )
     ),
-  "usage.query": ({ hostKey, ...payload }) =>
-    onLive(hostKey, (s) => s.client["usage.query"](payload)).pipe(
-      Effect.flatMap((report) =>
-        Effect.promise(() => ctx.prices.table().catch(() => null)).pipe(
-          Effect.map((table) => ({
-            report,
-            estimates: table === null ? [] : estimate(report.buckets, table),
-            pricesFetchedAt: table?.fetchedAt ?? null,
-          }))
-        )
-      )
-    ),
-  "usage.codexbar": ({ hostKey }) =>
-    onLive(hostKey, (s) => s.client["settings.get"]({ key: "usage.codexbar", scope: "host" })).pipe(
-      Effect.map(({ value }) => (Schema.is(Schema.Boolean)(value) ? value : null))
-    ),
-  "usage.setCodexbar": ({ hostKey, enabled }) =>
-    onLive(hostKey, (s) =>
-      s.client["settings.set"]({ key: "usage.codexbar", scope: "host", value: enabled })
-    ).pipe(done),
+  ...usageHandlers(ctx.prices),
   "terminal.open": ({ hostKey, ...payload }) => onLive(hostKey, (s) => openTerminal(s, payload)),
   "terminal.input": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["terminal.input"](payload)).pipe(done),
