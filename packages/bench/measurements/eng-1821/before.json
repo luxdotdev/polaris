@@ -1,0 +1,2709 @@
+{
+  "env": {
+    "machine": "Mac14,13",
+    "machineSlug": "mac14-13-apple-m2-max-12c",
+    "cpu": "Apple M2 Max",
+    "cores": 12,
+    "memoryGiB": 32,
+    "os": "macOS 27.2.1 (Darwin 27.2.0)",
+    "arch": "arm64",
+    "bun": "1.4.4",
+    "gitSha": "ddc3f5caf320",
+    "gitDirty": false,
+    "daemon": "source",
+    "daemonBinary": null,
+    "transport": "socket",
+    "developerMode": "off",
+    "sampler": "darwin-libproc",
+    "date": "2026-12-25T07:39:54.792Z",
+    "backgroundCores": 4.6
+  },
+  "fixture": "3 Workspaces and 24 idle Agent Sessions per Host",
+  "samples": 10,
+  "cells": [
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 14.369416999999999,
+          "snapshotMs": 19.414416999999958,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 269.998209,
+            "dial": 270.08075,
+            "challenge": 271.559542,
+            "ready": 272.465584,
+            "presence": 272.509834,
+            "init": 273.453334,
+            "reply": 279.683792,
+            "hello": 282.928459,
+            "connected": 284.368959,
+            "snapshot": 289.413959
+          }
+        },
+        {
+          "connectedMs": 17.567041000000017,
+          "snapshotMs": 24.022041,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 292.254167,
+            "dial": 292.497834,
+            "challenge": 294.791,
+            "ready": 296.954542,
+            "presence": 297.088709,
+            "init": 298.638917,
+            "reply": 301.403584,
+            "hello": 305.384417,
+            "connected": 309.82175,
+            "snapshot": 316.27675
+          }
+        },
+        {
+          "connectedMs": 15.877374999999972,
+          "snapshotMs": 22.942624999999964,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 318.645292,
+            "dial": 318.811667,
+            "challenge": 322.438,
+            "ready": 323.936084,
+            "presence": 323.989125,
+            "init": 324.975667,
+            "reply": 328.276709,
+            "hello": 331.085167,
+            "connected": 334.523125,
+            "snapshot": 341.588375
+          }
+        },
+        {
+          "connectedMs": 13.979249999999979,
+          "snapshotMs": 21.76795800000002,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 343.244459,
+            "dial": 343.319334,
+            "challenge": 344.544667,
+            "ready": 345.423875,
+            "presence": 345.522167,
+            "init": 346.5175,
+            "reply": 351.221834,
+            "hello": 353.325,
+            "connected": 357.223917,
+            "snapshot": 365.012625
+          }
+        },
+        {
+          "connectedMs": 27.713791999999955,
+          "snapshotMs": 34.315499999999986,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 371.139917,
+            "dial": 371.260375,
+            "challenge": 373.310959,
+            "ready": 374.132875,
+            "presence": 374.186375,
+            "init": 375.1385,
+            "reply": 391.834125,
+            "hello": 394.938667,
+            "connected": 398.853959,
+            "snapshot": 405.455667
+          }
+        },
+        {
+          "connectedMs": 11.212749999999971,
+          "snapshotMs": 15.96183400000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 407.903,
+            "dial": 407.980417,
+            "challenge": 409.077084,
+            "ready": 410.110709,
+            "presence": 410.208917,
+            "init": 411.077334,
+            "reply": 413.729459,
+            "hello": 415.923084,
+            "connected": 419.116,
+            "snapshot": 423.865084
+          }
+        },
+        {
+          "connectedMs": 13.769415999999978,
+          "snapshotMs": 17.404583000000002,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 425.827167,
+            "dial": 425.897292,
+            "challenge": 428.008125,
+            "ready": 428.812,
+            "presence": 429.044584,
+            "init": 430.825584,
+            "reply": 435.082917,
+            "hello": 437.953417,
+            "connected": 439.59675,
+            "snapshot": 443.231917
+          }
+        },
+        {
+          "connectedMs": 11.250291000000004,
+          "snapshotMs": 16.571582999999976,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 444.444167,
+            "dial": 444.607625,
+            "challenge": 446.675625,
+            "ready": 447.429959,
+            "presence": 447.496334,
+            "init": 448.704125,
+            "reply": 451.529584,
+            "hello": 453.645375,
+            "connected": 455.694875,
+            "snapshot": 461.016167
+          }
+        },
+        {
+          "connectedMs": 10.42558299999996,
+          "snapshotMs": 14.878041999999994,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 462.912542,
+            "dial": 462.994334,
+            "challenge": 465.160625,
+            "ready": 466.073084,
+            "presence": 466.111834,
+            "init": 467.009375,
+            "reply": 469.554584,
+            "hello": 471.841959,
+            "connected": 473.338375,
+            "snapshot": 477.790834
+          }
+        },
+        {
+          "connectedMs": 8.891917000000035,
+          "snapshotMs": 12.427084000000036,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 479.87775,
+            "dial": 479.968625,
+            "challenge": 481.250917,
+            "ready": 481.749959,
+            "presence": 481.772542,
+            "init": 482.529,
+            "reply": 485.421167,
+            "hello": 487.326417,
+            "connected": 488.769917,
+            "snapshot": 492.305084
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 0.20979200000147102,
+          "snapshotMs": 4.643834000002244,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0044999999954598024,
+          "snapshotMs": 3.7333329999964917,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004875000013271347,
+          "snapshotMs": 3.304208000015933,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0043329999898560345,
+          "snapshotMs": 3.5775829999765847,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0040000000153668225,
+          "snapshotMs": 3.3044579999987036,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004958000034093857,
+          "snapshotMs": 3.6124159999890253,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0035829999833367765,
+          "snapshotMs": 3.0570829999633133,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0038339999737218022,
+          "snapshotMs": 5.607666999974754,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0039160000160336494,
+          "snapshotMs": 3.2175000000279397,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.003333000000566244,
+          "snapshotMs": 4.057042000000365,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 12.212625000043772,
+          "snapshotMs": 16.03087499999674,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.387332999962382,
+          "snapshotMs": 11.328832999919541,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.440500000026077,
+          "snapshotMs": 11.358250000048429,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.623917000135407,
+          "snapshotMs": 11.737458999967203,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005667000077664852,
+          "snapshotMs": 3.374917000066489,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 8.750291999895126,
+          "snapshotMs": 12.250042000086978,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005541000049561262,
+          "snapshotMs": 3.0730830002576113,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005874999798834324,
+          "snapshotMs": 2.972457999829203,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0071659996174275875,
+          "snapshotMs": 3.268874999601394,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0063749998807907104,
+          "snapshotMs": 3.021790999919176,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 8263.548168000008,
+          "snapshotMs": 8267.177710000004,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.831333999988,
+          "snapshotMs": 8265.142167999991,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8260.96408200002,
+          "snapshotMs": 8264.543166000047,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.961292999971,
+          "snapshotMs": 8265.472209999978,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.073916999914,
+          "snapshotMs": 8263.82124999992,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.749750999967,
+          "snapshotMs": 8265.115500999964,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.14504100004,
+          "snapshotMs": 8264.260083000001,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.367249999952,
+          "snapshotMs": 8264.17383299995,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8260.736207999988,
+          "snapshotMs": 8263.534166999976,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8261.219498999999,
+          "snapshotMs": 8264.77737399994,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 3262.7823749999516,
+          "snapshotMs": 3266.2116249999963,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3262.0037920001196,
+          "snapshotMs": 3265.5505000001285,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3260.521792000043,
+          "snapshotMs": 3263.9898340001237,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3260.379292000085,
+          "snapshotMs": 3263.173458999954,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3261.9500000001863,
+          "snapshotMs": 3266.3134170002304,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3260.364041000139,
+          "snapshotMs": 3265.966000000015,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3260.832832999993,
+          "snapshotMs": 3264.038166000042,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3260.2504170001484,
+          "snapshotMs": 3263.101292000152,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3260.97487499984,
+          "snapshotMs": 3264.738749999553,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3259.759374999441,
+          "snapshotMs": 3262.458791999612,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 424.799417000002,
+          "snapshotMs": 428.3243339999972,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 554.3204159999877,
+          "snapshotMs": 559.1775409999827,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 512.7952919999952,
+          "snapshotMs": 515.8017499999842,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 539.4639580000076,
+          "snapshotMs": 542.1462910000118,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 428.3653340000019,
+          "snapshotMs": 432.29904199999874,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 441.30000000004657,
+          "snapshotMs": 444.2712080000201,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 582.7950419999543,
+          "snapshotMs": 585.5418749999371,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 484.77962400001707,
+          "snapshotMs": 487.44391600001836,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 413.3751260000281,
+          "snapshotMs": 416.47608400002355,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 581.2222499999916,
+          "snapshotMs": 584.0666670000064,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55187/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 423.5640419999836,
+          "snapshotMs": 426.6829999999609,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 555.1511669999454,
+          "snapshotMs": 558.2850420000032,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 512.2168750000419,
+          "snapshotMs": 515.8697079999838,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 540.5187929999083,
+          "snapshotMs": 543.9269589998294,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 430.232582999859,
+          "snapshotMs": 433.49600000004284,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 444.2360410001129,
+          "snapshotMs": 447.6700000001583,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 585.2139579998329,
+          "snapshotMs": 588.5585829997435,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 484.5023330003023,
+          "snapshotMs": 487.18862499995157,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 414.4512920002453,
+          "snapshotMs": 417.0248340005055,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 581.0765829999,
+          "snapshotMs": 583.658042000141,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55204/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 1,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 600014.969792,
+          "snapshotMs": 600018.4997080001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600010.4733760003,
+          "snapshotMs": 600013.4418340004,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600010.7368320003,
+          "snapshotMs": 600013.4772070004,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600010.725083001,
+          "snapshotMs": 600013.5007500015,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600009.1164170001,
+          "snapshotMs": 600012.0345840007,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600009.948458001,
+          "snapshotMs": 600013.2684580013,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600009.3309170008,
+          "snapshotMs": 600012.195917001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600009.232458001,
+          "snapshotMs": 600011.8609580006,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600009.0482080001,
+          "snapshotMs": 600011.8532490004,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600009.2740829997,
+          "snapshotMs": 600011.8657499999,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55238/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 19.024958999999967,
+          "snapshotMs": 24.737124999999992,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.385500000000036,
+          "snapshotMs": 21.871834000000035,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.19583300000005,
+          "snapshotMs": 21.076250000000016,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 18.981208000000038,
+          "snapshotMs": 23.98916600000001,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.506542000000024,
+          "snapshotMs": 19.905542000000025,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 17.196790999999962,
+          "snapshotMs": 22.013457999999957,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.041500000000042,
+          "snapshotMs": 23.634083000000032,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.453249999999969,
+          "snapshotMs": 19.045209,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.529291,
+          "snapshotMs": 19.829458000000045,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.79525000000001,
+          "snapshotMs": 20.00991700000003,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 0.7762910000019474,
+          "snapshotMs": 9.779041000001598,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.6148339999926975,
+          "snapshotMs": 8.213334000000032,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.38362499998766,
+          "snapshotMs": 8.749040999973658,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.43358299997635186,
+          "snapshotMs": 7.184374999982538,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.3230000000039581,
+          "snapshotMs": 6.609124999988126,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.35433399997418746,
+          "snapshotMs": 6.158374999999069,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.3148749999818392,
+          "snapshotMs": 5.900415999989491,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.41370800003642216,
+          "snapshotMs": 7.501583000004757,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.3887090000207536,
+          "snapshotMs": 5.668166999996174,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.27808400004869327,
+          "snapshotMs": 5.381500000017695,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 19.20400000002701,
+          "snapshotMs": 24.6553750000312,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 19.48795799992513,
+          "snapshotMs": 25.442500000004657,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 19.658625000040047,
+          "snapshotMs": 27.93737499997951,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.811291999882087,
+          "snapshotMs": 21.19108400004916,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.586832999950275,
+          "snapshotMs": 18.72775000007823,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 14.111458000028506,
+          "snapshotMs": 18.121166000142694,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 16.11566699994728,
+          "snapshotMs": 20.69170799991116,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 13.702874999959022,
+          "snapshotMs": 17.595832999795675,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 13.98229099996388,
+          "snapshotMs": 20.466291000135243,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 13.714416000060737,
+          "snapshotMs": 20.631999999750406,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 8274.430832999999,
+          "snapshotMs": 8280.611707999997,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8271.004,
+          "snapshotMs": 8275.259250000003,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8268.75700099999,
+          "snapshotMs": 8274.635291999992,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8269.937793000048,
+          "snapshotMs": 8275.788168000028,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8274.111582999933,
+          "snapshotMs": 8279.134499999927,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8269.266167000053,
+          "snapshotMs": 8273.427959000051,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8268.456375000009,
+          "snapshotMs": 8273.261583000014,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8267.666750999982,
+          "snapshotMs": 8272.704501,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8271.546166000015,
+          "snapshotMs": 8275.764873999986,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8266.304165999987,
+          "snapshotMs": 8269.926707000006,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 3271.540541000024,
+          "snapshotMs": 3277.690833000059,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3269.8473750001285,
+          "snapshotMs": 3274.7968340001535,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3268.0235000001267,
+          "snapshotMs": 3273.2887500001816,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3270.8170829999726,
+          "snapshotMs": 3274.48987499997,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3267.640625,
+          "snapshotMs": 3272.9128330000676,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3268.838456999976,
+          "snapshotMs": 3273.2274990000296,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3266.171290999744,
+          "snapshotMs": 3271.5719999996945,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3268.018835000228,
+          "snapshotMs": 3273.7608759999275,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3266.376416000072,
+          "snapshotMs": 3270.5446239998564,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3267.223834000062,
+          "snapshotMs": 3271.626833999995,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 618.2365409999984,
+          "snapshotMs": 622.5975409999955,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 474.81366600000183,
+          "snapshotMs": 478.5866249999963,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 599.5836250000284,
+          "snapshotMs": 602.1365830000432,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 559.1875010000076,
+          "snapshotMs": 561.7594169999938,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 529.0172500000044,
+          "snapshotMs": 531.4772919999959,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 540.0893750000396,
+          "snapshotMs": 542.4010420000413,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 601.6726249999483,
+          "snapshotMs": 607.9115409999504,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 508.9770420000423,
+          "snapshotMs": 511.4590830000234,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 603.7343329999712,
+          "snapshotMs": 606.0373329999857,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 537.6537499999977,
+          "snapshotMs": 541.188124999986,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55456/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 618.3132510000141,
+          "snapshotMs": 622.1797919999808,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 475.01337599998806,
+          "snapshotMs": 477.839583999943,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 599.5530840000138,
+          "snapshotMs": 602.856458999915,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 559.6430000001565,
+          "snapshotMs": 562.4096250000875,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 528.9547500000335,
+          "snapshotMs": 531.46308399993,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 540.5764169998001,
+          "snapshotMs": 543.262124999892,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600.8844989999197,
+          "snapshotMs": 603.4169160001911,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 509.236333000008,
+          "snapshotMs": 512.6211670003831,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 605.1629170002416,
+          "snapshotMs": 608.3677500002086,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 536.9012909997255,
+          "snapshotMs": 539.5317909996957,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55492/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 4,
+      "rttMs": 0,
+      "samples": [
+        {
+          "connectedMs": 600018.2462500001,
+          "snapshotMs": 600026.894666,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600018.113626,
+          "snapshotMs": 600023.2429590002,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600017.1160000004,
+          "snapshotMs": 600021.7263330007,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600024.3065830003,
+          "snapshotMs": 600028.9597920002,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600015.3320000004,
+          "snapshotMs": 600019.32075,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600021.4760830011,
+          "snapshotMs": 600026.9290830009,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600017.9452500008,
+          "snapshotMs": 600022.5638749991,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600015.1250829995,
+          "snapshotMs": 600019.1765000001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600031.0654580016,
+          "snapshotMs": 600037.4718750007,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600015.264415998,
+          "snapshotMs": 600019.5895409994,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55521/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 371.99679100000003,
+          "snapshotMs": 437.136166,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 1530.658292,
+            "dial": 1530.729417,
+            "challenge": 1710.894708,
+            "ready": 1772.236875,
+            "presence": 1772.295667,
+            "init": 1773.485833,
+            "reply": 1837.596333,
+            "hello": 1840.193458,
+            "connected": 1902.656208,
+            "snapshot": 1967.795583
+          }
+        },
+        {
+          "connectedMs": 372.0438329999997,
+          "snapshotMs": 437.23370799999975,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 1969.414958,
+            "dial": 1969.4865,
+            "challenge": 2150.087042,
+            "ready": 2211.168042,
+            "presence": 2211.259,
+            "init": 2212.526792,
+            "reply": 2276.38775,
+            "hello": 2278.742667,
+            "connected": 2341.459,
+            "snapshot": 2406.648875
+          }
+        },
+        {
+          "connectedMs": 371.23612500000036,
+          "snapshotMs": 436.281375,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 2408.226708,
+            "dial": 2408.294583,
+            "challenge": 2588.860208,
+            "ready": 2650.314417,
+            "presence": 2650.365583,
+            "init": 2651.308,
+            "reply": 2714.831708,
+            "hello": 2717.06125,
+            "connected": 2779.463,
+            "snapshot": 2844.50825
+          }
+        },
+        {
+          "connectedMs": 370.30933400000004,
+          "snapshotMs": 435.3224170000003,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 2846.042208,
+            "dial": 2846.106625,
+            "challenge": 3026.385333,
+            "ready": 3087.382083,
+            "presence": 3087.439958,
+            "init": 3088.388375,
+            "reply": 3151.72125,
+            "hello": 3154.118375,
+            "connected": 3216.351667,
+            "snapshot": 3281.36475
+          }
+        },
+        {
+          "connectedMs": 370.55224999999973,
+          "snapshotMs": 435.1893329999998,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 3282.872958,
+            "dial": 3282.938625,
+            "challenge": 3463.376167,
+            "ready": 3524.439333,
+            "presence": 3524.493958,
+            "init": 3525.402875,
+            "reply": 3588.610792,
+            "hello": 3590.853292,
+            "connected": 3653.425417,
+            "snapshot": 3718.0625
+          }
+        },
+        {
+          "connectedMs": 370.52145800000017,
+          "snapshotMs": 433.6902909999999,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 3719.589875,
+            "dial": 3719.669292,
+            "challenge": 3900.199083,
+            "ready": 3961.226583,
+            "presence": 3961.276042,
+            "init": 3962.218708,
+            "reply": 4025.276042,
+            "hello": 4027.551917,
+            "connected": 4090.1115,
+            "snapshot": 4153.280333
+          }
+        },
+        {
+          "connectedMs": 389.10091700000066,
+          "snapshotMs": 467.0816250000007,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 4154.768417,
+            "dial": 4154.84525,
+            "challenge": 4335.217042,
+            "ready": 4396.530292,
+            "presence": 4396.603958,
+            "init": 4398.437625,
+            "reply": 4464.476167,
+            "hello": 4468.572917,
+            "connected": 4543.869542,
+            "snapshot": 4621.85025
+          }
+        },
+        {
+          "connectedMs": 371.8849170000003,
+          "snapshotMs": 436.1324169999998,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 4624.063625,
+            "dial": 4624.331417,
+            "challenge": 4806.377375,
+            "ready": 4867.420542,
+            "presence": 4867.476333,
+            "init": 4868.378542,
+            "reply": 4931.635792,
+            "hello": 4933.688583,
+            "connected": 4995.949125,
+            "snapshot": 5060.196625
+          }
+        },
+        {
+          "connectedMs": 386.7674160000006,
+          "snapshotMs": 479.38904100000036,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 5061.701125,
+            "dial": 5061.778542,
+            "challenge": 5242.330292,
+            "ready": 5303.729875,
+            "presence": 5303.823958,
+            "init": 5305.897125,
+            "reply": 5373.254333,
+            "hello": 5380.844208,
+            "connected": 5448.468708,
+            "snapshot": 5541.090333
+          }
+        },
+        {
+          "connectedMs": 371.6497500000005,
+          "snapshotMs": 436.8528750000005,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": {
+            "start": 5543.557125,
+            "dial": 5543.917167,
+            "challenge": 5725.923333,
+            "ready": 5787.164708,
+            "presence": 5787.1995,
+            "init": 5788.023375,
+            "reply": 5851.187,
+            "hello": 5853.002333,
+            "connected": 5915.207542,
+            "snapshot": 5980.410667
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 0.2419590000063181,
+          "snapshotMs": 67.33791700000438,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.007083999997121282,
+          "snapshotMs": 66.17070899999817,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.006750000000465661,
+          "snapshotMs": 65.20166600000812,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004583000001730397,
+          "snapshotMs": 64.11837500002002,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.005208999995375052,
+          "snapshotMs": 66.4907499999972,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004958999983500689,
+          "snapshotMs": 64.17475000000559,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.004875000042375177,
+          "snapshotMs": 64.17970800003968,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0047919999924488366,
+          "snapshotMs": 64.10941699997056,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0050829999963752925,
+          "snapshotMs": 64.24087499995949,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.0040419999859295785,
+          "snapshotMs": 63.8988749999553,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 132.76262499997392,
+          "snapshotMs": 197.275290999969,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 130.24920800002292,
+          "snapshotMs": 194.09225000010338,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 136.92674999998417,
+          "snapshotMs": 202.9089999999851,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 143.0172499998007,
+          "snapshotMs": 210.87891699979082,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 139.75512499990873,
+          "snapshotMs": 205.87720799981616,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 137.87879099999554,
+          "snapshotMs": 210.04662499995902,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 134.5950830001384,
+          "snapshotMs": 198.63862500013784,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 129.2569160000421,
+          "snapshotMs": 192.6148749999702,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 130.28837500000373,
+          "snapshotMs": 193.98574999999255,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 131.89749999996275,
+          "snapshotMs": 195.33479200024158,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 8383.997374999999,
+          "snapshotMs": 8448.086416999999,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8399.258541000003,
+          "snapshotMs": 8475.51950000001,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8388.657126000006,
+          "snapshotMs": 8453.629626000009,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8384.503750000003,
+          "snapshotMs": 8452.66070800001,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8379.604750000057,
+          "snapshotMs": 8444.323167000024,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8381.396374999953,
+          "snapshotMs": 8446.00995799998,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8383.265666000021,
+          "snapshotMs": 8447.502999000018,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8385.208167000033,
+          "snapshotMs": 8451.320792000042,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8390.319500000041,
+          "snapshotMs": 8461.439667000028,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8400.507541000028,
+          "snapshotMs": 8476.832957000006,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 3404.528333000024,
+          "snapshotMs": 3478.074958000041,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3389.298542000004,
+          "snapshotMs": 3453.9025830000173,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3385.0408750000643,
+          "snapshotMs": 3452.908792000031,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3379.849750000052,
+          "snapshotMs": 3444.7881670000497,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3381.0436259999406,
+          "snapshotMs": 3446.2875419999473,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3381.9756249999627,
+          "snapshotMs": 3446.550833000103,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3384.515833000187,
+          "snapshotMs": 3448.24574900046,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3388.9407489998266,
+          "snapshotMs": 3459.231582999695,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3396.0273329997435,
+          "snapshotMs": 3470.950375000015,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3379.2347920001484,
+          "snapshotMs": 3442.9798340001144,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 572.5863329999993,
+          "snapshotMs": 640.0889580000003,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 688.169956999991,
+          "snapshotMs": 758.2781659999891,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 634.4940829999978,
+          "snapshotMs": 698.1836670000048,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 661.5570410000219,
+          "snapshotMs": 725.0229580000159,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 552.3228330000129,
+          "snapshotMs": 619.0504160000128,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 583.1515829999698,
+          "snapshotMs": 646.5002919999533,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 718.1261669999803,
+          "snapshotMs": 790.115541999985,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 618.6407909999834,
+          "snapshotMs": 688.0690829999512,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 536.0912920000264,
+          "snapshotMs": 599.3310829999973,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 708.790748999978,
+          "snapshotMs": 775.050206999993,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55731/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 547.9985420000157,
+          "snapshotMs": 614.984375,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 681.2558330000611,
+          "snapshotMs": 751.5421660001157,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 633.3937499999302,
+          "snapshotMs": 696.9002079998609,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 666.4906249998603,
+          "snapshotMs": 731.2322919997387,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 549.732624999946,
+          "snapshotMs": 613.6686670000199,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 572.827667000005,
+          "snapshotMs": 638.2190839999821,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 709.2969579999335,
+          "snapshotMs": 772.970958000049,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 612.0867499993183,
+          "snapshotMs": 675.4682499994524,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 537.631418000441,
+          "snapshotMs": 603.6260840003379,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 705.4784989994951,
+          "snapshotMs": 768.6833329997025,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55792/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 1,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 600137.6012919999,
+          "snapshotMs": 600202.0387919999,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600133.9994590003,
+          "snapshotMs": 600201.3214170001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600136.1192920003,
+          "snapshotMs": 600210.9829589995,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600140.216000001,
+          "snapshotMs": 600207.4590000007,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600132.6305000018,
+          "snapshotMs": 600198.6222500019,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600143.1253750008,
+          "snapshotMs": 600214.8317910023,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600132.9374579992,
+          "snapshotMs": 600196.8091669995,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600135.3668750022,
+          "snapshotMs": 600201.7522920016,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600131.9087920003,
+          "snapshotMs": 600195.5671670008,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600145.0044580027,
+          "snapshotMs": 600210.771958001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:55853/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Cold start, keys loaded",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 419.89533400000005,
+          "snapshotMs": 490.56879200000003,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.17824999999993,
+          "snapshotMs": 451.2545,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.08908299999985,
+          "snapshotMs": 446.16216600000007,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 379.39145800000006,
+          "snapshotMs": 445.25525000000016,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 378.3521249999999,
+          "snapshotMs": 442.7953339999999,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 378.40945899999997,
+          "snapshotMs": 444.7652919999996,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 392.62787500000013,
+          "snapshotMs": 463.490041,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 388.9992920000004,
+          "snapshotMs": 465.1250420000006,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 376.34249999999975,
+          "snapshotMs": 442.9178330000004,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 415.9666670000006,
+          "snapshotMs": 496.0373750000008,
+          "shown": ["reconnecting", "connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 0.6540839999943273,
+          "snapshotMs": 67.94374999999854,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.7589169999992009,
+          "snapshotMs": 69.16204199999629,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4998329999798443,
+          "snapshotMs": 69.19349999999395,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.288875000027474,
+          "snapshotMs": 83.94183400002657,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.32766699997591786,
+          "snapshotMs": 66.58183300000383,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.4535840000025928,
+          "snapshotMs": 75.50079199997708,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.2661669999943115,
+          "snapshotMs": 80.82962500001304,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 1.4089169999933802,
+          "snapshotMs": 81.81891699996777,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.4345420000026934,
+          "snapshotMs": 67.01804200001061,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        },
+        {
+          "connectedMs": 0.6521669999929145,
+          "snapshotMs": 77.04512500000419,
+          "shown": ["connected"],
+          "losses": [],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, healthy socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 146.39287499996135,
+          "snapshotMs": 213.06749999994645,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 159.97999999998137,
+          "snapshotMs": 236.82841700001154,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 158.81191699998453,
+          "snapshotMs": 229.9932919999119,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 141.9110830000136,
+          "snapshotMs": 206.8369159998838,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 139.12445799983107,
+          "snapshotMs": 204.7905829998199,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 145.1060000001453,
+          "snapshotMs": 213.61087500001304,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 145.0500000002794,
+          "snapshotMs": 211.92637500027195,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 137.466541999951,
+          "snapshotMs": 203.56770899984986,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 135.83774999994785,
+          "snapshotMs": 202.41295899963006,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 143.65024999994785,
+          "snapshotMs": 212.74887499958277,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 30 s",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 8401.900374999997,
+          "snapshotMs": 8471.213749999995,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8395.111665999997,
+          "snapshotMs": 8461.147415999993,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8401.694334000029,
+          "snapshotMs": 8466.725418000016,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8393.869749000005,
+          "snapshotMs": 8462.36704099999,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8407.803584000038,
+          "snapshotMs": 8474.599501000019,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8389.851000000024,
+          "snapshotMs": 8456.921250000014,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8411.633041999943,
+          "snapshotMs": 8479.674624999985,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8400.153373999987,
+          "snapshotMs": 8465.366874,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8391.039416000014,
+          "snapshotMs": 8456.114081999986,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 8392.376665999996,
+          "snapshotMs": 8466.182708000066,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the host stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, silently dead socket, away 5 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 3402.8597080000327,
+          "snapshotMs": 3469.8979999999865,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3398.830249999999,
+          "snapshotMs": 3465.8308330000145,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3394.9861659999005,
+          "snapshotMs": 3460.1079579999205,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3390.7573750002775,
+          "snapshotMs": 3458.494542000117,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3402.2377080000006,
+          "snapshotMs": 3468.032750000013,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3393.9207919999026,
+          "snapshotMs": 3459.3693750000093,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3388.3683750000782,
+          "snapshotMs": 3454.301582999993,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3392.340667000506,
+          "snapshotMs": 3461.0734590003267,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3388.9462089994922,
+          "snapshotMs": 3455.3946249997243,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        },
+        {
+          "connectedMs": 3404.5736250001937,
+          "snapshotMs": 3472.18200000003,
+          "shown": ["connected", "reconnecting"],
+          "losses": ["RpcClientDefect: the Daemon stopped answering"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 30 s",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 747.635626000003,
+          "snapshotMs": 815.536251000005,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 598.2586670000019,
+          "snapshotMs": 664.3240420000075,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 721.0804159999825,
+          "snapshotMs": 785.294790999993,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 683.9466249999823,
+          "snapshotMs": 748.3481249999604,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 655.1273339999898,
+          "snapshotMs": 721.026125000004,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 665.5615420000395,
+          "snapshotMs": 731.7537920000032,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 725.1122089999844,
+          "snapshotMs": 796.0969169999589,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 637.9297909999732,
+          "snapshotMs": 705.72866600001,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 733.4532499999623,
+          "snapshotMs": 801.7191250000033,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 668.3796670000302,
+          "snapshotMs": 735.5181250000023,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56036/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 5 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 747.7158339999733,
+          "snapshotMs": 818.029749999987,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 595.405541999964,
+          "snapshotMs": 658.9762499999488,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 724.8480419999687,
+          "snapshotMs": 790.0018749999581,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 680.6032090000808,
+          "snapshotMs": 743.9917500000447,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 652.5388330002315,
+          "snapshotMs": 716.5197080001235,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 665.1032080000732,
+          "snapshotMs": 730.3120000001509,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 736.1989159998484,
+          "snapshotMs": 806.111957999412,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 645.5089589999989,
+          "snapshotMs": 715.8785419999622,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 732.8092489996925,
+          "snapshotMs": 800.175540999975,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 667.2631250005215,
+          "snapshotMs": 732.9065000005066,
+          "shown": ["reconnecting", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56071/v1"],
+          "marks": null
+        }
+      ]
+    },
+    {
+      "scenario": "Resume, attempts failing, away 20 min",
+      "hosts": 4,
+      "rttMs": 60,
+      "samples": [
+        {
+          "connectedMs": 600149.9947500001,
+          "snapshotMs": 600219.056208,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600159.434541,
+          "snapshotMs": 600229.9522079998,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600159.1567499992,
+          "snapshotMs": 600234.0591249987,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600151.5356670003,
+          "snapshotMs": 600218.6535419999,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600158.4011250008,
+          "snapshotMs": 600229.849417001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600153.7677079998,
+          "snapshotMs": 600232.1831250004,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600186.1653760001,
+          "snapshotMs": 600255.3612930011,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600182.3821250014,
+          "snapshotMs": 600248.474208001,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600165.9103750009,
+          "snapshotMs": 600253.3754160013,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        },
+        {
+          "connectedMs": 600173.6173739955,
+          "snapshotMs": 600254.3790829964,
+          "shown": ["reconnecting", "offline", "connected"],
+          "losses": ["could not reach the relay at ws://127.0.0.1:56143/v1"],
+          "marks": null
+        }
+      ]
+    }
+  ]
+}
