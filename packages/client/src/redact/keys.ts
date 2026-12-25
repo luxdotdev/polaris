@@ -150,7 +150,7 @@ const newerTokens = [
   String.raw`1//(?<![./-]1//)[A-Za-z0-9_-]{40,509}(?!/)`,
   "ntn_[A-Za-z0-9_-]{32,}",
   String.raw`r8_(?=[\w-]{0,36}\d)[\w-]{37}`,
-  "shp(?:at|pa)_[a-f0-9]{32}",
+  "shp(?:at|ca|pa|ss)_[a-f0-9]{32}",
   "sbp_[a-f0-9]{40}",
   "ops_eyJ[A-Za-z0-9_-]{100,}",
   "pplx-[A-Za-z0-9]{40,}",

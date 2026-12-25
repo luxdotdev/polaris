@@ -25,6 +25,8 @@ import {
   isUserinfo,
   login,
   loginCredential,
+  named,
+  namedCredential,
   netrcCredential,
   oracle,
   oracleCredential,
@@ -99,6 +101,7 @@ const tokenSource = (keySource: string): string =>
     // Any case here, and any character before it: `keyId` tells the two apart.
     "(?<keyid>(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9]))",
     `(?<vendor>${vendorToken.source})`,
+    named.source,
     "(?<end>$)",
   ].join("|");
 
@@ -133,6 +136,7 @@ export const tokensWith = (keySource: string) => {
     spaced: at("spaced"),
     keyid: at("keyid"),
     vendor: at("vendor"),
+    named: at("named"),
     end: at("end"),
   };
 };
@@ -188,6 +192,17 @@ const formRange = ({ text, match, offset }: Found, tokens: Tokens) => {
     return range;
   }
 
+  const label = match[tokens.named];
+
+  if (label !== undefined) {
+    const range = namedCredential(text, label, offset);
+
+    // The next part of `my-token` may still start a rule.
+    if (range === undefined) tokens.pattern.lastIndex = match.index + 1;
+
+    return range;
+  }
+
   if (match[tokens.auth] !== undefined) return redisAuthCredential(text, match.index, offset);
 
   const isToken =
@@ -220,7 +235,7 @@ const keyRange = (found: Found, tokens: Tokens, label: string): Range | undefine
 const commandRange = (found: Found, tokens: Tokens): Range | undefined => {
   const { text, match, offset } = found;
 
-  if (match[tokens.oracle] !== undefined) return oracleCredential(text, offset);
+  if (match[tokens.oracle] !== undefined) return oracleCredential(text, match.index, offset);
 
   if (match[tokens.netuse] !== undefined) return netUseCredential(text, offset);
 
