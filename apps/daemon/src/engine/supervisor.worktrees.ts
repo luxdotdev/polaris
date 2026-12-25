@@ -72,15 +72,16 @@ export const commandCodes = (rt: EngineRuntime["Service"]) => {
       isCheck(model, of)
         ? Effect.flatMap(loaded, ({ codes }) => codes.seen(model, of))
         : Effect.void,
-    /** Records the completed item with its code, and again when that comes late. */
+    /** Records `kept`, the completed item as the log keeps it, with its code; again when that is late. */
     complete: Effect.fnUntraced(function* <A>(
       model: ReadModel,
       of: RanItem,
+      kept: TurnItem,
       record: (item: TurnItem) => Effect.Effect<A, ServiceError>
     ) {
-      if (!isCheck(model, of)) return void (yield* record(of.item));
+      if (!isCheck(model, of)) return void (yield* record(kept));
       const { codes, recordLate } = yield* loaded;
-      const { item, late } = yield* codes.completed(model, of);
+      const { item, late } = yield* codes.completed(model, of, kept);
       yield* record(item);
 
       if (late !== null) yield* recordLate(rt, late, record);

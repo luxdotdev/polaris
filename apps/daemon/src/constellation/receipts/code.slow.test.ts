@@ -195,11 +195,9 @@ const ran = Effect.fnUntraced(function* ({
   yield* Effect.promise(last);
   during?.();
 
-  const { item: done } = yield* codes.completed(yield* store.model, {
-    sessionId,
-    turnId,
-    item: item("completed"),
-  });
+  const passed = item("completed");
+  const of = { sessionId, turnId, item: passed };
+  const { item: done } = yield* codes.completed(yield* store.model, of, passed);
 
   yield* commit(
     DomainEvent.cases.TurnItemCompleted.make({ sessionId, turnId, subagentId: null, item: done })

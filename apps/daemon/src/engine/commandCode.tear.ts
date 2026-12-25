@@ -54,7 +54,7 @@ const record = (run: Run, item: TurnItem) => {
 const complete = async (app: App, run: Run) => {
   const item = passedItem(app.cwd, { id: run.name, output: run.output });
   const asked = app.tree.asked;
-  const done = await Effect.runPromise(app.codes.completed(workerModel(app.cwd), of(item)));
+  const done = await Effect.runPromise(app.codes.completed(workerModel(app.cwd), of(item), item));
   record(run, done.item);
 
   if (done.late === null) return;

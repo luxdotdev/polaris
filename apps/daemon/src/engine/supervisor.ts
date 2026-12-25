@@ -539,15 +539,18 @@ const make = (
 
     const { turnId, subagentId = null } = event;
 
+    const kept = redact(patchBudgets.take(`${sessionId}:${turnId}`, located));
+
     const record = (completed: TurnItem) =>
       rt.recordFor(sessionId, (_record, current) => {
-        const kept = redact(patchBudgets.take(`${sessionId}:${turnId}`, completed));
-        const item = foldNavigatorReply(kept, current, sessionId, fromWatch);
+        // The directory it ran in was read since, so an item with one is redacted again.
+        const shown = completed === kept ? kept : redact(completed);
+        const item = foldNavigatorReply(shown, current, sessionId, fromWatch);
 
         return [DomainEvent.cases.TurnItemCompleted.make({ sessionId, turnId, item, subagentId })];
       });
 
-    yield* codes.complete(model, { sessionId, turnId, item: located }, record);
+    yield* codes.complete(model, { sessionId, turnId, item: located }, kept, record);
   });
 
   /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */

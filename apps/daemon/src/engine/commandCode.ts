@@ -143,8 +143,10 @@ const placeOf = async (model: ReadModel, of: Item, item: Command) => {
 const passed = (item: Command) =>
   item.status === "completed" && item.exitCode === 0 && item.processFinished !== false;
 
-const withCode = (item: Command, ranOn: RanOn | undefined): Command =>
-  ranOn === undefined ? item : TurnItem.cases.CommandExecution.make({ ...item, ranOn });
+const withCode = (item: TurnItem, ranOn: RanOn | undefined): TurnItem =>
+  ranOn === undefined || !TurnItem.guards.CommandExecution(item)
+    ? item
+    : TurnItem.cases.CommandExecution.make({ ...item, ranOn });
 
 interface Completed {
   readonly item: TurnItem;
@@ -154,8 +156,8 @@ interface Completed {
 export class CommandCodes {
   private readonly started = new Map<string, Started>();
   private readonly known = new Map<string, RanOn>();
-  /** Passes recorded without their tree, as they last completed. */
-  private readonly waiting = new Map<string, Command>();
+  /** Passes recorded without their tree, as they were last recorded. */
+  private readonly waiting = new Map<string, TurnItem>();
 
   constructor(
     private readonly snapshots: CommandSnapshots = commandSnapshots,
@@ -265,33 +267,34 @@ export class CommandCodes {
   }
 
   /**
-   * A command completed: `item` with the code it passed on, and `late` when that comes after the
-   * wait, for the item to complete again with; null once it isn't needed.
+   * A command completed: `kept` with the code it passed on, and `late` when that comes after the
+   * wait, for the item to complete again with; null once it isn't needed. `kept` is the item as the
+   * log keeps it, redacted before any wait: a secret may stop being live during one (ADR 0089).
    */
-  completed(model: ReadModel, of: Item): Effect.Effect<Completed> {
+  completed(model: ReadModel, of: Item, kept: TurnItem): Effect.Effect<Completed> {
     const { item } = of;
 
     if (!TurnItem.guards.CommandExecution(item) || item.origin === "user")
-      return Effect.succeed({ item, late: null });
+      return Effect.succeed({ item: kept, late: null });
     const key = this.key(of, item.id);
     const known = this.known.get(key);
 
-    if (known !== undefined) return Effect.succeed({ item: withCode(item, known), late: null });
+    if (known !== undefined) return Effect.succeed({ item: withCode(kept, known), late: null });
 
-    if (!ranForConstellation(model, of)) return Effect.succeed({ item, late: null });
+    if (!ranForConstellation(model, of)) return Effect.succeed({ item: kept, late: null });
 
     if (!passed(item)) {
       if (item.processFinished === false) this.launched(of, item);
       else this.take(of, item);
 
-      return Effect.succeed({ item, late: null });
+      return Effect.succeed({ item: kept, late: null });
     }
 
     // Completing again while its tree is still read: `late` records this newer item.
     if (this.waiting.has(key)) {
-      this.waiting.set(key, item);
+      this.waiting.set(key, kept);
 
-      return Effect.succeed({ item, late: null });
+      return Effect.succeed({ item: kept, late: null });
     }
 
     return Effect.promise(async () => {
@@ -307,8 +310,8 @@ export class CommandCodes {
 
       const first = await within(settled, this.waitMs, "late" as const);
 
-      if (first !== "late") return { item: withCode(item, first), late: null };
-      keep(this.waiting, key, item);
+      if (first !== "late") return { item: withCode(kept, first), late: null };
+      keep(this.waiting, key, kept);
 
       const newest = (ranOn: RanOn | undefined) => {
         const latest = this.waiting.get(key);
@@ -319,7 +322,7 @@ export class CommandCodes {
 
       const late = settled.then(newest);
 
-      return { item, late: Effect.promise(() => late) };
+      return { item: kept, late: Effect.promise(() => late) };
     });
   }
 }

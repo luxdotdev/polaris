@@ -42,7 +42,8 @@ const codesOf = (waitMs = 60_000, model = workerModel(cwd)) => {
 
   return {
     seen: (item: TurnItem) => Effect.runPromise(codes.seen(model, of(item))),
-    completed: (item: TurnItem) => Effect.runPromise(codes.completed(model, of(item))),
+    completed: (item: TurnItem, kept = item) =>
+      Effect.runPromise(codes.completed(model, of(item), kept)),
   };
 };
 
@@ -95,6 +96,21 @@ test("a tree that comes after the wait completes the newest item again", async (
   expect(ranOn(first.item)).toBeUndefined();
   expect(again.late).toBeNull();
   expect(late).toMatchObject({ output: "3 pass", ranOn: { root: cwd, tree: treeId(1) } });
+});
+
+test("a late tree completes the item as it was redacted, found by the command as it ran", async () => {
+  const worktree = join(cwd, "hidden");
+  mkdirSync(worktree);
+  const codes = codesOf(1);
+  const ran = { command: `cd ${worktree} && bun test`, output: "token hidden" };
+  const shown = { command: `cd ${join(cwd, "[secret]")} && bun test`, output: "token [secret]" };
+  await codes.seen(commandItem(cwd, ran));
+  await tree.settle();
+  const { item, late } = await codes.completed(passedItem(cwd, ran), passedItem(cwd, shown));
+  const again = await settling(Effect.runPromise(late!));
+
+  expect(item).toMatchObject(shown);
+  expect(again).toMatchObject({ ...shown, ranOn: { root: cwd, tree: treeId(1) } });
 });
 
 test("Claude Code's own snapshots around a command are used, and no others taken", async () => {
