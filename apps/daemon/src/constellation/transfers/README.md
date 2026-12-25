@@ -4,6 +4,11 @@ The owning Host alone commits graph events. Worker Hosts persist mirrors, Git re
 Session records and outbound requests. The Desktop App carries bundles and requests
 through its existing `HostConnection`s. There is no relay polling or idle timer.
 
+The Client carries a transfer only between the two Hosts it names, and takes a graph only from the
+Host that owns it (`packages/client/src/constellation/`). A worker Host keeps the owner Host its
+first assignment of a Constellation named, and refuses a later assignment, placement or base that
+names another (`knownOwner.ts`, `E-ASSIGNMENT`).
+
 ## L startup boundary
 
 1. Build `constellationGitLayer(path)` once per Host. It requires `EventStore` and

@@ -45,6 +45,16 @@ Constellation event or a caller-supplied role.
   old binding; subsequent relay decisions and digest Turns use the current Lead.
   Workers and outboxes keep their assignment identities.
 
+## Which Host owns a graph (ENG-1806)
+
+- Every Host in a Constellation is one the user added, and the user's authenticated Client is the
+  trusted carrier between them. A Host's id is its own statement, made in `hello`; Daemons don't
+  authenticate each other. A caller with the user's access on a worker Host is trusted there.
+- The Client takes a graph only from the Host it names as its owner, and carries an assignment,
+  placement, report or delivery only between the owner and worker it names.
+- A worker Host records the owner Host with a Constellation's first assignment. It keeps it across
+  restarts and refuses a later assignment, placement or base that names another.
+
 ## Considered options
 
 - **Each worker Host commits graph events.** Rejected: concurrent decisions
@@ -53,6 +63,8 @@ Constellation event or a caller-supplied role.
   network topology and credential/routing surface alongside the Client's.
 - **Keep remote intents only in the Desktop App.** Rejected: closing the app
   could lose a worker's result after its tool call was acknowledged.
+- **Give Hosts keys and sign each graph.** Not taken: it adds a second identity to manage, between
+  Hosts one user added and already reaches through an authenticated Client.
 
 ## Consequences
 

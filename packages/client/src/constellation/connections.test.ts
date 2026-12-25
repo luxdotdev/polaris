@@ -1,63 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  Attempt,
-  AttemptCause,
-  AttemptId,
-  Constellation,
-  ConstellationId,
-  ConstellationSettings,
-  HostId,
-  HostInfo,
-  SessionId,
-  TaskId,
-  WorkspaceId,
-} from "@polaris/protocol";
 import { Effect } from "effect";
 import type { ConnectionStatus } from "../HostConnection.ts";
 import { connectionObservations } from "./connections.ts";
-
-const owner = HostId.make("owner");
-
-const worker = HostId.make("worker");
-
-const time = "2026-10-01T00:00:00.000Z";
-
-const graph = (id: string) =>
-  new Constellation({
-    id: ConstellationId.make("graph"),
-    workspaceId: WorkspaceId.make("ws"),
-    hostId: owner,
-    leadSessionId: SessionId.make("lead"),
-    name: "Build",
-    state: "running",
-    revision: 0,
-    settings: ConstellationSettings.make({}),
-    tasks: [],
-    pendingNotifications: [],
-    createdAt: time,
-    updatedAt: time,
-    attempts: [
-      Attempt.make({
-        id: AttemptId.make(id),
-        taskId: TaskId.make("A"),
-        revision: 0,
-        cause: AttemptCause.cases.Initial.make({}),
-        by: SessionId.make("lead"),
-        sessionId: SessionId.make(id),
-        hostId: worker,
-        worktree: "/tmp",
-        branch: "worker",
-        base: "base",
-        state: "working",
-        claimedAt: null,
-        approvedByUserAt: null,
-        handedUpAt: null,
-        handedUpReason: null,
-        nudgedAt: null,
-        startedAt: time,
-      }),
-    ],
-  });
+import { graph, hostInfo, WORKER } from "./graph.testing.ts";
 
 const status = (state: ConnectionStatus["state"]): ConnectionStatus => ({
   state,
@@ -69,14 +14,7 @@ const status = (state: ConnectionStatus["state"]): ConnectionStatus => ({
   latencyMs: null,
   lastSeenAt: null,
   capabilities: ["constellation"],
-  host: new HostInfo({
-    hostId: worker,
-    hostname: "worker",
-    platform: "darwin-arm64",
-    daemonVersion: "0",
-    homeDir: "/tmp",
-    startedAt: time,
-  }),
+  host: hostInfo(WORKER),
 });
 
 test("only observed Offline/Connected state relays, with owner reconnect/new Attempt replay and failed-send retry", async () => {

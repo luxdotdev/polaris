@@ -11,6 +11,7 @@ import { Context, Effect, Layer, Semaphore } from "effect";
 import { ConstellationOwner } from "../runtime.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
+import { requireKnownOwner } from "./knownOwner.ts";
 import { placedFor } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
 import { waitBriefly } from "../cleanup/background.ts";
@@ -92,20 +93,12 @@ export class RemoteAssignments extends Context.Service<
             "E-AUTHORITY",
             "The assignment does not belong to this remote worker Host"
           );
-        const assignments = yield* storage.assignments;
 
-        const own = (yield* store.model).constellations.get(assignment.graph.id)?.graph;
+        yield* requireKnownOwner(assignment.graph, store, storage);
 
-        // V-8: this Host's own graph, or the first assignment, fixes the Constellation's owner Host.
-        if (
-          (own !== undefined && own.hostId !== assignment.graph.hostId) ||
-          assignments.some(
-            (a) => a.graph.id === assignment.graph.id && a.graph.hostId !== assignment.graph.hostId
-          )
-        )
-          return yield* transferError("E-ASSIGNMENT", "A Constellation's owner Host cannot change");
-
-        const previous = assignments.find((a) => a.attemptId === assignment.attemptId);
+        const previous = (yield* storage.assignments).find(
+          (a) => a.attemptId === assignment.attemptId
+        );
 
         if (previous !== undefined) {
           const prior = assignmentAttempt(previous);

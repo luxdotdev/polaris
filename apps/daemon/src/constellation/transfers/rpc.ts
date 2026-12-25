@@ -12,6 +12,7 @@ import { isUserCaller } from "../rpc.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ownLeadPath } from "../leadCheckout.ts";
+import { requireKnownOwner } from "./knownOwner.ts";
 import { TransferStorage } from "./storage.ts";
 import { ConstellationOutbox, assignmentAttempt } from "./outbox.ts";
 import { ConstellationBranchStatus } from "./branches.ts";
@@ -256,6 +257,7 @@ export const ConstellationTransferHandlers = ConstellationTransferRpcs.toLayer(
                 "E-ROUTE",
                 "An outward base requires a remote worker Host"
               );
+            yield* requireKnownOwner(p.graph, store, storage);
 
             if (p.graph.settings.transfer === "origin") {
               if (p.origin === null)
@@ -301,6 +303,7 @@ export const ConstellationTransferHandlers = ConstellationTransferRpcs.toLayer(
                 "E-ROUTE",
                 "The placement does not target this worker Host"
               );
+            yield* requireKnownOwner(request.graph, store, storage);
             const supplied = request.worker.worktree;
 
             if (supplied !== null) return { repoPath: supplied };
@@ -322,6 +325,7 @@ export const ConstellationTransferHandlers = ConstellationTransferRpcs.toLayer(
           Effect.gen(function* () {
             if (request.worker.hostId !== hostId)
               return yield* transferError("E-ROUTE", "The placement targets another Host");
+            yield* requireKnownOwner(request.graph, store, storage);
 
             return yield* workers.prepare(request, prepared);
           })
