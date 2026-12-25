@@ -109,6 +109,7 @@ const Requests = ({ inbox, now, onClose }: RequestsProps) => {
 const dotColour = (colours: MobileColours, connection: FooterHost["connection"]) =>
   ({
     connected: colours.diffAddedText,
+    updating: colours.textSubtle,
     reconnecting: colours.needsYouText,
     "needs-attention": colours.failedText,
     offline: colours.textSubtle,

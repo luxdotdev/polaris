@@ -43,7 +43,7 @@ export const HOME_PAIRS: ReadonlyArray<ColourPair> = [
     "textSubtle",
     "failedText",
   ]),
-  ...pairsOf(APPROVAL, "the command", "text", ["textDefault"], ["ground"]),
+  ...pairsOf(APPROVAL, "the command", "text", ["textDefault", "textSubtle"], ["ground"]),
   ...pairsOf(APPROVAL, "a filled answer", "text", ["panel"], ["textStrong"]),
   ...onAnySurface(APPROVAL, "answers while the Host is away", "exempt", ["textDefault"], {
     opacity: 0.55,

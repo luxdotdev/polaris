@@ -3,11 +3,13 @@
  * and why the list is empty. Pure, so every state is testable.
  */
 import type { Session } from "../home/feed/fold.ts";
-import type { HomeHost, SessionRow } from "../home/model/home.ts";
+import { type HomeHost, isStale, reachOf, type SessionRow, waiting } from "../home/model/home.ts";
 
 export type ReadyEmpty =
   /** No Host is known yet: link this iPhone. */
   | "no-hosts"
+  /** A Host's first Snapshot is on its way. */
+  | "loading"
   /** Hosts are known but none has been reached this launch. */
   | "unreachable"
   /** Reached, and nothing waits for review. */
@@ -15,6 +17,8 @@ export type ReadyEmpty =
 
 export interface ReadyToReview {
   readonly rows: ReadonlyArray<SessionRow>;
+  /** The tab's badge: rows a Host has confirmed since the launch, never the last launch's. */
+  readonly count: number;
   readonly empty: ReadyEmpty | null;
 }
 
@@ -40,7 +44,7 @@ const rowsOf = (host: HomeHost): ReadonlyArray<SessionRow> =>
             approval: null,
             replyPreview: entry.replyPreview,
             since: Date.parse(entry.session.updatedAt),
-            stale: host.connection !== "connected",
+            stale: isStale(host),
             connection: host.connection,
           },
         ]
@@ -50,9 +54,14 @@ const rowsOf = (host: HomeHost): ReadonlyArray<SessionRow> =>
 export const readyToReview = (hosts: ReadonlyArray<HomeHost>): ReadyToReview => {
   const rows = hosts.flatMap(rowsOf).sort((a, b) => b.since - a.since);
 
-  if (hosts.length === 0) return { rows, empty: "no-hosts" };
+  const cached = new Set(hosts.flatMap((host) => (host.cached === true ? [host.hostId] : [])));
+  const ready = { rows, count: rows.filter((row) => !cached.has(row.hostId)).length };
 
-  if (rows.length > 0) return { rows, empty: null };
+  if (hosts.length === 0) return { ...ready, empty: "no-hosts" };
 
-  return { rows, empty: hosts.some((host) => host.followed.seen) ? "none" : "unreachable" };
+  if (rows.length > 0) return { ...ready, empty: null };
+
+  if (hosts.some((host) => waiting(reachOf(host)))) return { ...ready, empty: "loading" };
+
+  return { ...ready, empty: hosts.some((host) => host.followed.seen) ? "none" : "unreachable" };
 };

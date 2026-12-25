@@ -15,6 +15,8 @@ export interface LinkedHostsIo<H> {
    * a relaunch finishes their unlink (ENG-1630).
    */
   readonly mark: (hostIds: ReadonlyArray<string>) => Promise<void>;
+  /** Told as Hosts leave the list, before any write: what the phone kept of them goes too. */
+  readonly dropped?: (hostIds: ReadonlyArray<string>) => void;
 }
 
 export interface LinkedHosts<H extends { readonly hostId: string }> {
@@ -146,6 +148,7 @@ export const createLinkedHosts = <H extends { readonly hostId: string }>(
       for (const host of dropped) unwritten.set(host.hostId, drop);
 
       if (emptied) forgets += 1;
+      io.dropped?.(dropped.map(({ hostId }) => hostId));
       set(kept);
 
       const marked = tryMark();

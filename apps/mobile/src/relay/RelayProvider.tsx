@@ -26,6 +26,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { homeCache } from "../home/cache/index.ts";
+import { linkFresh, sweepUnlinked } from "../home/cache/linkedCache.ts";
 import { type HostRegistry, useHostRegistry } from "../runtime/hosts.tsx";
 import {
   ensureSecrets,
@@ -91,7 +93,12 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
   const [keys, setKeys] = useState<DeviceKeys | null>(null);
 
   const [linked] = useState(() =>
-    createLinkedHosts<LinkedHost>({ keep: keepHosts, forget: forgetLink, mark: markRevoked })
+    createLinkedHosts<LinkedHost>({
+      keep: keepHosts,
+      forget: forgetLink,
+      mark: markRevoked,
+      dropped: (hostIds) => void homeCache?.forget(hostIds),
+    })
   );
 
   const hosts = useSyncExternalStore(linked.subscribe, linked.current);
@@ -120,6 +127,7 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       }
 
       if (!stopped) setLoaded(true);
+      sweepUnlinked(homeCache, linked);
     })();
 
     return () => {
@@ -150,13 +158,15 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       );
 
       if (!outcome.linked) return outcome;
-      await linked.add(outcome.hosts, async () => {
+
+      const connect = await linkFresh(homeCache, linked, outcome.hosts, async () => {
         await saveLink(secrets, outcome.hosts);
       });
+
       device.current ??= makeRelayDevice(linkKeys);
       setKeys(linkKeys);
       // The other Hosts answer once the Desktop App shared this device to them.
-      connectAll(registryRef.current, device.current, outcome.hosts);
+      connectAll(registryRef.current, device.current, connect);
 
       return outcome;
     },

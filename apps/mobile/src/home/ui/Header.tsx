@@ -110,16 +110,19 @@ export const HostsPill = ({
   );
 };
 
-/** "2 need you · 3 working · attic-rpi reconnecting". */
+/** The counts, then what isn't live: "2 need you · 3 working · attic-rpi reconnecting". */
 const Summary = ({ home }: { readonly home: Home }) => {
   const styles = useStyles();
   const rest: Array<string> = [];
 
   // The empty state says it when there is nothing; "0 working" would only repeat it.
-  if (home.working > 0 || (home.needsYou === 0 && home.empty === null))
+  // Nor is it said of kept rows, which their Host hasn't confirmed.
+  if (home.working > 0 || (home.needsYou === 0 && home.empty === null && home.confirmed))
     rest.push(`${home.working} working`);
 
   if (home.attention !== null) rest.push(home.attention);
+
+  if (home.updating) rest.push(rest.length === 0 && home.needsYou === 0 ? "Updating" : "updating");
 
   const needsYou = home.needsYou > 0 ? `${home.needsYou} need you` : null;
 

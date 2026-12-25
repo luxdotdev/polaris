@@ -2,7 +2,7 @@
  * How a Home row asks for an approval: concrete lines (product-design, rule/say-what-happened),
  * glossary words lowercase.
  */
-import { type ApprovalRequest, askedText, hiddenNote } from "@polaris/protocol";
+import { type ApprovalKind, type ApprovalRequest, askedText, hiddenNote } from "@polaris/protocol";
 import { middleCut, withoutOwnCd } from "@polaris/protocol/relay";
 import { Match } from "effect";
 import type { Session } from "../feed/fold.ts";
@@ -12,8 +12,8 @@ export const hasUnreviewedTurns = (session: Session) =>
   session.turnCount > 0 && (session.acceptedThroughIndex ?? -1) < session.turnCount - 1;
 
 /** The yellow line above an approval's detail: what the agent wants. */
-export const askLine = (approval: ApprovalRequest): string =>
-  Match.value(approval.kind).pipe(
+export const askLine = ({ kind }: { readonly kind: ApprovalKind }): string =>
+  Match.value(kind).pipe(
     Match.when("grant", () => "Wants extra access"),
     Match.when("command", () => "Wants to run a command"),
     Match.when("file-change", () => "Wants to change files"),
@@ -25,6 +25,14 @@ export const askLine = (approval: ApprovalRequest): string =>
     Match.when("computer-use", () => "Wants computer use"),
     Match.exhaustive
   );
+
+/** The requests drawn with their detail in a well, whose place a kept row holds. */
+export const WELL_KINDS: ReadonlySet<ApprovalKind> = new Set([
+  "command",
+  "file-change",
+  "tool",
+  "grant",
+]);
 
 /** What an approval asks for, whole: Home never offers Approve on a part of it. */
 export interface ApprovalDetail {
