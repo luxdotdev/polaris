@@ -1258,7 +1258,8 @@ selection separately from the status simulator. `visibleIn` allows the checkout'
 and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
 history. Checkout identity includes its generation, which checks the result of replacing a
 Worktree but does not model file identity. `vulnerabilities/checkoutIdentity.slow.test.ts` replaces
-a Worktree with Git and reopens the SQLite journal. A participating Worktree keeps reading and
+a Worktree with Git and reopens the SQLite journal, and `checkoutIdentity.prop.test.ts` models which
+directory changes keep the book. A participating Worktree keeps reading and
 confirming published history after acceptance and between Round advancement and dispatch, including
 from a session in its subdirectory.
 `heldBy` also governs `readContents`: replay only visible
