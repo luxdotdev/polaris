@@ -177,7 +177,8 @@ const urlParts = (text: string): ReadonlyArray<string> =>
     .flatMap((value) => [value, decoded(value)]);
 
 /** `NAME=value`, with or without `export` and quotes. */
-const ASSIGNED = /^\s*(?:(?:export\s+)?[A-Za-z_]\w*\s*=\s*)?(["']?)([^\s"'=]+:\/\/\S+)\1;?\s*$/;
+const ASSIGNED =
+  /^\s*(?:(?:export\s+)?[A-Za-z_]\w*\s*=\s*)?(["']?)([a-z][a-z\d+.:-]*:\/\/\S+)\1;?\s*$/i;
 
 /** The URL alone, when the secret is one that was pasted with its quotes or its variable's name. */
 const wrappedUrl = (secret: string): ReadonlyArray<string> => {
