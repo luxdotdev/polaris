@@ -82,14 +82,13 @@ const isNumberText = (value: Json): value is string =>
   Predicate.isString(value) && NUMBER_TEXT.test(value);
 
 /**
- * What may spell a secret's bytes in a list: its numbers, its numeric strings, or both. Each is read
- * apart, so an offset written as text between two byte numbers doesn't keep them from being read.
+ * What may spell a secret's bytes in a list: its numbers or its numeric strings. Each is read apart,
+ * so an offset written as text between two byte numbers doesn't keep them from being read.
  */
-const NUMERIC: ReadonlyArray<IsNumeric> = [
-  Predicate.isNumber,
-  isNumberText,
-  (value): value is number | string => Predicate.isNumber(value) || isNumberText(value),
-];
+const NUMERIC: ReadonlyArray<IsNumeric> = [Predicate.isNumber, isNumberText];
+
+/** Bytes given partly as numbers and partly as text. */
+const isEither: IsNumeric = (value) => Predicate.isNumber(value) || isNumberText(value);
 
 const numericIn = (value: Json, isNumeric: IsNumeric): ReadonlyArray<string> => {
   if (isNumeric(value)) return [String(value)];
@@ -101,19 +100,25 @@ const numericIn = (value: Json, isNumeric: IsNumeric): ReadonlyArray<string> => 
     : [];
 };
 
-/** The kinds of number in `value` whose texts, one a line, still hold a secret. */
+/**
+ * The kinds of number in `value` whose texts, one a line, still hold a secret. Both together only
+ * where neither does alone: beside byte numbers, a string that looks like hex is an id or a word.
+ */
 const spelling = (value: Json, text: (s: string) => string): ReadonlyArray<IsNumeric> => {
   // Numbers and their strings often read alike: worked out once, but true of each kind.
   const known = new Map<string, boolean>();
 
-  return NUMERIC.filter((isNumeric) => {
+  const spells = (isNumeric: IsNumeric) => {
     const shown = numericIn(value, isNumeric).join("\n");
+    const found = known.get(shown) ?? (shown !== "" && text(shown) !== shown);
+    known.set(shown, found);
 
-    const spells = known.get(shown) ?? (shown !== "" && text(shown) !== shown);
-    known.set(shown, spells);
+    return found;
+  };
 
-    return spells;
-  });
+  const alone = NUMERIC.filter(spells);
+
+  return alone.length > 0 || !spells(isEither) ? alone : [isEither];
 };
 
 /** Which numbers directly in a list or object spell a secret together, as its bytes. */
@@ -376,12 +381,12 @@ const lineBlock = (text: string, most: number) => {
   return text.length - start;
 };
 
-/** Where the last `wanted` non-whitespace characters start; whitespace doesn't count toward it. */
-const compactWindow = (text: string, wanted: number) => {
+/** Where the last `wanted` non-whitespace characters start, at most `most` characters back in all. */
+const compactWindow = (text: string, wanted: number, most: number) => {
   let from = text.length;
   let counted = 0;
 
-  while (from > 0 && counted < wanted && text.length - from < MAX_HELD_RUN)
+  while (from > 0 && counted < wanted && text.length - from < most)
     if (!/\s/.test(text[--from]!)) counted++;
 
   return from;
@@ -401,12 +406,16 @@ const compactOf = (forms: ReadonlyArray<string>) => {
 };
 
 /** Where to read from so the end of `text` can hold a secret in any escaped or spread-out form. */
-const windowStart = (text: string, forms: ReadonlyArray<string>) =>
-  compactWindow(text, 16 * forms.reduce((most, form) => Math.max(most, form.length), 0) + 256);
+const windowStart = (text: string, forms: ReadonlyArray<string>, most: number) =>
+  compactWindow(
+    text,
+    16 * forms.reduce((longest, form) => Math.max(longest, form.length), 0) + 256,
+    most
+  );
 
 /** Length of a suffix that may begin a secret once whitespace and control sequences are gone. */
-const compactTail = (text: string, forms: ReadonlyArray<string>) => {
-  const from = windowStart(text, forms);
+const compactTail = (text: string, forms: ReadonlyArray<string>, most: number) => {
+  const from = windowStart(text, forms, most);
   const view = compactView(text.slice(from));
   const tail = pendingTail(view.text, compactOf(forms));
 
@@ -417,9 +426,10 @@ const compactTail = (text: string, forms: ReadonlyArray<string>) => {
 const escapedTail = (
   text: string,
   literals: ReadonlyArray<string>,
-  readByteTails: typeof byteListTails
+  readByteTails: typeof byteListTails,
+  most: number
 ) => {
-  const from = windowStart(text, literals);
+  const from = windowStart(text, literals, most);
   const wanted = compactOf(literals);
 
   return tailViews(text.slice(from), readByteTails).reduce((longest, view) => {
@@ -449,8 +459,8 @@ export const heldTail = (
     Math.max(
       pendingTail(settled, forms),
       encodedRun(settled, most),
-      compactTail(settled, forms),
-      escapedTail(settled, literals, readByteTails),
+      compactTail(settled, forms, most),
+      escapedTail(settled, literals, readByteTails, most),
       lineBlock(settled, most)
     );
 
@@ -466,10 +476,12 @@ export const startedTail = (
   text: string,
   { forms, literals, readByteTails }: Omit<TextRedaction, "text">
 ) => {
+  const most = heldRunOf(forms);
+
   const tail = Math.max(
     pendingTail(text, forms),
-    compactTail(text, forms),
-    escapedTail(text, literals, readByteTails)
+    compactTail(text, forms, most),
+    escapedTail(text, literals, readByteTails, most)
   );
 
   return tail < MIN_STARTED ? 0 : tail;

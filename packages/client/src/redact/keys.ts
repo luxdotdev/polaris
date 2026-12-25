@@ -56,8 +56,9 @@ const wholeWord =
 
 const lastWord = new RegExp(`(?:${weakWord.source}|key$)`);
 
-// `sessionId` and `sId` name a record, however they are qualified.
-const recordId = /(?:[sS]ess(?:ion)?I[dD]|(?<![a-z])sId)[^A-Za-z0-9]*$/;
+// `sessionId` and `sId` name a record, however they are qualified; `sessId` and `jSessionId` name the
+// cookies `sessid` and `JSESSIONID` (ADR 0157).
+const recordId = /(?:(?<!(?<![A-Za-z])j|(?<![A-Z])J)[sS]essionI[dD]|(?<![a-z])sId)[^A-Za-z0-9]*$/;
 
 /** The same words in a mixed-case spelling that breaks them: `PassWord`, `ToKen`, `ApiKEy` (V-559). */
 const brokenWord = (key: string, tail: string): boolean => {

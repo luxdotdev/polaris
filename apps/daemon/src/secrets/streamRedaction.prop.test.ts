@@ -1,5 +1,6 @@
 /** What a stream shows, against what the whole-text redactor hides, after a long run (V-565). */
 import { expect, test } from "bun:test";
+import { SECRET_MAX_BYTES } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { streamRedactor } from "./redaction.ts";
@@ -111,3 +112,33 @@ test("an endless run still streams, all but a bounded tail (V-565)", () => {
   expect(run.length - shown.length).toBe(16 * 1024);
   expect(shown + stream.push(["s"], " done\n")).toBe(`${run} done\n`);
 });
+
+/** How a command may spread a secret out, each longer than the run a small secret needs held. */
+const SPREAD = {
+  "folded at 76 columns": (text: string) => text.match(/.{1,76}/g)!.join("\n"),
+  "spaced hex bytes": (text: string) => Buffer.from(text).toString("hex").match(/../g)!.join(" "),
+  "a C array": (text: string) =>
+    [...Buffer.from(text)].map((byte) => `0x${byte.toString(16).padStart(2, "0")}`).join(", "),
+  "decimal bytes, one a line": (text: string) => [...Buffer.from(text)].join("\n"),
+};
+
+test.each(Object.entries(SPREAD))(
+  "a secret of the largest size is held to its end when it arrives as %s (ENG-1806)",
+  (_, spread) => {
+    const value = Array.from({ length: 2400 }, (_, i) => `k:${(i * 7919) % 9973}!-`)
+      .join("")
+      .slice(0, SECRET_MAX_BYTES);
+
+    const live = sessionRedaction([value])!;
+    const payload = spread(value);
+    expect(payload.length).toBeGreaterThan(16 * 1024);
+    expect(live.text(`$ x\n${payload}\n`)).toBe("$ x\n[secret]\n");
+
+    for (const cut of [payload.length >> 1, payload.length - 5]) {
+      const chunks = [`$ x\n${payload.slice(0, cut)}`, payload.slice(cut), "\ndone\n"];
+
+      expect(streamed(live, chunks), `cut at ${cut}`).toBe("$ x\n[secret]\ndone\n");
+    }
+  },
+  60_000
+);

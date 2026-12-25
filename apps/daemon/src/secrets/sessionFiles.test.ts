@@ -17,6 +17,7 @@ import { callHeading, framedCallTexts, outputTexts } from "../cli/mcpGateway/cal
 import { waitUntil } from "../engine/testing.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { expectPrivate } from "./privacy.testing.ts";
+import type { Json } from "./redaction.ts";
 import { sessionSecretFiles } from "./sessionFiles.ts";
 
 const S = SessionId.make("s1");
@@ -652,4 +653,69 @@ test("the index lists a secret only while its file exists, and never its value (
   const other = await keep(dir, VALUE);
   await run(Effect.flatMap(sessionSecretFiles(dir), (files) => files.forget(SessionId.make("s9"))));
   expect(index()).not.toContain(basename(other));
+});
+
+const BYTES = [...Buffer.from(VALUE)];
+
+/** `items` as redacted while VALUE is live. */
+const redactedItems = (items: ReadonlyArray<TurnItem>) =>
+  run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(root());
+      yield* files.write(S, files.reserve(S), Redacted.make(VALUE));
+
+      return items.map(files.redact);
+    })
+  );
+
+test("a tool call keeps its id, name and input however its output spreads a secret's bytes (ENG-1806)", async () => {
+  const call = (output: Json) =>
+    TurnItem.cases.ToolCall.make({
+      id: "a1b2c3d4",
+      startedAt: "2026-12-25T00:00:00.000Z",
+      name: "add",
+      title: "cafe",
+      input: { ref: "deadbeef", count: 5, page: "12" },
+      output,
+      status: "completed",
+    });
+
+  const outputs: ReadonlyArray<Json> = [
+    BYTES.map((b) => ({ b })),
+    [BYTES.slice(0, 9), BYTES.slice(9)],
+    BYTES.map((b) => ({ b: b.toString(16) })),
+    BYTES.map((b, at) => ({ b: at % 2 === 0 ? b : String(b) })),
+  ];
+
+  for (const [at, item] of (await redactedItems(outputs.map(call))).entries()) {
+    const { output: _, ...kept } = call(null);
+    const { output, ...rest } = TurnItem.guards.ToolCall(item) ? item : call(null);
+
+    expect(rest, `output ${at}`).toEqual(kept);
+    expect(JSON.stringify(output), `output ${at}`).toContain("[secret]");
+    expect(JSON.stringify(output), `output ${at}`).not.toMatch(/\d/);
+  }
+});
+
+test("an item's id that holds a secret itself is redacted (ENG-1806)", async () => {
+  const [item] = await redactedItems([
+    TurnItem.cases.AssistantMessage.make({ id: `m-${VALUE}`, startedAt: null, text: "ok" }),
+  ]);
+
+  expect(item).toMatchObject({ id: "m-[secret]", text: "ok" });
+});
+
+test("a background command keeps the ids that link it to its task (ENG-1806)", async () => {
+  const command = TurnItem.cases.CommandExecution.make({
+    id: "c0ffee",
+    startedAt: null,
+    command: "ls",
+    cwd: "/x",
+    output: BYTES.join(" "),
+    exitCode: 0,
+    status: "running",
+    backgroundTaskId: "b0b0",
+  });
+
+  expect(await redactedItems([command])).toEqual([{ ...command, output: "[secret]" }]);
 });

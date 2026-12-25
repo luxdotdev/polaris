@@ -67,7 +67,7 @@ const startsLine = (text: string, at: number, from: number) => {
   return before < 0 || text[before] === "\n";
 };
 
-const BEFORE_SIGN = /[\s,;:([{]/;
+const BEFORE_SIGN = /[\s,;:([{"']/;
 
 /** Whether the `-` before a number at `start` is its sign, not a mark between two numbers. */
 const isNegative = (text: string, start: number) =>

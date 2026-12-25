@@ -34,7 +34,7 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
 
 - **A session id is a record's id.** `sessionId`, `session_id` and `session.id` name Polaris's and
   OpenTelemetry's records, and hiding them would leave traces that can't be followed. The names web
-  servers use for a login's session (`JSESSIONID`, `sessid`, `X-Session-Id`, cookies) are hidden.
+  servers use for a login's session (`JSESSIONID`, `sessid`, `X-Session-Id`, cookies) are hidden, `jSessionId` and `sessId` too.
 - **`key` and `code` alone** name a map's key, a partition or an exit status. They are credentials in
   a URL's query, a form body or beside an OAuth grant, and with a qualifier (`api key`).
 - **A word of letters only after a name and a blank**, as in `password reset`, is prose. In a whole
@@ -42,7 +42,7 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
 - **`name:word@host`** with a word of letters only, or a label that names an address, a package or a
   record, reads as that. With a port, a path or a command that connects, it is a login.
 - **Digits and a slash after a host** are a port and a path, as the URL standard reads them. Database,
-  broker and mail URLs name no path with an `@`, so there they are a login.
+  broker and mail URLs name no path with an `@`, so there they are a login, which ends at the last `@` before a `?` or `#`.
 - **A vendor's prefix with another body**, or with a file's extension after it, is a name.
 - **Text made to get past it.** The redactor protects against accidents, in text as tools and people
   write it.

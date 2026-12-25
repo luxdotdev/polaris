@@ -365,3 +365,53 @@ test("secrets of the largest size the user may give are redacted, two at once", 
   expect(sessionRedaction(large)!.text(text)).toBe("[secret] and [secret]");
   expect(masker(large).text(text)).toBe("•••••••• and ••••••••");
 }, 60_000);
+
+test("beside byte numbers that spell a secret, strings that look like hex stay (ENG-1806)", () => {
+  const bytes = [...Buffer.from(SECRET)];
+  const around = { id: "a1b2c3d4", name: "add", ref: "deadbeef" };
+
+  for (const spread of [bytes.map((b) => ({ b })), [bytes.slice(0, 9), bytes.slice(9)]]) {
+    const shown = redactDeep({ ...around, spread }, redaction.text);
+
+    expect(shown).toMatchObject(around);
+    expect(JSON.stringify(shown)).not.toMatch(/\b(?:115|107|49)\b/);
+  }
+
+  // The bytes and the words in one list.
+  expect(redactDeep([...bytes, "a1b2c3d4", "add"], redaction.text)).toEqual([
+    ...bytes.map(() => "[secret]"),
+    "a1b2c3d4",
+    "add",
+  ]);
+});
+
+test("signed bytes written as quoted strings are redacted, whole and at any cut (ENG-1806)", () => {
+  const value = "clé-privée-été";
+  const signed = [...Buffer.from(value)].map((byte) => String(byte > 127 ? byte - 256 : byte));
+  const live = sessionRedaction([value])!;
+
+  const lists = [
+    JSON.stringify(signed),
+    `['${signed.join("', '")}']`,
+    JSON.stringify(JSON.stringify(signed)),
+  ];
+
+  for (const list of lists) {
+    const text = `out: ${list}\ndone\n`;
+    expect(live.text(text), list).toContain("[secret]");
+    expect(live.text(text), list).not.toMatch(/\d/);
+
+    for (let cut = 1; cut < text.length; cut++) {
+      const stream = streamRedactor(() => live);
+      const sent = [text.slice(0, cut), text.slice(cut)].map((part) => stream.push(["s"], part));
+
+      expect(sent.join(""), `cut at ${cut}`).not.toMatch(/\d/);
+    }
+  }
+});
+
+test("a quoted negative number is left alone when it spells nothing", () => {
+  const text = '["-61", "-87", "12"] and \'-3\'\n';
+
+  expect(redaction.text(text)).toBe(text);
+});

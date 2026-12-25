@@ -148,6 +148,7 @@ checks the locks once the cursor is declared, before the first FETCH, and `postg
 the SQL and PL/pgSQL functions the statement could start. A function whose text can't say, such as one with
 dynamic SQL, still runs; if its statement then fails and could have read a catalog, the answer is the same
 refusal. On MySQL the views and routines are listed first, and one that names a system schema is refused.
+A stored function that only uses `sys` or `mysql` as a table alias is refused too, on purpose: refusing it is safe.
 An alias that is also a catalog's name is refused. A catalog's own name may qualify its columns, not
 another relation.
 MySQL's basic `SHOW TABLES`, `SHOW COLUMNS FROM table` and `DESCRIBE table` use the same bounded

@@ -96,9 +96,9 @@ const layers = (value: string): ReadonlyArray<string> => {
 };
 
 // A database's or a broker's URL names no file or package with an `@`, so `bob:12345/x@host` is a login;
-// in any other URL those digits are the port, as the URL standard reads them (ADR 0157).
+// in any other URL those digits are the port (ADR 0157). It ends at the last `@`, as drivers split it.
 const slashLogin =
-  /^((?:postgres(?:ql)?|mysqlx?|mariadb|mongodb|rediss?|valkeys?|amqps?|mssql|sqlserver|cockroachdb|clickhouse|cassandra|nats|smtps?|ldaps?)(?:\+[\w.-]{1,32})?:\/\/)[^\s/?#@:]{0,256}:\d{1,5}\/[^\s?#@]{0,1024}@(?=[\w[])/i;
+  /^((?:postgres(?:ql)?|mysqlx?|mariadb|mongodb|rediss?|valkeys?|amqps?|mssql|sqlserver|cockroachdb|clickhouse|cassandra|nats|smtps?|ldaps?)(?:\+[\w.-]{1,32})?:\/\/)[^\s/?#@:]{0,256}:\d{1,5}\/[^\s?#]{0,1024}@(?=[\w[])/i;
 
 // A key of a JSON object: `{"password":`, `{\"password\":` or `,password:`.
 const jsonKey = /["'{,]\s{0,16}([\w.$-]{1,128})\\{0,8}["']?\s{0,16}:/g;

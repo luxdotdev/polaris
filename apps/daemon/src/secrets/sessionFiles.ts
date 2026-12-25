@@ -27,6 +27,7 @@ import { Duration, Effect, Exit, identity, Option, Redacted, Schema, Semaphore }
 import { rewriteCallOutput } from "../cli/mcpGateway/callFrames.ts";
 import {
   type Json,
+  type JsonObject,
   REDACTED,
   redactDeep,
   redactValid,
@@ -97,6 +98,22 @@ const reframed = (item: TurnItem, redacted: TurnItem, text: (s: string) => strin
   return framed === null || !same(redactDeep(framed, text), framed)
     ? redacted
     : TurnItem.cases.ToolCall.make({ ...redacted, output: framed });
+};
+
+/**
+ * `item` with each field redacted on its own: numbers in one field say nothing of another's text, so
+ * the ids that link items change only where they hold a secret themselves.
+ */
+const redactFields = (item: JsonObject, text: (s: string) => string) => {
+  let current = item;
+
+  for (const [key, value] of Object.entries(item)) {
+    const withField = (field: Json): JsonObject => ({ ...current, [key]: field });
+
+    current = withField(redactValid(value, text, (field) => decodesAsItem(withField(field))));
+  }
+
+  return current;
 };
 
 const failed = (message: string) => (cause: unknown) =>
@@ -520,9 +537,9 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       const text = redaction()?.text;
 
       if (text === undefined) return item;
-      // SAFETY: a TurnItem is plain JSON data, so JSON.parse of it yields Json.
-      const plain = JSON.parse(JSON.stringify(item)) as Json;
-      const redacted = redactValid(plain, text, decodesAsItem);
+      // SAFETY: a TurnItem is a struct of plain JSON data, so JSON.parse of it yields a JsonObject.
+      const plain = JSON.parse(JSON.stringify(item)) as JsonObject;
+      const redacted = redactFields(plain, text);
 
       return same(redacted, plain) ? item : reframed(item, decodeItem(redacted), text);
     },

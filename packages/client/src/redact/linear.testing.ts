@@ -223,6 +223,8 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("logins without a scheme", repeated("bob:hunter2@")),
   linearCase("long words before an address", repeated(`bob:${"a1".repeat(120)} `)),
   linearCase("database URLs with a slash", repeated("postgres://b:1/a,")),
+  linearCase("a database URL with many at signs", (n) => `postgres://b:1/${"@".repeat(n)}`),
+  linearCase("database URLs with several at signs", repeated("postgres://b:1/a@@b@,")),
   linearCase("seed keys", repeated("seed=a1B2c3D4e5F6g=")),
   linearCase("blanks after a field's value", (n) => `"value":1${" ".repeat(n)}`),
 ];
