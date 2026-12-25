@@ -151,15 +151,18 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
         : Effect.void;
     });
 
-  // Read afresh for each check: occupancy spans every Constellation and session on this Host.
-  const real = pathResolver();
+  // The model is read afresh for each check: occupancy spans every Constellation and session here.
+  const paths = pathResolver();
+
+  const occupancyNow = Effect.gen(function* () {
+    const model = yield* store.model;
+
+    return occupancyOf(model, hostId, graph, yield* mirrorsIn(model, storage), paths.real);
+  });
 
   const occupancy: OccupancySource = {
-    read: Effect.gen(function* () {
-      const model = yield* store.model;
-
-      return occupancyOf(model, hostId, graph, yield* mirrorsIn(model, storage), real);
-    }),
+    read: occupancyNow,
+    readLast: Effect.andThen(Effect.sync(paths.lookAgain), occupancyNow),
     whileRemoving: fenced(store),
   };
 

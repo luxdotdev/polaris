@@ -31,7 +31,7 @@ export const removeFenced = (input: {
 
   return occupancy.whileRemoving(
     worktree,
-    Effect.flatMap(occupancy.read, (last) => {
+    Effect.flatMap(occupancy.readLast, (last) => {
       const user = last.occupied(worktree);
 
       return user === null

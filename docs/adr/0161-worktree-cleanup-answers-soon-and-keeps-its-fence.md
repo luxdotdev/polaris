@@ -22,6 +22,10 @@ can outlive the Daemon that ran it, which that fence can't.
   worktree's lock and fence. The result lists what isn't settled as "still being cleaned", and
   `status` shows how each ends. A cleanup reports every candidate before its first git call, so
   the result never omits one.
+- **Who is in a worktree is read three times** for each candidate, from the model afresh each time.
+  Paths are resolved once per run, missing ones too, since most past worker sessions' directories are
+  gone. The last read, inside the fence and right before the removal, looks again for every missing
+  path, so it sees a session whose directory appeared meanwhile (ENG-1835).
 - **What a cleanup is at is on disk.** Its placement is marked before git may delete the worktree,
   in the same database as the placement. When the mark can't be written, the worktree is kept.
 - **A restart puts the fence up again** for each marked worktree, before any service can start a

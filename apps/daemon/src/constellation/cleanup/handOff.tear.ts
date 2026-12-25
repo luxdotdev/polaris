@@ -162,6 +162,12 @@ const whileRemoving =
         )
       );
 
+const occupancyIn = (daemon: Daemon): OccupancySource["read"] =>
+  Effect.map(isActive(daemon), (active) => ({
+    hostId: HOST,
+    occupied: () => (active ? "a Turn runs in it" : null),
+  }));
+
 const result = (app: App, removed: boolean): CleanupResult => ({
   taskId: "A",
   worktree: app.tree,
@@ -173,6 +179,7 @@ const result = (app: App, removed: boolean): CleanupResult => ({
 const accept = (app: App, daemon: Daemon, gitMs: number) =>
   Effect.gen(function* () {
     const began = yield* Clock.currentTimeMillis;
+    const read = occupancyIn(daemon);
 
     const removed = daemon.locks.tryHold(
       app.tree,
@@ -182,10 +189,8 @@ const accept = (app: App, daemon: Daemon, gitMs: number) =>
         yield* removeFenced({
           storage: daemon.storage,
           occupancy: {
-            read: Effect.map(isActive(daemon), (active) => ({
-              hostId: HOST,
-              occupied: () => (active ? "a Turn runs in it" : null),
-            })),
+            read,
+            readLast: read,
             whileRemoving: whileRemoving(daemon),
           },
           worktree: app.tree,
