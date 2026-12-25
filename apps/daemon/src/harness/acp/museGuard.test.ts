@@ -112,7 +112,7 @@ posixOnly.each([
   expect(methods).toContain(method);
 });
 
-posixOnly.each([".mcp.json", ".MCP.json"])(
+posixOnly.each([".mcp.json", ".MCP.json", ".mcp.j\u017fon"])(
   "%s in an ancestor, gone again before Muse answers, stops it too",
   async (file) => {
     const { outcome } = await openWhile((root) => ({

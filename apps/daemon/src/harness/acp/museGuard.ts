@@ -16,6 +16,11 @@ import { confirmMuseWorkspace, requireMuseWorkspace } from "./museTrust.ts";
 /** Lets a change made just before Muse answered reach its watch: the system's time, not a Clock's. */
 const settle = Effect.promise(() => Bun.sleep(100));
 
+/** Folders that ignore case report a name as it was written, and fold it as Unicode does. */
+const anyCase = new RegExp(`^${PROJECT_MCP_FILE.replaceAll(".", "\\.")}$`, "iu");
+
+const isProjectMcp = (name: string) => anyCase.test(name);
+
 const changed = () =>
   new HarnessError({
     harness: "muse",
@@ -90,10 +95,7 @@ export const openInMuseWorkspace = <A, E, R>(
         );
 
         const onChange = (path: string) => {
-          // Folders that ignore case report the name as it was written.
-          const name = basename(path).toLowerCase();
-
-          if (name === PROJECT_MCP_FILE) Deferred.doneUnsafe(moved, Effect.fail(changed()));
+          if (isProjectMcp(basename(path))) Deferred.doneUnsafe(moved, Effect.fail(changed()));
           // A folder on the path also reports changes that leave it in place.
           else if (folders.has(path))
             runFork(Effect.catch(confirm, (e) => Deferred.fail(moved, e)));
