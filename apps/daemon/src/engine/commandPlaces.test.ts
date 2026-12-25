@@ -92,7 +92,8 @@ test("a driver that says late where a call starts is believed, and not asked aga
 test("a `..` after a link could mean two directories, so it is unknown; a plain one isn't", async () => {
   const at = link(join(a, "deep"));
 
-  expect(await start("c1", `${at}/..`)).toBeNull();
+  // Windows drops the `..` with the name before it, so there only one directory is meant.
+  expect(await start("c1", `${at}/..`)).toBe(process.platform === "win32" ? dir : null);
   expect(await start("c2", `${join(a, "deep")}/..`)).toBe(a);
 });
 
