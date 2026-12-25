@@ -8,6 +8,7 @@ import { Match } from "effect";
 import { createLinkedHosts, type LinkedHosts, restoreLinked } from "../../relay/linked.ts";
 import { emptyHostFeed } from "../feed/fold.ts";
 import { type CacheHandle, createHomeCache, type HomeCache, recordName } from "./homeCache.ts";
+import { linkFresh, sweepUnlinked } from "./linkedCache.ts";
 import { recordText } from "./record.ts";
 
 interface Host {
@@ -207,18 +208,15 @@ const unlink = (app: App, hostId: string) => {
 const link = async (app: App, hostId: string) => {
   const { cache, linked, keychainSteps: steps } = app;
 
-  // As RelayProvider does.
-  await cache.forget([hostId]);
-  app.links.set(hostId, (app.links.get(hostId) ?? 0) + 1);
-
-  await linked.add([{ hostId }], () =>
+  const save = () =>
     step(steps, [], () => {
       app.keychain = [...app.keychain.filter((id) => id !== hostId), hostId];
-    })
-  );
+    });
 
-  // One unlinked again while this was saving isn't connected.
-  if (linked.current().some((h) => h.hostId === hostId)) connect(app, hostId);
+  // The Host trusts this phone before the phone has saved anything of it.
+  app.links.set(hostId, (app.links.get(hostId) ?? 0) + 1);
+
+  for (const { hostId: id } of await linkFresh(cache, linked, [{ hostId }], save)) connect(app, id);
 };
 
 const finish = (app: App, steps: Step[], refused: boolean) => {
@@ -251,7 +249,7 @@ const relaunch = (app: App, landed: boolean) => {
     const ids = linked.current().map(({ hostId }) => hostId);
 
     for (const hostId of ids) connect(app, hostId);
-    void cache.sweep(ids);
+    sweepUnlinked(cache, linked);
   });
 };
 

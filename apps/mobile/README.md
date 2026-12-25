@@ -59,8 +59,8 @@ Host (`feed/visits.ts`, run from the shell), so it leaves Finished on every Clie
 
 A cold start draws each linked Host's last known rows at once (ADR 0168). `cache/` keeps them:
 `record.ts` is the file's Schema and limits, `homeCache.ts` the writes and deletes, and
-`modules/polaris-home-cache` the files (complete data protection, out of backups; a new native
-module, so rebuild the development app). `feed/quiet.ts` decides what is said of a Connection State:
+`modules/polaris-widgets` holds the files (complete data protection, out of backups). A build whose
+module lacks them keeps nothing and starts from an empty Home. `feed/quiet.ts` decides what is said of a Connection State:
 "Updating" for a first attempt, nothing for a brief drop, else the true state. Screens read
 `shownHostsOf`; anything outside them (widgets, the Live Activity) reads `homeHostsOf`, which never
 holds a kept row. `bunx tear test src/home/cache/homeCache.tear.ts` checks unlinks against late

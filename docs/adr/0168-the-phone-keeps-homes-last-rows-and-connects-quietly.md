@@ -16,7 +16,7 @@ its unlink cut short by the app quitting, while a write of its rows is on its wa
 
 ## Decision
 
-- **One file per linked Host** (`src/home/cache`), written through a local Expo module under
+- **One file per linked Host** (`src/home/cache`), written through the widgets' Expo module under
   complete data protection and out of backups. It holds only what a row draws: no request, reply,
   error, path or Model. It is parsed with a versioned Schema; anything else reads as nothing known.
   A file is at most 200,000 characters, is written at most every 10 seconds and when the app

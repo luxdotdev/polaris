@@ -27,6 +27,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { homeCache } from "../home/cache/index.ts";
+import { linkFresh, sweepUnlinked } from "../home/cache/linkedCache.ts";
 import { type HostRegistry, useHostRegistry } from "../runtime/hosts.tsx";
 import {
   ensureSecrets,
@@ -125,10 +126,8 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
         connectAll(registryRef.current, device.current, linked.current());
       }
 
-      if (stopped) return;
-      setLoaded(true);
-      // What an unlink or a forget cut short left behind.
-      void homeCache?.sweep(linked.current().map(({ hostId }) => hostId));
+      if (!stopped) setLoaded(true);
+      sweepUnlinked(homeCache, linked);
     })();
 
     return () => {
@@ -159,26 +158,15 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       );
 
       if (!outcome.linked) return outcome;
-      const before = new Set(linked.current().map(({ hostId }) => hostId));
 
-      // Before the link clears its revoked mark: it never starts from what an earlier one left.
-      await homeCache?.forget(
-        outcome.hosts.flatMap(({ hostId }) => (before.has(hostId) ? [] : [hostId]))
-      );
-      await linked.add(outcome.hosts, async () => {
+      const connect = await linkFresh(homeCache, linked, outcome.hosts, async () => {
         await saveLink(secrets, outcome.hosts);
       });
+
       device.current ??= makeRelayDevice(linkKeys);
       setKeys(linkKeys);
       // The other Hosts answer once the Desktop App shared this device to them.
-      // One unlinked again while this was saving stays unlinked.
-      const still = new Set(linked.current().map(({ hostId }) => hostId));
-
-      connectAll(
-        registryRef.current,
-        device.current,
-        outcome.hosts.filter(({ hostId }) => still.has(hostId))
-      );
+      connectAll(registryRef.current, device.current, connect);
 
       return outcome;
     },
