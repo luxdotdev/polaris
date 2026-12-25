@@ -46,6 +46,8 @@ type Snap = ReadonlyArray<Run>;
 
 const of = (item: TurnItem) => ({ sessionId: WORKER, turnId: TURN, item });
 
+const asKept = (item: TurnItem) => ({ item, redactText: (text: string) => text });
+
 const record = (run: Run, item: TurnItem) => {
   if (!TurnItem.guards.CommandExecution(item)) throw new Error("expected a command");
   run.recorded = { output: item.output, tree: item.ranOn?.tree };
@@ -54,7 +56,11 @@ const record = (run: Run, item: TurnItem) => {
 const complete = async (app: App, run: Run) => {
   const item = passedItem(app.cwd, { id: run.name, output: run.output });
   const asked = app.tree.asked;
-  const done = await Effect.runPromise(app.codes.completed(workerModel(app.cwd), of(item), item));
+
+  const done = await Effect.runPromise(
+    app.codes.completed(workerModel(app.cwd), of(item), asKept(item))
+  );
+
   record(run, done.item);
 
   if (done.late === null) return;

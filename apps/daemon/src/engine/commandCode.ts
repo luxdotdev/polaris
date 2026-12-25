@@ -148,6 +148,12 @@ const withCode = (item: TurnItem, ranOn: RanOn | undefined): TurnItem =>
     ? item
     : TurnItem.cases.CommandExecution.make({ ...item, ranOn });
 
+/** A completed item as the log keeps it, redacted, and that redaction for what is read later. */
+export interface Kept {
+  readonly item: TurnItem;
+  readonly redactText: (text: string) => string;
+}
+
 interface Completed {
   readonly item: TurnItem;
   readonly late: Effect.Effect<TurnItem | null> | null;
@@ -268,10 +274,14 @@ export class CommandCodes {
 
   /**
    * A command completed: `kept` with the code it passed on, and `late` when that comes after the
-   * wait, for the item to complete again with; null once it isn't needed. `kept` is the item as the
-   * log keeps it, redacted before any wait: a secret may stop being live during one (ADR 0089).
+   * wait, for the item to complete again with; null once it isn't needed. Both are redacted as
+   * of the completion: a secret may stop being live during the wait (ADR 0089).
    */
-  completed(model: ReadModel, of: Item, kept: TurnItem): Effect.Effect<Completed> {
+  completed(
+    model: ReadModel,
+    of: Item,
+    { item: kept, redactText }: Kept
+  ): Effect.Effect<Completed> {
     const { item } = of;
 
     if (!TurnItem.guards.CommandExecution(item) || item.origin === "user")
@@ -300,8 +310,10 @@ export class CommandCodes {
     return Effect.promise(async () => {
       const unread = () => undefined;
 
-      const remember = (ranOn: RanOn | undefined) => {
-        if (ranOn !== undefined) keep(this.known, key, ranOn);
+      const remember = (read: RanOn | undefined) => {
+        if (read === undefined) return undefined;
+        const ranOn = { ...read, root: redactText(read.root) };
+        keep(this.known, key, ranOn);
 
         return ranOn;
       };

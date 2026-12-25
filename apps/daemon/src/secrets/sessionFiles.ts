@@ -22,7 +22,7 @@ import {
   writePrivateFile,
 } from "../platform/windowsNative.ts";
 import { SECRET_MAX_BYTES, SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
-import { Duration, Effect, Exit, Option, Redacted, Schema, Semaphore } from "effect";
+import { Duration, Effect, Exit, identity, Option, Redacted, Schema, Semaphore } from "effect";
 import { rewriteCallOutput } from "../cli/mcpGateway/callFrames.ts";
 import {
   type Json,
@@ -60,6 +60,8 @@ export interface SessionSecretFiles {
    */
   readonly redact: (item: TurnItem) => TurnItem;
   readonly redactText: (text: string) => string;
+  /** `redactText` as it is now, for text known only later: a secret may stop being live by then. */
+  readonly redactorNow: () => (text: string) => string;
   /** Redaction for streamed deltas, keyed by stream, so a secret split across chunks is caught. */
   readonly deltas: StreamRedactor;
 }
@@ -352,6 +354,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       return same(redacted, plain) ? item : reframed(item, decodeItem(redacted), text);
     },
     redactText: (text) => redaction()?.text(text) ?? text,
+    redactorNow: () => redaction()?.text ?? identity,
     deltas: streamRedactor(redaction),
   };
 

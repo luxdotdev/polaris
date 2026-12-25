@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { TurnItem } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, identity, Redacted } from "effect";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
-import { CommandCodes } from "./commandCode.ts";
+import { sessionSecretFiles } from "../secrets/sessionFiles.ts";
+import { CommandCodes, type Kept } from "./commandCode.ts";
 import {
   commandItem,
   HeldTree,
@@ -42,7 +43,7 @@ const codesOf = (waitMs = 60_000, model = workerModel(cwd)) => {
 
   return {
     seen: (item: TurnItem) => Effect.runPromise(codes.seen(model, of(item))),
-    completed: (item: TurnItem, kept = item) =>
+    completed: (item: TurnItem, kept: Kept = { item, redactText: identity }) =>
       Effect.runPromise(codes.completed(model, of(item), kept)),
   };
 };
@@ -98,19 +99,35 @@ test("a tree that comes after the wait completes the newest item again", async (
   expect(late).toMatchObject({ output: "3 pass", ranOn: { root: cwd, tree: treeId(1) } });
 });
 
-test("a late tree completes the item as it was redacted, found by the command as it ran", async () => {
-  const worktree = join(cwd, "hidden");
+test("a secret discarded while the tree is read stays out of the item and its directory", async () => {
+  const secret = "tskey-auth-abc123";
+  const worktree = join(dir, secret);
   mkdirSync(worktree);
-  const codes = codesOf(1);
-  const ran = { command: `cd ${worktree} && bun test`, output: "token hidden" };
-  const shown = { command: `cd ${join(cwd, "[secret]")} && bun test`, output: "token [secret]" };
-  await codes.seen(commandItem(cwd, ran));
-  await tree.settle();
-  const { item, late } = await codes.completed(passedItem(cwd, ran), passedItem(cwd, shown));
-  const again = await settling(Effect.runPromise(late!));
+  const ran = passedItem(worktree, { output: `token ${secret}` });
 
-  expect(item).toMatchObject(shown);
-  expect(again).toMatchObject({ ...shown, ranOn: { root: cwd, tree: treeId(1) } });
+  const again = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const files = yield* sessionSecretFiles(join(dir, "secrets"));
+        const path = files.reserve(WORKER);
+        yield* files.write(WORKER, path, Redacted.make(secret));
+        const codes = codesOf(1, workerModel(worktree));
+        yield* Effect.promise(() => codes.seen(commandItem(worktree)));
+        yield* Effect.promise(() => tree.settle());
+        const kept = { item: files.redact(ran), redactText: files.redactorNow() };
+        const { late } = yield* Effect.promise(() => codes.completed(ran, kept));
+        yield* files.discard(path);
+
+        return yield* Effect.promise(() => settling(Effect.runPromise(late!)));
+      })
+    )
+  );
+
+  expect(again).toMatchObject({
+    output: "token [secret]",
+    ranOn: { root: join(dir, "[secret]"), tree: treeId(1) },
+  });
+  expect(JSON.stringify(again)).not.toContain(secret);
 });
 
 test("Claude Code's own snapshots around a command are used, and no others taken", async () => {

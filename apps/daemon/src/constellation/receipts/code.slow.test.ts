@@ -22,7 +22,7 @@ import {
   Workspace,
   WorktreeRequest,
 } from "@polaris/protocol";
-import { Effect, Layer, Struct } from "effect";
+import { Effect, identity, Layer, Struct } from "effect";
 import { CommandCodes } from "../../engine/commandCode.ts";
 import { AT, C, CID, draft, HOST, LEAD, report, WS } from "../../engine/constellation.testing.ts";
 import { CommandSnapshots } from "../../git/commandSnapshots.ts";
@@ -197,7 +197,11 @@ const ran = Effect.fnUntraced(function* ({
 
   const passed = item("completed");
   const of = { sessionId, turnId, item: passed };
-  const { item: done } = yield* codes.completed(yield* store.model, of, passed);
+
+  const { item: done } = yield* codes.completed(yield* store.model, of, {
+    item: passed,
+    redactText: identity,
+  });
 
   yield* commit(
     DomainEvent.cases.TurnItemCompleted.make({ sessionId, turnId, subagentId: null, item: done })

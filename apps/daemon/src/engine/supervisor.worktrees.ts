@@ -4,6 +4,7 @@ import { DomainEvent, type SessionId, type TurnId, TurnItem, Worktree } from "@p
 import { Effect } from "effect";
 import type { ServiceError } from "../services.ts";
 import type { ReadModel } from "../store/model.ts";
+import type { Kept } from "./commandCode.ts";
 import { worktreeIdFor } from "./decider.ts";
 import type { EngineRuntime } from "./runtime.ts";
 
@@ -76,10 +77,10 @@ export const commandCodes = (rt: EngineRuntime["Service"]) => {
     complete: Effect.fnUntraced(function* <A>(
       model: ReadModel,
       of: RanItem,
-      kept: TurnItem,
+      kept: Kept,
       record: (item: TurnItem) => Effect.Effect<A, ServiceError>
     ) {
-      if (!isCheck(model, of)) return void (yield* record(kept));
+      if (!isCheck(model, of)) return void (yield* record(kept.item));
       const { codes, recordLate } = yield* loaded;
       const { item, late } = yield* codes.completed(model, of, kept);
       yield* record(item);

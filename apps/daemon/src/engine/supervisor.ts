@@ -539,12 +539,13 @@ const make = (
 
     const { turnId, subagentId = null } = event;
 
-    const kept = redact(patchBudgets.take(`${sessionId}:${turnId}`, located));
+    const stored = redact(patchBudgets.take(`${sessionId}:${turnId}`, located));
+    const kept = { item: stored, redactText: secrets.files.redactorNow() };
 
     const record = (completed: TurnItem) =>
       rt.recordFor(sessionId, (_record, current) => {
-        // The directory it ran in was read since, so an item with one is redacted again.
-        const shown = completed === kept ? kept : redact(completed);
+        // An item with its code may come after a wait: what became secret since is redacted too.
+        const shown = completed === stored ? stored : redact(completed);
         const item = foldNavigatorReply(shown, current, sessionId, fromWatch);
 
         return [DomainEvent.cases.TurnItemCompleted.make({ sessionId, turnId, item, subagentId })];
