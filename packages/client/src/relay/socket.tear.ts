@@ -15,6 +15,7 @@ import {
   type StaticKeyPair,
 } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
+import { OVERSLEPT_MS } from "../suspension.ts";
 import { openSession, type RelayPeer } from "./session.ts";
 import { type PeerListener, RelaySocket, STALE_DIAL_MS, STANDBY_AFTER_MS } from "./socket.ts";
 
@@ -53,6 +54,7 @@ type Act =
   | { readonly op: "drop" }
   | { readonly op: "die" }
   | { readonly op: "front" }
+  | { readonly op: "sleep" }
   | { readonly op: "backpressure"; readonly on: boolean }
   | { readonly op: "suspect" }
   | { readonly op: "advance"; readonly ms: number };
@@ -137,7 +139,15 @@ class FakeWebSocket {
   }
 }
 
+/** While the app is suspended, its waits end and messages arrive only once it wakes. */
+interface Sleep {
+  readonly due: Array<() => void>;
+  readonly unread: Array<() => void>;
+}
+
 interface RelayState {
+  /** Null while the app runs. */
+  asleep: Sleep | null;
   activeWs: FakeWebSocket | null;
   backpressure: boolean;
   readonly listeners: Array<ListenerRecord>;
@@ -188,6 +198,7 @@ const createHarness = async (): Promise<RelayHarness> => {
   const OriginalWebSocket = globalThis.WebSocket;
 
   const state: RelayState = {
+    asleep: null,
     activeWs: null,
     backpressure: false,
     listeners: [],
@@ -243,6 +254,11 @@ const createHarness = async (): Promise<RelayHarness> => {
   };
 
   class TrialWebSocket extends FakeWebSocket {
+    override receive(data: string | ArrayBuffer): void {
+      if (state.asleep === null) super.receive(data);
+      else state.asleep.unread.push(() => super.receive(data));
+    }
+
     constructor(url: string) {
       super(url, handleSend, handleClose);
       const live = state.activeWs;
@@ -270,6 +286,25 @@ const createHarness = async (): Promise<RelayHarness> => {
     reconnect: true,
     backoff: () => BACKOFF_MS,
     probeTimeoutMs: PROBE_TIMEOUT_MS,
+    scheduleProbe: (fn, ms) => {
+      let cancelled = false;
+
+      const run = () => {
+        if (!cancelled) fn();
+      };
+
+      const id = setTimeout(() => {
+        if (state.asleep === null) run();
+        else state.asleep.due.push(run);
+      }, ms);
+
+      return {
+        cancel: () => {
+          cancelled = true;
+          clearTimeout(id);
+        },
+      };
+    },
   });
 
   const origListen = socket.listen.bind(socket);
@@ -344,6 +379,26 @@ const comeToFront = ({ socket, state }: RelayHarness) => {
   // Each of three Hosts on the relay says so.
 
   for (let host = 0; host < 3; host++) socket.cameToFront();
+};
+
+/**
+ * A glance at the app, suspended before the relay's answer is there. Waking, the waits that fell
+ * due end first, and only then is what arrived read.
+ */
+const sleep = async (
+  { socket, state }: RelayHarness,
+  clock?: { advanceMs(ms: number): Promise<void> }
+) => {
+  if (state.asleep !== null) return;
+  const asleep: Sleep = { due: [], unread: [] };
+
+  socket.cameToFront();
+  state.asleep = asleep;
+  await clock?.advanceMs(PROBE_TIMEOUT_MS + OVERSLEPT_MS);
+  state.asleep = null;
+
+  for (const run of [...asleep.due, ...asleep.unread]) run();
+  state.readyBy = null;
 };
 
 /** The relay ends the socket, as when it restarts. */
@@ -435,6 +490,11 @@ const perform = async (
       break;
     }
 
+    case "sleep": {
+      await sleep(h, clock);
+      break;
+    }
+
     case "backpressure": {
       h.state.backpressure = a.on;
 
@@ -482,6 +542,7 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
       choice<Act>({ op: "advance", ms: READY_WITHIN_MS + 1 }, 4),
       choice<Act>({ op: "advance", ms: STALE_DIAL_MS }, 1),
       choice<Act>({ op: "front" }, 4),
+      choice<Act>({ op: "sleep" }, 2),
       choice<Act>({ op: "suspect" }, 1),
     ];
 

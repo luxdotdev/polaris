@@ -32,7 +32,9 @@ its unlink cut short by the app quitting, while a write of its rows is on its wa
   `shownConnectionOf` decides what is said of it. A first attempt after a launch or a resume reads
   "Updating" until an attempt fails or 10 seconds pass; a resume says nothing for its first second.
   A drop while the app is in front stays unsaid for 5 seconds, as before. Needs Attention, and a
-  Host that goes Offline while in front, are named at once.
+  Host that goes Offline while in front, are named at once. A resume is the connection's own
+  `frontAt` (ADR 0167). A link found dead just after one is only known to be the resume's by time, so
+  a drop within 8 seconds of it counts as such.
 
 ## Consequences
 

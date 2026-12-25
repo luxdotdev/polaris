@@ -19,6 +19,7 @@ import {
 } from "@polaris/protocol/relay";
 import { proveToRelay, type RelayIdentity } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
+import { overslept } from "../suspension.ts";
 import { Pacer } from "./pacer.ts";
 
 const BACKOFF_MIN_MS = 500;
@@ -227,8 +228,16 @@ export class RelaySocket {
     }, STANDBY_AFTER_MS);
   }
 
+  /** Calls `fn` after `ms` of the app running: a wait it was suspended in starts over. */
   private schedule(fn: () => void, ms: number): RelaySocketTimer {
-    return (this.options.scheduleProbe ?? defaultSchedule)(fn, ms);
+    const since = Date.now();
+
+    let timer = (this.options.scheduleProbe ?? defaultSchedule)(() => {
+      if (overslept(since, ms)) timer = this.schedule(fn, ms);
+      else fn();
+    }, ms);
+
+    return { cancel: () => timer.cancel() };
   }
 
   /** Recycles `ws` if nothing at all arrives on it before the probe's wait ends. */

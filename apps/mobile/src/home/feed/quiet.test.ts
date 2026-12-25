@@ -4,6 +4,7 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { RECONNECT_GRACE_MS } from "../../runtime/useAfter.ts";
 import {
   OPENING_WAIT_MS,
+  type QuietSource,
   RESUME_BRIEF_MS,
   RESUME_WINDOW_MS,
   ShownConnection,
@@ -60,31 +61,17 @@ describe("a connection followed", () => {
   });
 
   const follow = (state: ConnectionState) => {
-    let status = { state, attempt: 0 };
+    let status: ReturnType<QuietSource["status"]> = { state };
     let changed = () => {};
 
-    let resumed = () => {};
+    const track = trackQuiet({
+      status: () => status,
+      subscribe: (listener) => {
+        changed = listener;
 
-    let at: number | null = null;
-
-    const track = trackQuiet(
-      {
-        status: () => status,
-        subscribe: (listener) => {
-          changed = listener;
-
-          return () => {};
-        },
+        return () => {};
       },
-      {
-        at: () => at,
-        subscribe: (listener) => {
-          resumed = listener;
-
-          return () => {};
-        },
-      }
-    );
+    });
 
     const heard: ShownConnection[] = [];
 
@@ -94,12 +81,12 @@ describe("a connection followed", () => {
       get: track.get,
       heard,
       say: (next: ConnectionState, attempt = 0) => {
-        status = { state: next, attempt };
+        status = { ...status, state: next, attempt };
         changed();
       },
       resume: () => {
-        at = Date.now();
-        resumed();
+        status = { ...status, frontAt: Date.now() };
+        changed();
       },
     };
   };

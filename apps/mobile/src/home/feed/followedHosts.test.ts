@@ -58,6 +58,7 @@ const connectedHost = (hostId: string) => {
     epoch: 1,
     latencyMs: null,
     lastSeenAt: null,
+    frontAt: null,
   };
 
   const connection: HostConnection = {

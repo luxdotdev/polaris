@@ -8,6 +8,7 @@ import {
 } from "@polaris/protocol/relay";
 import { generateRelayIdentity, generateStaticKeyPair } from "@polaris/protocol/relay/party";
 import { Option, Predicate } from "effect";
+import { OVERSLEPT_MS } from "../suspension.ts";
 import { openSession } from "./session.ts";
 import {
   PROBE_TIMEOUT_MS,
@@ -213,6 +214,43 @@ describe("a relay socket a session found quiet", () => {
     await relay.waitProbes(1);
     timer.fire();
     await relay.waitDials(2);
+
+    expect(lost).toEqual(["the relay stopped answering"]);
+  });
+});
+
+describe("a relay socket whose app is suspended with a probe unanswered", () => {
+  test("keeps its sessions when the answer is read only after the overdue waits end", async () => {
+    const { relay, socket, lost, timers } = await setup();
+    const before = socket.heardMark;
+    relay.state.answering = false;
+    setSystemTime(Date.now());
+
+    socket.cameToFront();
+    const [probe, standby] = [await timers.nextTimer(), await timers.nextTimer()];
+    await relay.waitProbes(1);
+    setSystemTime(Date.now() + PROBE_TIMEOUT_MS + OVERSLEPT_MS);
+    standby.fire();
+    probe.fire();
+    relay.answer(relay.sockets[0]!);
+    await waitUntilChanged(socket, () => socket.heardSince(before));
+
+    expect(lost).toEqual([]);
+    expect(relay.state.dials).toBe(1);
+  });
+
+  test("is still given up when nothing answers once the app runs again", async () => {
+    const { relay, socket, lost, timers } = await setup();
+    relay.state.answering = false;
+    setSystemTime(Date.now());
+
+    socket.suspect("the relay stopped answering");
+    const slept = await timers.nextTimer();
+    setSystemTime(Date.now() + PROBE_TIMEOUT_MS + OVERSLEPT_MS);
+    slept.fire();
+    const awake = await timers.nextTimer();
+    expect(awake.ms).toBe(PROBE_TIMEOUT_MS);
+    awake.fire();
 
     expect(lost).toEqual(["the relay stopped answering"]);
   });

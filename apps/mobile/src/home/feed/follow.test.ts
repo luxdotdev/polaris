@@ -34,6 +34,7 @@ const fakeLink = () => {
     epoch: 0,
     latencyMs: null,
     lastSeenAt: null,
+    frontAt: null,
   };
 
   const link: HostLink = {

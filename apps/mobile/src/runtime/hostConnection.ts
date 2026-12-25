@@ -12,7 +12,13 @@ import {
   type ReconnectPolicy,
 } from "@polaris/client/connection";
 import { ConnectFailure, olderSide } from "@polaris/client/failures";
-import { type ClientBlobs, connectRpc, type DaemonClient } from "@polaris/client/rpc";
+import {
+  type ClientBlobs,
+  connectRpc,
+  type DaemonClient,
+  type RpcConnection,
+} from "@polaris/client/rpc";
+import { overslept } from "@polaris/client/suspension";
 import {
   type ByteTransport,
   type Capability,
@@ -57,6 +63,8 @@ export interface HostStatus {
   readonly latencyMs: number | null;
   /** When the Host last answered: the latest hello, or the moment the connection dropped. */
   readonly lastSeenAt: number | null;
+  /** When the app last came back to the front (`checkAlive`); null before it ever did. */
+  readonly frontAt: number | null;
 }
 
 /** A connection that answered hello: its RPC client stays valid until the epoch changes. */
@@ -157,6 +165,29 @@ const failureOf = (cause: Cause.Cause<unknown>): ConnectFailure => {
   return transient("connection-lost", error instanceof Error ? error.message : String(error));
 };
 
+/**
+ * One ping, answered within `waitMs` or the connection is dropped. A wait the app was suspended
+ * in says nothing of the Host, whose pong may be unread still: it pings again.
+ */
+const provenAlive = (
+  connection: Pick<RpcConnection, "roundTrip" | "drop">,
+  waitMs: number
+): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const since = Date.now();
+
+    return connection.roundTrip.pipe(
+      Effect.timeoutOrElse({
+        duration: waitMs,
+        orElse: () =>
+          overslept(since, waitMs)
+            ? provenAlive(connection, waitMs)
+            : connection.drop("the host stopped answering"),
+      }),
+      Effect.asVoid
+    );
+  });
+
 /** Waits `delay` ms, or until `wake` is called; null waits only for `wake`. */
 const sleeper = () => {
   let wake = () => {};
@@ -183,6 +214,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
   let latencyMs: number | null = null;
   let lastSeenAt: number | null = null;
   let nextAttemptAt: number | null = null;
+  let frontAt: number | null = null;
   let closed = false;
   let current: Fiber.Fiber<never, unknown> | null = null;
   let attemptedAt = 0;
@@ -209,6 +241,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
     epoch: snapshot.context.epoch,
     latencyMs,
     lastSeenAt,
+    frontAt,
   });
 
   let status = statusNow();
@@ -304,13 +337,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
         host = hello.host;
         capabilities = hello.capabilities;
         lastSeenAt = Date.now();
-        alive = connection.roundTrip.pipe(
-          Effect.timeoutOrElse({
-            duration: options.aliveTimeoutMs ?? ALIVE_TIMEOUT_MS,
-            orElse: () => connection.drop("the host stopped answering"),
-          }),
-          Effect.asVoid
-        );
+        alive = provenAlive(connection, options.aliveTimeoutMs ?? ALIVE_TIMEOUT_MS);
         live = {
           epoch,
           client: connection.client,
@@ -401,18 +428,25 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
     },
     checkAlive: () => {
       if (closed) return;
+      frontAt = Date.now();
       options.transport.cameToFront?.();
 
       if (alive !== null) {
+        changed();
         Effect.runFork(alive);
 
         return;
       }
 
-      snapshot = connectionMachine.transition(snapshot, { type: "resumed", now: Date.now() })[0];
+      snapshot = connectionMachine.transition(snapshot, { type: "resumed", now: frontAt })[0];
 
       // Only the user can fix it: the machine left it waiting for them.
-      if (connectionStateOf(snapshot) === "needs-attention") return;
+      if (connectionStateOf(snapshot) === "needs-attention") {
+        changed();
+
+        return;
+      }
+
       nextAttemptAt = null;
       changed();
       waiting.wake();

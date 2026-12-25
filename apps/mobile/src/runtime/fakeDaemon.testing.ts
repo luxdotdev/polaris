@@ -46,12 +46,27 @@ export interface FakeDaemon {
   readonly open: Effect.Effect<ByteTransport, never, Scope.Scope>;
   /** Nothing gets through any more, and nothing closes. */
   readonly die: () => void;
+  /** The Daemon's answers stay on their way until `release`. */
+  readonly hold: () => void;
+  readonly release: () => void;
+  /** How many pings reached the Daemon. */
+  readonly pings: () => number;
 }
 
 export const fakeDaemon = (): FakeDaemon => {
-  const path = { dead: false };
+  const path = { dead: false, held: false, pings: 0 };
+  const onTheirWay: Array<() => void> = [];
 
   return {
+    pings: () => path.pings,
+    hold: () => {
+      path.held = true;
+    },
+    release: () => {
+      path.held = false;
+
+      for (const arrive of onTheirWay.splice(0)) arrive();
+    },
     die: () => {
       path.dead = true;
     },
@@ -63,13 +78,19 @@ export const fakeDaemon = (): FakeDaemon => {
         incoming: Stream.fromQueue(inbox),
         write: (bytes) =>
           Effect.sync(() => {
-            if (!path.dead) Queue.offerUnsafe(outbox, bytes);
+            if (path.dead) return;
+
+            if (path.held && outbox === toPhone)
+              onTheirWay.push(() => Queue.offerUnsafe(outbox, bytes));
+            else Queue.offerUnsafe(outbox, bytes);
           }),
         close: Effect.sync(() => Queue.endUnsafe(outbox)),
       });
 
       const daemon: Wire = yield* makeWire(side(toDaemon, toPhone), (text) => {
         const message = decodeSent(text);
+
+        if (Predicate.isTagged(message, "Ping")) path.pings += 1;
 
         const reply = Predicate.isTagged(message, "Ping")
           ? constPong
