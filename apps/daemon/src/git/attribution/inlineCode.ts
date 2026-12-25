@@ -2,6 +2,7 @@
  * Whether a program given inline to an interpreter (`python3 -c`, `perl -e`, a here-document) can
  * leave a process running (ADR 0153). What a module or file it loads starts isn't seen. Pure.
  */
+import { strings } from "./quotes.ts";
 
 /** Starts a process it needn't wait for, in the syntax of a call: a file may only hold prose. */
 const CALLS_START =
@@ -18,16 +19,24 @@ const RUNS_TEXT =
 /** Perl's and Ruby's own quotes for a shell command, whose text isn't read. */
 const SHELL_QUOTE = /(?<![\w$@%&-])(?:qx\s*[^\w\s,;=)]|%x[^\w\s])/;
 
-/** Node's `exec` is waited for only while the program itself goes on. */
-const LEAVES_EXEC = /\bchild_process\b[^]*\bexec(?:File)?\s*\([^]*\bprocess\.exit\b/;
+/** What a program does, in this order, to leave Node's `exec` behind: it waits only while it goes on. */
+const LEAVES_EXEC = [/\bchild_process\b/, /\bexec(?:File)?\s*\(/, /\bprocess\.exit\b/];
 
-const STRING = /'''[^]*?'''|"""[^]*?"""|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g;
+/** Whether `steps` match one after another: the first match of each is enough, so linear. */
+const inOrder = (code: string, steps: ReadonlyArray<RegExp>): boolean => {
+  let rest = code;
+
+  for (const step of steps) {
+    const found = step.exec(rest);
+
+    if (found === null) return false;
+    rest = rest.slice(found.index + found[0].length);
+  }
+
+  return true;
+};
 
 const LIST = /\[[^[\]]*\]/g;
-
-const inside = (text: string) => text.replace(/^(?:'''|"""|['"`])|(?:'''|"""|['"`])$/g, "");
-
-const strings = (code: string) => (code.match(STRING) ?? []).map(inside);
 
 export interface InlineCode {
   readonly code: string;
@@ -45,7 +54,7 @@ export const codeLeaves = (
   // An escape in `$'…'` would hide the word after it.
   const code = written.replace(/\\[nrt]/g, " ");
 
-  if (CALLS_START.test(code) || LEAVES_EXEC.test(code)) return true;
+  if (CALLS_START.test(code) || inOrder(code, LEAVES_EXEC)) return true;
 
   if (given && (MAY_START.test(code) || SHELL_QUOTE.test(code))) return true;
 

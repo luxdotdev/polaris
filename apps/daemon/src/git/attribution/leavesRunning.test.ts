@@ -190,3 +190,8 @@ test("commands nested deeper than anyone writes count as leaving something runni
   expect(leavesRunning(nested(4))).toBe(false);
   expect(leavesRunning(nested(12))).toBe(true);
 });
+
+test("a here-document ends at a line that starts with its word", () => {
+  expect(leavesRunning("cat > notes.md <<EOF\nuntil EOF nohup make\nEOF")).toBe(false);
+  expect(leavesRunning("cat > notes.md <<EOF\npears\nEOF\nnohup make")).toBe(true);
+});

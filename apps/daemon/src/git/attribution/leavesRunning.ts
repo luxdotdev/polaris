@@ -3,12 +3,9 @@
  * writes come later, where no snapshot sees them. A script that detaches by itself isn't seen. Pure.
  */
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
+import { hereDocuments } from "./hereDocuments.ts";
 import { codeLeaves, type InlineCode } from "./inlineCode.ts";
 import { pipedPrograms } from "./pipes.ts";
-
-/** A here-document: the rest of its first line, continued lines too, then its text. Not `$((1<<N))`. */
-const HEREDOC =
-  /(?<!<)<<-?[ \t]*(["']?)([\w.-]+)(?![\w.-]|\)\))\1(?=((?:\\\r?\n|[^\n])*))\3\n([^]*?)\n?[ \t]*\2(?![^\s;&|)"'`])/g;
 
 /** A line continued, an escape, a comment, or a quoted stretch: none is an operator. */
 const NOT_SYNTAX = /\\\r?\n|\\.|(?<![^\s;&|(])#[^\n]*|'[^']*'|"(?:\\[^]|[^"\\])*"/g;
@@ -171,30 +168,23 @@ const endsQuoted = (before: string) =>
 
 /** A command's text apart from its here-documents, and what of them a shell runs. */
 const apart = (command: string) => {
+  const { text, documents } = hereDocuments(command);
   const run = new Set<string>();
-  const documents: Array<string> = [];
-
-  const text = command.replace(
-    HEREDOC,
-    (_whole, quote: string, _end: string, rest: string, body: string, at: number) => {
-      documents.push(body);
-
-      // The shell runs an unquoted document's substitutions itself.
-      if (
-        (quote === "" && SUBSTITUTION.test(body)) ||
-        documents.length > MANY ||
-        endsQuoted(command.slice(0, at))
-      )
-        run.add(body);
-
-      return ` ${rest}\n`;
-    }
-  );
 
   // Whichever shell the command starts may read any of them, or a script one was written to.
-  if (SHELL.test(text)) for (const body of documents) run.add(body);
+  const shell = SHELL.test(text);
 
-  return { text, documents, run };
+  for (const [index, { at, quoted, body }] of documents.entries())
+    // The shell runs an unquoted document's substitutions itself.
+    if (
+      shell ||
+      (!quoted && SUBSTITUTION.test(body)) ||
+      index >= MANY ||
+      endsQuoted(command.slice(0, at))
+    )
+      run.add(body);
+
+  return { text, documents: documents.map(({ body }) => body), run };
 };
 
 /** A word that reads the same without its quotes. */
