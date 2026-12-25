@@ -23,7 +23,15 @@ export interface HomeHost {
   readonly followed: FollowedHost;
   /** The last failure's own line (the relay or SSH's words); absent or null when there is none. */
   readonly failure?: string | null;
+  /** Its rows are the last launch's: shown, never counted or answered (ENG-1821). */
+  readonly cached?: boolean;
+  /** Its first attempt or Snapshot is on its way: said quietly, in place of an away state. */
+  readonly updating?: boolean;
 }
+
+/** Whether a Host's rows are as last seen: it is away, or hasn't confirmed them since the launch. */
+export const isStale = (host: HomeHost): boolean =>
+  host.connection !== "connected" || host.cached === true;
 
 /** "Can't reach your hosts" (MX-AV): a Host's own failure line, and whether Polaris still tries. */
 export interface Unreachable {
@@ -57,7 +65,7 @@ export interface SessionRow {
   readonly replyPreview: string | null;
   /** When the row's age counts from (ms since epoch). */
   readonly since: number;
-  /** The Host isn't connected: the row is as last seen and can't be acted on. */
+  /** The Host isn't connected or hasn't answered yet: the row is as last seen, not to act on. */
   readonly stale: boolean;
   /** Its Host's Connection State, which names a stale row's state (away.ts). */
   readonly connection: ConnectionState;
@@ -107,6 +115,8 @@ export interface Home {
   readonly working: number;
   /** A Host that isn't connected, named ("Linux VM reconnecting"), or a count of them. */
   readonly attention: string | null;
+  /** A Host is on its way: the counts are of the Hosts that have answered. */
+  readonly updating: boolean;
   readonly workspaceCount: number;
   readonly chips: ReadonlyArray<WorkspaceChip>;
   readonly sections: {
@@ -120,9 +130,9 @@ export interface Home {
 /** Recent stops here; older agent sessions stay on the Desktop App's list. */
 export const RECENT_LIMIT = 30;
 
-const WORKING: ReadonlySet<Session["state"]> = new Set(["starting", "working"]);
+export const WORKING: ReadonlySet<Session["state"]> = new Set(["starting", "working"]);
 
-const ACTIVE_CONSTELLATION: ReadonlySet<ConstellationListing["state"]> = new Set([
+export const ACTIVE_CONSTELLATION: ReadonlySet<ConstellationListing["state"]> = new Set([
   "planning",
   "running",
   "paused",
@@ -147,7 +157,8 @@ const attentionLine = (hosts: ReadonlyArray<HomeHost>): string | null => {
   return `${counted(words.length, "host")} not connected`;
 };
 
-const isListed = (session: Session) => session.state !== "archived" && session.origin == null;
+export const isListed = (session: Session) =>
+  session.state !== "archived" && session.origin == null;
 
 interface Placed {
   readonly host: HomeHost;
@@ -188,7 +199,7 @@ const sessionRow = ({ host, entry, workspaceName, quietLead }: Placed): SessionR
     approval,
     replyPreview: entry.replyPreview,
     since: Date.parse(approval?.openedAt ?? entry.session.updatedAt),
-    stale: host.connection !== "connected",
+    stale: isStale(host),
     connection: host.connection,
   };
 };
@@ -236,7 +247,7 @@ const constellationRows = (
             leadSince,
             navigator === null ? leadSince : Date.parse(navigator.session.updatedAt)
           ),
-          stale: host.connection !== "connected",
+          stale: isStale(host),
           connection: host.connection,
         },
       ];
@@ -291,7 +302,9 @@ export const refusalOf = (hosts: ReadonlyArray<HomeHost>): string | null => {
   return hosts.length === 1 ? error : `${shortHostName(host.name)}: ${error}`;
 };
 
-const waiting = (host: HostReach) => host.connection === "connected" && !host.seen && !host.refused;
+/** On its way: connected, or quietly so, with neither a Snapshot nor a refusal yet. */
+export const waiting = (host: HostReach) =>
+  host.connection === "connected" && !host.seen && !host.refused;
 
 export const emptyOf = (
   hosts: ReadonlyArray<HostReach>,
@@ -350,16 +363,19 @@ export const buildHome = (hosts: ReadonlyArray<HomeHost>, workspace: string | nu
     .sort(newestFirst)
     .slice(0, RECENT_LIMIT);
 
+  // A cached row is drawn in its place but never counted: only its Host knows if it still holds.
+  const confirmed = placed.filter((p) => p.host.cached !== true);
   const names = chipsOf(hosts, placed);
   const missing = missingWorkspaces(hosts);
 
   return {
     hostCount: hosts.length,
-    needsYou: placed.filter(needsYou).length,
-    working: placed.filter(
+    needsYou: confirmed.filter(needsYou).length,
+    working: confirmed.filter(
       (p) => !needsYou(p) && !isWorkerSession(p.entry.session) && WORKING.has(p.entry.session.state)
     ).length,
     attention: attentionLine(hosts),
+    updating: hosts.some((host) => host.updating === true),
     workspaceCount: names.length,
     chips: [
       { name: null, label: "All workspaces", missing: false },

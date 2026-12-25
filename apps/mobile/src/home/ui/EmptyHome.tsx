@@ -58,18 +58,22 @@ const useStyles = themedStyles((c) => ({
 }));
 
 /** Quiet wells where rows will land; nothing moves, as only Working loops. */
-const Loading = ({ styles }: { readonly styles: Styles }) => (
-  <View
-    style={styles.loading}
-    accessible
-    accessibilityRole="progressbar"
-    accessibilityLabel="Loading agent sessions"
-  >
-    {[1, 0.6, 0.3].map((opacity) => (
-      <Decoration key={opacity} alpha={opacity} style={styles.ghost} />
-    ))}
-  </View>
-);
+export const LoadingWells = () => {
+  const styles = useStyles();
+
+  return (
+    <View
+      style={styles.loading}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel="Loading agent sessions"
+    >
+      {[1, 0.6, 0.3].map((opacity) => (
+        <Decoration key={opacity} alpha={opacity} style={styles.ghost} />
+      ))}
+    </View>
+  );
+};
 
 /** Home's empties that raise the horizon (MX-AV): the screen drops its own foot horizon for them. */
 export const raisesHorizon = (empty: HomeEmpty | null) =>
@@ -147,7 +151,7 @@ export const EmptyHome = ({
         />
       </Raised>
     ),
-    Loading: () => <Loading styles={styles} />,
+    Loading: () => <LoadingWells />,
     Unreachable: ({ unreachable }) => (
       <Raised styles={styles}>
         <UnreachablePanel unreachable={unreachable} line={UNREACHABLE_LINE} onHosts={onHosts} />

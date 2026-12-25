@@ -67,9 +67,25 @@ describe("the Review tab", () => {
     expect(ready.empty).toBeNull();
   });
 
-  test("says why it is empty: no hosts, none reached yet, or nothing to review", () => {
+  test("says why it is empty: no hosts, none reached, or nothing to review", () => {
     expect(readyToReview([]).empty).toBe("no-hosts");
-    expect(readyToReview([host("Vega Studio", null)]).empty).toBe("unreachable");
+    expect(readyToReview([host("Vega Studio", null, "offline")]).empty).toBe("unreachable");
     expect(readyToReview([host("Vega Studio", [snapshot(), synchronized()])]).empty).toBe("none");
+  });
+
+  test("is loading, not unreachable, while a Host is on its way", () => {
+    const hosts = [host("Vega Studio", null), host("Linux VM", null, "offline")];
+
+    expect(readyToReview(hosts).empty).toBe("loading");
+  });
+
+  test("draws a cached Host's rows as stale and leaves them out of the badge", () => {
+    const ready = readyToReview([studio, { ...vm, connection: "connected", cached: true }]);
+
+    expect(ready.rows.map((row) => [row.hostId, row.stale])).toEqual([
+      ["Linux VM", true],
+      ["Vega Studio", false],
+    ]);
+    expect(ready.count).toBe(1);
   });
 });

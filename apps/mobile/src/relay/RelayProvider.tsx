@@ -26,6 +26,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { homeCache } from "../home/cache/index.ts";
 import { type HostRegistry, useHostRegistry } from "../runtime/hosts.tsx";
 import {
   ensureSecrets,
@@ -91,7 +92,12 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
   const [keys, setKeys] = useState<DeviceKeys | null>(null);
 
   const [linked] = useState(() =>
-    createLinkedHosts<LinkedHost>({ keep: keepHosts, forget: forgetLink, mark: markRevoked })
+    createLinkedHosts<LinkedHost>({
+      keep: keepHosts,
+      forget: forgetLink,
+      mark: markRevoked,
+      dropped: (hostIds) => void homeCache?.forget(hostIds),
+    })
   );
 
   const hosts = useSyncExternalStore(linked.subscribe, linked.current);
@@ -119,7 +125,10 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
         connectAll(registryRef.current, device.current, linked.current());
       }
 
-      if (!stopped) setLoaded(true);
+      if (stopped) return;
+      setLoaded(true);
+      // What an unlink or a forget cut short left behind.
+      void homeCache?.sweep(linked.current().map(({ hostId }) => hostId));
     })();
 
     return () => {
@@ -150,13 +159,26 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       );
 
       if (!outcome.linked) return outcome;
+      const before = new Set(linked.current().map(({ hostId }) => hostId));
+
+      const added = outcome.hosts.flatMap(({ hostId }) => (before.has(hostId) ? [] : [hostId]));
+
       await linked.add(outcome.hosts, async () => {
+        // First: a new link never starts from what an earlier one left behind.
+        await homeCache?.forget(added);
         await saveLink(secrets, outcome.hosts);
       });
       device.current ??= makeRelayDevice(linkKeys);
       setKeys(linkKeys);
       // The other Hosts answer once the Desktop App shared this device to them.
-      connectAll(registryRef.current, device.current, outcome.hosts);
+      // One unlinked again while this was saving stays unlinked.
+      const still = new Set(linked.current().map(({ hostId }) => hostId));
+
+      connectAll(
+        registryRef.current,
+        device.current,
+        outcome.hosts.filter(({ hostId }) => still.has(hostId))
+      );
 
       return outcome;
     },

@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useHosts } from "../../runtime/hosts.tsx";
+import { homeCache } from "../cache/index.ts";
 import type { HomeHost } from "../model/home.ts";
 import {
   type FollowedHostState,
@@ -27,7 +28,7 @@ const FollowedHosts = createContext<FollowedHostsStore | null>(null);
 /** Follows every Host once, under the screens, so leaving Home doesn't drop the feeds. */
 export const FollowedHostsProvider = ({ children }: { readonly children: ReactNode }) => {
   const connections = useHosts();
-  const [store] = useState(followedHostsStore);
+  const [store] = useState(() => followedHostsStore(homeCache));
 
   useEffect(() => {
     store.follow(connections);
@@ -45,7 +46,10 @@ export const useFollowedHosts = (): ReadonlyArray<FollowedHostState> => {
   return useSyncExternalStore(store.subscribe, store.snapshot);
 };
 
-/** The followed Hosts as Home's model reads them, named by their hostname once it is known. */
+/**
+ * The followed Hosts as Home's model reads them, named by their hostname once it is known. Live
+ * feeds and true Connection States only: screens draw `shownHostsOf` instead.
+ */
 export const homeHostsOf = (hosts: ReadonlyArray<FollowedHostState>): ReadonlyArray<HomeHost> =>
   hosts.map(({ connection, status, followed }) => ({
     hostId: connection.hostId,

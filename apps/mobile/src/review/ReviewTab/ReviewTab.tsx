@@ -9,8 +9,8 @@ import { Match } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, SectionList, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useSettledHosts } from "../../home/feed/settled.ts";
-import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
+import { shownHostsOf } from "../../home/feed/shownHosts.ts";
+import { useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
 import {
   type HomeHost,
@@ -18,7 +18,7 @@ import {
   type SessionRow,
   unreachableOf,
 } from "../../home/model/home.ts";
-import { UnreachablePanel } from "../../home/ui/EmptyHome.tsx";
+import { LoadingWells, UnreachablePanel } from "../../home/ui/EmptyHome.tsx";
 import { Horizon } from "../../horizon/index.tsx";
 import { useTabFoot } from "../../horizon/tab.tsx";
 import { useMenuActions } from "../../menus/index.ts";
@@ -62,7 +62,7 @@ const useDevQueue = (): DevQueue | null => {
 
 const useReady = (): Ready => {
   const followed = useFollowedHosts();
-  const live = useSettledHosts(useMemo(() => homeHostsOf(followed), [followed]));
+  const live = useMemo(() => shownHostsOf(followed), [followed]);
   const hosts = useDevQueue()?.hosts ?? live;
 
   return { hosts, ready: useMemo(() => readyToReview(hosts), [hosts]) };
@@ -104,6 +104,7 @@ const Empty = ({
         action={{ label: "Link this iPhone", onPress: onLink, primary: true }}
       />
     )),
+    Match.when("loading", () => <LoadingWells />),
     Match.when("unreachable", () => (
       <UnreachablePanel
         unreachable={unreachableOf(hosts)}

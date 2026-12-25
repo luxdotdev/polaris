@@ -190,8 +190,9 @@ const turnLabel = (item: QueueItem): string =>
 const parts = (...all: ReadonlyArray<string | null>) =>
   all.filter((part): part is string => part !== null).join(" · ");
 
+/** The Host's name, unless the row already leads with it and its Connection State. */
 const hostLabel = (item: QueueItem, withHost: boolean): string | null =>
-  withHost ? shortHostName(item.row.hostName) : null;
+  withHost && item.row.connection === "connected" ? shortHostName(item.row.hostName) : null;
 
 /** A stale row leads with its Host's Connection State, so the label survives truncation. */
 const away = (item: QueueItem, withHost: boolean): string | null =>
@@ -205,11 +206,7 @@ export interface HeroLine {
 
 export const heroLine = (item: QueueItem, withHost: boolean): HeroLine => ({
   away: away(item, withHost),
-  detail: parts(
-    turnLabel(item),
-    item.row.stale ? null : hostLabel(item, withHost),
-    filesLabel(item.turn)
-  ),
+  detail: parts(turnLabel(item), hostLabel(item, withHost), filesLabel(item.turn)),
 });
 
 /** A well's line: "Turn 3 · 2 files · attic-rpi"; a clean one says "no findings" before the host. */
@@ -219,7 +216,7 @@ export const wellMeta = (item: QueueItem, withHost: boolean): string =>
     turnLabel(item),
     filesLabel(item.turn),
     isClean(item) ? "no findings" : null,
-    item.row.stale ? null : hostLabel(item, withHost)
+    hostLabel(item, withHost)
   );
 
 /** What the read says before the Risk Summary can: undefined once the Turn is read and followed. */
