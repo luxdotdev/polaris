@@ -18,6 +18,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Schema, Struct } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
+import { inJson } from "../../store/naming.ts";
 import type { Sessions, SessionTurns, WorktreePaths } from "./neighbours.ts";
 import { type LeftStore, ReadTurns } from "./outliving.ts";
 
@@ -44,7 +45,7 @@ interface Removed {
   readonly turns: ReadonlyMap<TurnId, RemovedTurn>;
 }
 
-/** A removed session's work was over by then: only an archived one can be. */
+/** A removed session's work was over by then, recorded or not: only an archived one can be. */
 interface Gone {
   readonly session: AgentSession;
   readonly at: string;
@@ -204,7 +205,7 @@ const withTurnsOf = <S extends ReachStore>(store: S, removed: Removed): S => {
 
   /** Whether an item holds the name of a folder of `paths`, in any spelling a volume may take. */
   const names = Effect.fnUntraced(function* (one: RemovedTurn, paths: ReadonlyArray<string>) {
-    const words = [...new Set(paths.map((path) => folded(basename(path))))];
+    const words = [...new Set(paths.map((path) => folded(inJson(basename(path)))))];
     const key = [one.turn.id, ...words].join("\0");
     const held = naming.get(one.record, key, 0);
 

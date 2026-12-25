@@ -6,7 +6,7 @@ import { expect } from "bun:test";
 import { gen, type InferGenRecord, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { pbtRuns, pbtTimeout } from "../../verification/pbt.ts";
-import { WorkspaceId } from "@polaris/protocol";
+import { type SubagentId, WorkspaceId } from "@polaris/protocol";
 import { ACTS, acts, adding, PATHS, runsCommand, toolAdds } from "./steps.testing.ts";
 import { SharedCheckout, type SharedSession, TEAMMATE } from "./testing.ts";
 
@@ -58,6 +58,8 @@ const script = gen.record({
   before: gen.bool(),
   rounds: gen.array(gen.record(roundOf), { minLength: 1, maxLength: 3 }),
   scope: gen.constantFrom("turn", "session"),
+  /** How the other's work ends: all of it recorded, or its Subagents cut short with it unrecorded. */
+  ends: gen.constantFrom("recorded", "interrupted", "never recorded"),
 });
 
 type Writes = (written: NonNullable<Step["theirs"]>, line: string) => Promise<void>;
@@ -65,6 +67,7 @@ type Writes = (written: NonNullable<Step["theirs"]>, line: string) => Promise<vo
 class Play {
   private count = 0;
   private readonly pending: Array<() => Promise<void>> = [];
+  private readonly subagents: Array<SubagentId> = [];
   private left: Writes | null = null;
   /** What the other session wrote since this session's Turn began, and since its first did. */
   readonly lines = { turn: new Array<string>(), session: new Array<string>() };
@@ -92,6 +95,7 @@ class Play {
   private async subagent(): Promise<Writes> {
     const { checkout, theirs } = this;
     const subagentId = await theirs.subagent();
+    this.subagents.push(subagentId);
     const turnId = theirs.turns.at(-1)!.id;
 
     return async ({ path: at, how }, line) => {
@@ -168,6 +172,10 @@ class Play {
     await this.mine.end();
   }
 
+  async interrupt() {
+    for (const id of this.subagents) await this.theirs.endSubagent(id, "interrupted");
+  }
+
   async record() {
     for (const item of this.pending.splice(0)) await item();
 
@@ -200,6 +208,7 @@ const outlived = (
   elsewhere: false,
   before: true,
   scope,
+  ends: "recorded" as const,
   rounds: [
     {
       overlaps: false,
@@ -212,12 +221,35 @@ const outlived = (
   ],
 });
 
+/** Its Subagent's write, while this session's command runs, is in no item. */
+const cutShort = {
+  elsewhere: false,
+  before: true,
+  scope: "session" as const,
+  rounds: [
+    {
+      overlaps: true,
+      writes: null,
+      leaves: "a Subagent",
+      steps: [
+        {
+          mine: "write",
+          path: "b.md",
+          to: "b.md",
+          theirs: { path: "c.md", how: "late" },
+          during: true,
+        },
+      ],
+    } satisfies Round,
+  ],
+};
+
 const idle: Step = { mine: "nothing", path: "a.md", to: "a.md", theirs: null, during: false };
 
 propTest(
   "a Teammate reads no line that another session, or what its Turns left at work, wrote meanwhile",
   options,
-  property(script, ({ elsewhere, before, rounds, scope }, trial) =>
+  property(script, ({ elsewhere, before, rounds, scope, ends }, trial) =>
     played(elsewhere, async (play) => {
       if (before) await (await play.mine.start()).end();
 
@@ -225,11 +257,12 @@ propTest(
 
       const settled = [
         async () => {},
-        () => play.record(),
+        ...(ends === "recorded" ? [() => play.record()] : []),
+        ...(ends === "interrupted" ? [() => play.interrupt()] : []),
         () => play.checkout.removeWorkspace(THEIRS),
       ];
 
-      // Before its late items are recorded, after, and once its Workspace is removed.
+      // While it is at work, once that ended, and once its Workspace is removed.
       for (const settle of settled) {
         await settle();
 
@@ -248,11 +281,14 @@ propTest(
     .example([outlived("a background command", "turn")])
     .example([{ ...outlived("a Subagent", "session"), elsewhere: true }])
     .example([{ ...outlived("a background command", "turn"), elsewhere: true }])
+    .example([{ ...cutShort, ends: "interrupted" }])
+    .example([{ ...cutShort, ends: "never recorded" }])
     // Known here by its Turn's own write, before any of its Subagent's is recorded.
     .example([
       {
         elsewhere: true,
         before: false,
+        ends: "recorded",
         scope: "turn",
         rounds: [
           { overlaps: false, writes: "a.md", leaves: "nothing", steps: [idle] },

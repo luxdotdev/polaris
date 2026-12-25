@@ -11,6 +11,7 @@ import { interruptibleGit } from "../interrupt.ts";
 import type { LineEdit } from "./edits.ts";
 import {
   awayFrom,
+  cutShort,
   mayWrite,
   type PathOf,
   pathsUnder,
@@ -125,7 +126,7 @@ const ranAlone = (worked: Worked, all: ReadonlyArray<Worked>, window: Window): b
 
 /** What these Turns did, by Turn: their own items, then each of their Harness Subagents'. */
 const itemsOf = Effect.fnUntraced(function* (
-  { store, upTo }: AttributionRequest,
+  { store, upTo, teammate }: AttributionRequest,
   turns: ReadonlyArray<Turn>
 ) {
   const turnIds = turns.map((turn) => turn.id);
@@ -136,10 +137,15 @@ const itemsOf = Effect.fnUntraced(function* (
     turns.map((turn): readonly [TurnId, ReadonlyArray<Worklog>] => [
       turn.id,
       [
-        { items: items.get(turn.id) ?? [], during: windowOf(turn, turn) },
+        {
+          items: items.get(turn.id) ?? [],
+          during: windowOf(turn, turn),
+          cut: teammate && cutShort(turn),
+        },
         ...(subagents.get(turn.id) ?? []).map((detail) => ({
           items: detail.items,
           during: windowOf(detail.subagent, detail.subagent),
+          cut: teammate && cutShort(detail.subagent),
         })),
       ],
     ])
@@ -165,9 +171,9 @@ const thatWrote = (
       away.has(record.session.id) ||
       turn.endedAt === null ||
       (items.get(turn.id)?.some(
-        // A Subagent that outlived the Turn may be writing with nothing recorded yet.
-        ({ during, items: did }) =>
-          during.to === Infinity || did.some((item) => mayWrite(item, window))
+        // An agent that outlived the Turn, or was cut short, may have written with nothing recorded.
+        ({ during, cut, items: did }) =>
+          during.to === Infinity || cut === true || did.some((item) => mayWrite(item, window))
       ) ??
         true)
   );
@@ -358,9 +364,11 @@ const evidenceOf = (
       writerOf(owner).wroteBefore();
   };
 
-  // A Turn that wasn't lone was read whole above, with what it left.
+  // A Turn that wasn't lone was read whole above, but for what runs on of one at work elsewhere.
   const whole = new Set(worked.flatMap(({ turn }) => (alone.has(turn.id) ? [] : [turn.id])));
-  left.filter((one) => !whole.has(one.left.turn.id)).forEach(readStill);
+  left
+    .filter(({ left: { turn, record } }) => !whole.has(turn.id) || away.has(record.session.id))
+    .forEach(readStill);
   before.forEach(readBefore);
 
   const mine = writerOf(viewer.session.id).build();

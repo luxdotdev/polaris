@@ -2,7 +2,7 @@
  * Test helpers: Agent Sessions sharing one real checkout, step by step. Each Turn takes real
  * checkpoints, and its items carry what the drivers and the Daemon record. Not used at runtime.
  */
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   Actor,
@@ -86,7 +86,7 @@ export class SharedSession {
   readonly turns: Array<Turn> = [];
   /** How its file tools write the checkout's root. */
   rootAs: string;
-  private subagents = 0;
+  private readonly helpers = new Map<SubagentId, ConstructorParameters<typeof Subagent>[0]>();
   /** The current Turn as it started. */
   private started: ConstructorParameters<typeof Turn>[0] | null = null;
 
@@ -265,26 +265,38 @@ export class SharedSession {
 
   /** A Harness Subagent of the current Turn, which may outlive it. */
   async subagent(): Promise<SubagentId> {
-    const id = SubagentId.make(`${this.id}-a${this.subagents++}`);
+    const id = SubagentId.make(`${this.id}-a${this.helpers.size}`);
 
+    const started = {
+      id,
+      sessionId: this.id,
+      turnId: this.turn.id,
+      parentItemId: null,
+      title: "Helper",
+      agent: null,
+      model: null,
+      status: "working" as const,
+      startedAt: this.checkout.tick(),
+      endedAt: null,
+    };
+
+    this.helpers.set(id, started);
     await this.checkout.commit(
-      DomainEvent.cases.SubagentStarted.make({
-        subagent: new Subagent({
-          id,
-          sessionId: this.id,
-          turnId: this.turn.id,
-          parentItemId: null,
-          title: "Helper",
-          agent: null,
-          model: null,
-          status: "working",
-          startedAt: this.checkout.tick(),
-          endedAt: null,
-        }),
-      })
+      DomainEvent.cases.SubagentStarted.make({ subagent: new Subagent(started) })
     );
 
     return id;
+  }
+
+  /** One of its Harness Subagents ends; `interrupted`, whatever it was at is never recorded. */
+  async endSubagent(id: SubagentId, status: "completed" | "interrupted" = "completed") {
+    const started = this.helpers.get(id)!;
+
+    await this.checkout.commit(
+      DomainEvent.cases.SubagentEnded.make({
+        subagent: new Subagent({ ...started, status, endedAt: this.checkout.tick() }),
+      })
+    );
   }
 
   private async item(item: TurnItem, subagentId: SubagentId | null = null, turn: Turn = this.turn) {
@@ -298,12 +310,12 @@ export class SharedSession {
     );
   }
 
-  async end(): Promise<this> {
+  async end(status: "completed" | "interrupted" = "completed"): Promise<this> {
     const checkpointAfter = await this.checkpoint(this.turn.id, "after");
 
     const turn = new Turn({
       ...this.started!,
-      status: "completed",
+      status,
       checkpointAfter,
       endedAt: this.checkout.tick(),
     });
@@ -384,8 +396,12 @@ export class SharedCheckout {
     private readonly runtime: Runtime
   ) {}
 
-  static async make(files: Record<string, string>): Promise<SharedCheckout> {
-    const root = realpathSync(await makeRepo(files));
+  /** `name`: what its folder's name ends with. */
+  static async make(files: Record<string, string>, name?: string): Promise<SharedCheckout> {
+    const made = realpathSync(await makeRepo(files));
+    const root = name === undefined ? made : `${made}-${name}`;
+
+    if (name !== undefined) renameSync(made, root);
 
     const checkout = new SharedCheckout(
       root,
