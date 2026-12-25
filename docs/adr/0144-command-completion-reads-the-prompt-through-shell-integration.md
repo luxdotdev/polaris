@@ -55,6 +55,10 @@ matched in the Desktop App, and generators run on the Host.**
   expected text with what is really before the cursor. If they are equal it replaces that text
   and redraws; otherwise it does nothing. `packages/protocol/src/shellIntegration.ts` holds the
   byte format, the rules each shell follows and the reference decoder.
+- **Quoting.** A value from a generator is escaped for the quotes the cursor is in. One scan follows
+  quotes, `$'…'`, comments and substitutions as bash, zsh and fish do. Where they read a line
+  differently, or it has syntax the scan doesn't follow (a here-document, a `case` pattern, `$[…]`,
+  history expansion), the popup offers only the spec's own matches and runs no generator.
 - **Rollout.** Command Completion is on by default, with a switch in Settings → Terminal. It ships
   to Nightly before Stable.
 - **Out of scope for v1.** Model-based suggestions, the Mobile App, and a Harness's own terminal UI.

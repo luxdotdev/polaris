@@ -8,7 +8,8 @@ import {
   RemoteWorkerAssignment,
 } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Struct } from "effect";
-import { CID, dispatched, draft, HOST, planned } from "../../engine/constellation.testing.ts";
+import { place, prepared } from "../cleanup/repo.testing.ts";
+import { A, CID, dispatched, draft, HOST, planned } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -42,6 +43,10 @@ const assignment = (options: {
     repoPath: "/repo",
   });
 };
+
+/** The placement a cleanup finds for `attempt` of Constellation `graph`. */
+const placed = (attempt: string, graph = CID) =>
+  place(graph, prepared("/repo", `/tmp/${attempt}`, `polaris/${A}`), A);
 
 const run = <A, E>(
   cleanup: Effect.Effect<void>,
@@ -87,6 +92,7 @@ test.each([
       assigned,
       Effect.gen(function* () {
         const assignments = yield* RemoteAssignments;
+        yield* placed(attempt);
         yield* assignments.set(assignment({ attempt: "a1" }));
 
         const refused = yield* Effect.flip(
@@ -145,6 +151,7 @@ test("a cleanup that hangs holds up no other assignment (V-5)", async () => {
     assigned,
     Effect.gen(function* () {
       const assignments = yield* RemoteAssignments;
+      yield* placed("a1");
 
       const hung = yield* Effect.forkChild(
         assignments.set(assignment({ attempt: "a1", state: "archived" }))

@@ -14,8 +14,9 @@ import {
 import { Effect, Predicate, Schema, Struct } from "effect";
 import { graphResult } from "../../constellation/service.ts";
 import { mixedRecord } from "../../constellation/statusView.testing.ts";
-import { B, draft } from "../../engine/constellation.testing.ts";
+import { B, draft, report } from "../../engine/constellation.testing.ts";
 import { fakeCommands, leadBinding, workerBinding } from "../testing.ts";
+import { claimSummary } from "./claimInput.ts";
 import type { ConstellationCommands } from "./shared.ts";
 import { constellationTools } from "./index.ts";
 
@@ -149,6 +150,31 @@ test("claim needs only head, receipts and summary: branch, commits and the lists
   ]).toEqual([[], [], [], [], []]);
   expect(result.content[0]?.text).toStartWith(
     `Claim recorded for review: def5678 on ${OWN.branch}, 2 commits, 1 of 2 receipts verified.`
+  );
+});
+
+test("claim's summary names each pass that verifies nothing, once the receipts are judged", () => {
+  const item = new ToolCallReference({
+    hostId: OWN.hostId,
+    sessionId: workerBinding.sessionId,
+    turnId: TurnId.make("t9"),
+    itemId: "cmd-9",
+  });
+
+  const sent = report("polaris/A", "def5678");
+
+  const judged = [
+    CheckReceipt.cases.Verified.make({ label: "lint", item, code: "claimed" }),
+    CheckReceipt.cases.Reported.make({
+      label: "tests",
+      text: "Exited 0 on earlier code",
+      exitCode: 0,
+      ran: { item, by: "worker", code: "other" },
+    }),
+  ];
+
+  expect(claimSummary(sent, { receipts: judged })).toEndWith(
+    '1 of 2 receipts verified. Not verified: "tests" on earlier code.'
   );
 });
 

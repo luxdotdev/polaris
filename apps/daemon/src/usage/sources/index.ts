@@ -166,13 +166,29 @@ export const startLimitSources = Effect.fnUntraced(function* (
     );
   }
 
-  if (agy === null && codexbar === null) return { codexbarFound: false, refresh: Effect.void };
+  if (agy === null && codexbar === null)
+    return {
+      agyFound: false,
+      codexbarFound: false,
+      refresh: Effect.void,
+      holdAgy: () => Effect.void,
+    };
 
   const pending = yield* Queue.dropping<void>(1);
+  const due = { agy: false, codexbar: false };
 
-  const refresh = Effect.sync(() => {
+  const request = (...sources: ReadonlyArray<keyof typeof due>) => {
+    for (const source of sources) due[source] = true;
     Queue.offerUnsafe(pending, undefined);
-  });
+  };
+
+  const agyPoll =
+    agy === null
+      ? null
+      : yield* Effect.flatMap(
+          Effect.promise(() => import("./heldPoll.ts")),
+          ({ heldPoll }) => heldPoll(REFRESH_MS, () => request("agy"))
+        );
 
   const observedNow = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
@@ -189,7 +205,13 @@ export const startLimitSources = Effect.fnUntraced(function* (
 
       if (answer === null) return;
 
-      if (agySignedOut(answer)) return yield* reconcile(emptyAgy);
+      if (agySignedOut(answer)) {
+        yield* agyPoll?.signedOut ?? Effect.void;
+
+        return yield* reconcile(emptyAgy);
+      }
+
+      agyPoll?.answered();
 
       const limits = answer.exitCode === 0 ? agyLimits(answer.stdout, yield* observedNow) : null;
 
@@ -246,24 +268,41 @@ export const startLimitSources = Effect.fnUntraced(function* (
 
   const pass = Effect.gen(function* () {
     yield* Queue.take(pending);
+    const now = { ...due };
+    due.agy = false;
+    due.codexbar = false;
 
-    if (agy !== null && agyHasRun()) yield* agyLimiter.poll(agy);
+    if (now.agy && agy !== null && agyHasRun()) yield* agyLimiter.poll(agy);
 
-    if (codexbar !== null && codexBarEnabled(true, yield* options.codexBarSetting))
+    if (now.codexbar && codexbar !== null && codexBarEnabled(true, yield* options.codexBarSetting))
       yield* codexBarLimiter.poll(codexbar);
   });
 
   if (codexbar !== null && options.subscribeCodexBarOn !== undefined) {
     const stop = options.subscribeCodexBarOn(() => {
       codexBarLimiter.reset();
-      Queue.offerUnsafe(pending, undefined);
+      request("codexbar");
     });
 
     yield* Effect.addFinalizer(() => Effect.sync(stop));
   }
 
   yield* Effect.forkScoped(Effect.forever(pass));
-  yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep(REFRESH_MS), refresh)));
 
-  return { codexbarFound: codexbar !== null, refresh };
+  if (codexbar !== null) {
+    const tick = Effect.andThen(
+      Effect.sleep(REFRESH_MS),
+      Effect.sync(() => request("codexbar"))
+    );
+
+    yield* Effect.forkScoped(Effect.forever(tick));
+  }
+
+  return {
+    agyFound: agy !== null,
+    codexbarFound: codexbar !== null,
+    refresh: Effect.sync(() => request("agy", "codexbar")),
+    /** Polls agy now, and on the timer until the scope closes, while `wanted` says so. */
+    holdAgy: (wanted?: () => boolean) => agyPoll?.hold(wanted) ?? Effect.void,
+  };
 });

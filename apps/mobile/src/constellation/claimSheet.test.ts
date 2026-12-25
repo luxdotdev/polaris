@@ -1,4 +1,12 @@
-import { AttemptCause, AttemptId, CheckReceipt } from "@polaris/protocol";
+import {
+  AttemptCause,
+  AttemptId,
+  CheckReceipt,
+  HostId,
+  SessionId,
+  ToolCallReference,
+  TurnId,
+} from "@polaris/protocol";
 import { expect, test } from "bun:test";
 import { claimDetail } from "./claimSheet.ts";
 import { attempt, claim, constellation, projection, task } from "./stats/fixtures.testing.ts";
@@ -49,6 +57,37 @@ test("the claim sheet reads the task's latest claim as MX-AA does", () => {
     { label: "bun run typecheck", result: "passed", detail: "14s" },
     { label: "bun test apps/mobile/src/hosts", result: "failed", detail: null },
     { label: "bun run lint", result: "reported", detail: "clean" },
+  ]);
+});
+
+test("a recorded pass on earlier code is no passed check, and says what it ran on", () => {
+  const stale = CheckReceipt.cases.Reported.make({
+    label: "tests",
+    text: "Exited 0 on earlier code",
+    command: "bun test",
+    exitCode: 0,
+    ran: {
+      by: "worker",
+      code: "other",
+      item: new ToolCallReference({
+        hostId: HostId.make("h"),
+        sessionId: SessionId.make("s"),
+        turnId: TurnId.make("t"),
+        itemId: "i",
+      }),
+    },
+  });
+
+  const source = {
+    constellation: constellation(
+      [task("B3")],
+      [attempt("B3", 1, { state: "review", claim: claim("4c19e2a", "b3", { receipts: [stale] }) })]
+    ),
+    projections: [projection("B3", "review", "B3-a1")],
+  };
+
+  expect(claimDetail(source, "B3", NOW)?.checks).toEqual([
+    { label: "tests", result: "reported", detail: "earlier code" },
   ]);
 });
 

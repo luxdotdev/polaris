@@ -1,6 +1,7 @@
 import {
   type Constellation,
   type ConstellationOutboxPacket,
+  type HostId,
   RemotePlacementResponse,
   RemoteWorkerAssignment,
   type RemotePlacementRequest,
@@ -11,12 +12,34 @@ import {
 import { Effect, Predicate } from "effect";
 import type { LiveSession } from "../HostConnection.ts";
 
+/**
+ * A transfer is carried only between the two Hosts it names (V-8), as their connections answered
+ * in `hello`.
+ */
+const requireHosts = (
+  named: { readonly owner: HostId; readonly worker?: HostId },
+  owner: LiveSession,
+  worker: LiveSession
+) =>
+  named.owner === owner.host.hostId &&
+  (named.worker === undefined || named.worker === worker.host.hostId)
+    ? Effect.void
+    : Effect.fail(
+        new ConstellationTransferError({
+          code: "E-OWNER",
+          message: "The transfer names another Host than the one it was read from or goes to",
+          retryable: false,
+        })
+      );
+
 /** A receipt reaches the owner before the bundle; only the fully fetched Claim is acknowledged. */
 export const relayOutboxPacket = Effect.fnUntraced(function* (
   worker: LiveSession,
   owner: LiveSession,
   packet: ConstellationOutboxPacket
 ) {
+  const { ownerHostId, workerHostId } = packet.entry;
+  yield* requireHosts({ owner: ownerHostId, worker: workerHostId }, owner, worker);
   const receipt = yield* owner.client["constellation.outbox.apply"]({ packet });
 
   if (
@@ -68,6 +91,11 @@ export const prepareRemotePlacement = Effect.fnUntraced(function* (
   worker: LiveSession,
   request: RemotePlacementRequest
 ) {
+  yield* requireHosts(
+    { owner: request.graph.hostId, worker: request.worker.hostId },
+    owner,
+    worker
+  );
   const { repoPath } = yield* worker.client["constellation.repository.prepare"]({ request });
 
   const transfer = yield* owner.client["constellation.base.export"]({
@@ -141,16 +169,16 @@ export const prepareRemotePlacement = Effect.fnUntraced(function* (
 export const mirrorRemoteAssignments = Effect.fnUntraced(function* (
   graph: Constellation,
   worker: LiveSession,
-  owner?: LiveSession
+  owner: LiveSession
 ) {
+  yield* requireHosts({ owner: graph.hostId }, owner, worker);
+
   if (
-    owner !== undefined &&
-    (graph.state === "archived" ||
-      graph.tasks.some(
-        (t) =>
-          t.kind === "gate" &&
-          graph.attempts.findLast((a) => a.taskId === t.id)?.state === "accepted"
-      ))
+    graph.state === "archived" ||
+    graph.tasks.some(
+      (t) =>
+        t.kind === "gate" && graph.attempts.findLast((a) => a.taskId === t.id)?.state === "accepted"
+    )
   )
     yield* fetchCleanupHead(graph, owner, worker);
 
@@ -172,6 +200,7 @@ export const relayRemoteDelivery = Effect.fnUntraced(function* (
   packet: import("@polaris/protocol").RemoteDeliveryPacket,
   currentOwner: () => LiveSession | undefined = () => owner
 ) {
+  yield* requireHosts({ owner: packet.ownerHostId, worker: packet.workerHostId }, owner, worker);
   const receipt = yield* worker.client["constellation.delivery.apply"]({ packet });
   const connected = currentOwner();
 

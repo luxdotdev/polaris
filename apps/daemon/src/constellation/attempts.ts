@@ -19,6 +19,7 @@ import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finalOpen, finalTask, refuseFinalWaiting } from "./final.ts";
 import { foreignReceipt, namedReceipts, receiptBelongsTo, sameCommand } from "./claimDraft.ts";
+import { judgedReceipts } from "./receipts/code.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
 import { acceptanceLoop, dispatchLoop, enclosingLoop, loopOf } from "./loop/model.ts";
@@ -267,12 +268,14 @@ export const evidence = (
     readonly reject: GraphDecision["reject"];
   },
   receipts: ReadonlyArray<CheckReceipt>,
+  /** The same receipts as they are recorded: a pass counts only where it stayed Verified. */
+  recorded: ReadonlyArray<CheckReceipt>,
   /** Given, a failed check is collected here instead of refusing: a Loop reads it (ADR 0122). */
   failed?: Array<string>
 ) => {
   let verified = false;
 
-  for (const receipt of receipts)
+  for (const [index, receipt] of receipts.entries())
     CheckReceipt.match(receipt, {
       Reported: ({ label, exitCode }) => {
         if (exitCode !== null && exitCode !== 0) failed?.push(label);
@@ -302,7 +305,7 @@ export const evidence = (
             `Receipt ${ref.itemId} exited ${command.value.exitCode}`,
             "Run the check successfully and reference its completed item."
           );
-        else verified = true;
+        else if (CheckReceipt.guards.Verified(recorded[index]!)) verified = true;
       },
     });
 
@@ -536,16 +539,19 @@ export const weighReceipts = (
   const failed: Array<string> | undefined = readsChecks(graph, attempt) ? [] : undefined;
   const refusals: Array<{ code: string; message: string; fix: string }> = [];
 
+  const recorded = namedReceipts(receipts, recordedChecks, attempt, judgedReceipts(attempt));
+
   const tier = evidence(
     {
       ctx: { recordedChecks },
       reject: (code, message, fix) => void refusals.push({ code, message, fix }),
     },
     receipts,
+    recorded,
     failed
   );
 
-  return { tier, failedChecks: failed ?? [], refusals };
+  return { tier, failedChecks: failed ?? [], refusals, receipts: recorded };
 };
 
 /** The Accept event's evidence fields; `failedChecks` only when a check failed. */
@@ -571,7 +577,7 @@ const accept = (d: GraphDecision, attempt: Attempt, action: AcceptAction) => {
       by: d.ctx.binding.kind === "user" ? "user" : "lead",
       mergedHead: action.mergedHead,
       acceptedInLoop: acceptanceLoop(attempt),
-      receipts: namedReceipts(receipts, d.ctx.recordedChecks, attempt),
+      receipts: weighed.receipts,
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(weighed),
     })

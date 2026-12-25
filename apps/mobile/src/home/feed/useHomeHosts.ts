@@ -1,5 +1,5 @@
 /**
- * The Hosts Home and the needs you inbox read: the followed feeds as settled, or in a development
+ * The Hosts Home and the needs you inbox read: the followed Hosts as shown, or in a development
  * build a worst-case dataset chosen with `-polarisDevHomeData` and switched from Home's toggle.
  */
 import { Schema } from "effect";
@@ -7,8 +7,8 @@ import { useMemo, useSyncExternalStore } from "react";
 import { Platform, Settings } from "react-native";
 import type { HomeHost } from "../model/home.ts";
 import { devHomeHosts } from "../worstCase.testing.ts";
-import { useSettledHosts } from "./settled.ts";
-import { homeHostsOf, useFollowedHosts } from "./useFollowedHosts.ts";
+import { shownHostsOf } from "./shownHosts.ts";
+import { useFollowedHosts } from "./useFollowedHosts.ts";
 
 export const DevHomeData = Schema.Literals([
   "live",
@@ -56,7 +56,7 @@ export const useDevHomeData = (): DevHomeData => useSyncExternalStore(subscribe,
 
 export const useHomeHosts = (): ReadonlyArray<HomeHost> => {
   const hosts = useFollowedHosts();
-  const live = useSettledHosts(useMemo(() => homeHostsOf(hosts), [hosts]));
+  const live = useMemo(() => shownHostsOf(hosts), [hosts]);
   const data = useDevHomeData();
 
   return data === "live" ? live : devHomeHosts[data];

@@ -67,7 +67,7 @@ beforeEach(() => {
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true,
     value: (x: number, y: number) => {
-      const over = hittable() && within(cover, x, y) ? [cover] : [];
+      const over = coverAt(x, y) || (hittable() && within(cover, x, y)) ? [cover] : [];
 
       return behind ? [card, ...over] : [...over, card];
     },
@@ -129,6 +129,23 @@ test.each([
   expect(writeSeen(card)).toBe(false);
 });
 
+test.each([
+  ["empty, so it could hold a closed shadow root", (): void => undefined],
+  ["a custom element", () => cover.replaceWith((cover = document.createElement("x-cover")))],
+  [
+    "bordered on one side only",
+    () => {
+      cover.append(document.createElement("br"));
+      cover.style.borderLeft = "6px solid rgb(20, 20, 20)";
+    },
+  ],
+] as const)("a cover that is %s hides the statement (V-388)", (_case, dress) => {
+  dress();
+  small();
+
+  expect(writeSeen(card)).toBe(false);
+});
+
 test("text drawn over the Run row hides it", () => {
   cover.getBoundingClientRect = box(10, 330, 40, 12);
   cover.textContent = "Saved";
@@ -148,7 +165,8 @@ test("what lies over the Run row's padding alone doesn't hide it", () => {
 });
 
 test.each([
-  ["draws nothing", (): void => undefined],
+  ["is empty and one the app is known to ship", () => cover.setAttribute("role", "separator")],
+  ["holds only what draws nothing", () => cover.append(document.createElement("div"))],
   [
     "is invisible",
     () => {

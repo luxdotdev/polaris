@@ -14,7 +14,7 @@ import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
 import { frameInline as inline, frameText } from "./delivery/framing.ts";
-import { receiptLine } from "./claimDraft.ts";
+import { receiptLine, recordedItem } from "./claimDraft.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
 import {
@@ -144,15 +144,18 @@ const reviewLines = (
 
 /** Evidence an Accept took from the Lead's own commands, said as such (V-103). */
 const leadCheckLines = (attempt: Attempt, allow?: WorkerText) =>
-  attempt.receipts.flatMap((receipt) =>
-    CheckReceipt.guards.Verified(receipt) && receipt.ranBy === "lead"
-      ? [`  Check ${workerText(allow, receipt.item.sessionId, receiptLine(receipt))}`]
-      : []
-  );
+  attempt.receipts.flatMap((receipt) => {
+    const by = CheckReceipt.guards.Verified(receipt) ? receipt.ranBy : receipt.ran?.by;
+    const item = recordedItem(receipt);
+
+    return by === "lead" && item !== undefined
+      ? [`  Check ${workerText(allow, item.sessionId, receiptLine(receipt))}`]
+      : [];
+  });
 
 const claimCheckLines = (attempt: Attempt, allow?: WorkerText) =>
   (attempt.claim?.receipts ?? []).flatMap((receipt) =>
-    CheckReceipt.guards.Verified(receipt)
+    recordedItem(receipt) !== undefined
       ? [`  Check ${workerText(allow, attempt.sessionId, receiptLine(receipt))}`]
       : []
   );

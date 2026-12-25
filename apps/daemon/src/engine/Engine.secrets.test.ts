@@ -37,6 +37,7 @@ import { committedEvent } from "../constellation/events.testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { ownPolarisHome } from "./polarisHome.testing.ts";
 import { expectRedactedApproval, expectRedactedOutput } from "./secretRedaction.testing.ts";
 import { SHELL_OUTPUT_LIMIT } from "./shellRun.ts";
 import { Engine, SecretOutcome, type SecretRequestInput } from "./Engine.ts";
@@ -50,6 +51,8 @@ import {
   waitFor,
   waitUntil,
 } from "./testing.ts";
+
+ownPolarisHome();
 
 type Env = Engine | EventStore;
 

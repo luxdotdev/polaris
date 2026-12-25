@@ -14,5 +14,22 @@ public class PolarisWidgetsModule: Module {
     Function("reload") {
       WidgetCenter.shared.reloadAllTimelines()
     }
+
+    // Home's last known rows (apps/mobile/src/home/cache), kept in the app's own container.
+    AsyncFunction("homeCacheRead") { (name: String) -> String? in
+      try HomeCacheFolder.read(name)
+    }
+
+    AsyncFunction("homeCacheWrite") { (name: String, text: String) in
+      try HomeCacheFolder.write(name, text)
+    }
+
+    AsyncFunction("homeCacheRemove") { (name: String) in
+      try HomeCacheFolder.remove(name)
+    }
+
+    AsyncFunction("homeCacheList") { () -> [String] in
+      try HomeCacheFolder.list()
+    }
   }
 }

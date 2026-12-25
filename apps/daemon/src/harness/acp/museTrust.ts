@@ -115,6 +115,15 @@ export const requireMuseWorkspace = Effect.fnUntraced(function* (cwd: string) {
   return trusted;
 });
 
+/** The folder a session opened in, still trusted and still the same one. */
+export const confirmMuseWorkspace = Effect.fnUntraced(function* (cwd: string, canonical: string) {
+  if ((yield* requireMuseWorkspace(cwd)) !== canonical)
+    return yield* new HarnessError({
+      harness: "muse",
+      message: "This folder changed. Try again.",
+    });
+});
+
 const decodeList = Schema.decodeUnknownEffect(SessionListResponse);
 
 const verifyCursor = (conn: AgentConnection, cwd: string, sessionId: string) =>

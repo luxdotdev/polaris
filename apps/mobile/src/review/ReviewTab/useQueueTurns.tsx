@@ -170,9 +170,14 @@ export const useQueueTurns = (hosts: ReadonlyArray<HomeHost>, rows: ReadonlyArra
     []
   );
 
-  const loaders = rows.map((row) => (
-    <TurnLoader key={row.key} row={row} repo={repoOf(hosts, row)} onTurn={onTurn} />
-  ));
+  // A cached row has no path to read from: its Host's own row is read once it arrives.
+  const cached = new Set(hosts.flatMap((host) => (host.cached === true ? [host.hostId] : [])));
+
+  const loaders = rows.map((row) =>
+    cached.has(row.hostId) ? null : (
+      <TurnLoader key={row.key} row={row} repo={repoOf(hosts, row)} onTurn={onTurn} />
+    )
+  );
 
   return { turns, loaders };
 };

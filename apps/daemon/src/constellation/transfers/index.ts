@@ -53,4 +53,4 @@ export { remoteWorkingAttemptsLayer, type RemoteWorkingHooks } from "./remoteWor
 
 export { RemoteDeliveries, RemoteWorkerDelivery } from "./delivery.ts";
 
-export { cleanupConstellationWorktrees } from "./cleanup.ts";
+export { cleanupConstellationWorktrees, resumeCleanups } from "./cleanup.ts";

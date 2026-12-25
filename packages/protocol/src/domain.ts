@@ -47,6 +47,7 @@ export * from "./turnTrigger.ts";
 
 import { FilePatch } from "./filePatch.ts";
 import { AttemptId, ConstellationId } from "./constellation/domain.ts";
+import { CommandCode } from "./constellation/receipts.ts";
 import { FeedbackBatch, PullRequestRef, ReviewSubject } from "./review.ts";
 
 import { Compaction, ContextUsage } from "./contextUsage.ts";
@@ -528,6 +529,7 @@ export const TurnItem = Schema.TaggedUnion({
     cwd: Schema.String,
     /** `cwd` resolved by the Daemon when it first saw the command; null if it couldn't (V-87). */
     realCwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    ranOn: Schema.optionalKey(CommandCode),
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
     status: Schema.Literals(["running", "completed", "failed", "declined"]),
@@ -739,6 +741,8 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
    * show the card there; null when unknown, and from Daemons before ENG-1141.
    */
   callId: optionalNullable(Schema.String),
+  /** A quiet Lead's question its Navigator did not take: the user's to see (ADR 0124). */
+  forUser: Schema.optionalKey(Schema.Literal(true)),
   openedAt: Timestamp,
 }) {}
 

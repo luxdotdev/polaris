@@ -6,7 +6,7 @@ import { useTheme } from "../../theme/index.ts";
 
 const TabsLayout = () => {
   const { colours } = useTheme();
-  const ready = useReadyToReview().rows.length;
+  const ready = useReadyToReview().count;
 
   return (
     <TabFootProvider>

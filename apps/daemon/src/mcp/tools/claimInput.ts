@@ -8,6 +8,7 @@ import {
 import { Effect, Predicate, Schema } from "effect";
 import { foreignReceipt, receiptBelongsTo } from "../../constellation/claimDraft.ts";
 import { refusal } from "../../constellation/decision.ts";
+import { ranWords } from "../../constellation/receipts/code.ts";
 import type { SessionBinding } from "../binding.ts";
 import { describeInputError } from "../inputIssues.ts";
 import { type ConstellationCommands, rejection } from "./shared.ts";
@@ -166,12 +167,22 @@ export const claimOf = (input: ClaimInput, context: ClaimContext) =>
     });
   });
 
-/** `Claim recorded for review: abc1234 on b, 2 commits, 1 of 2 receipts verified.` */
-export const claimSummary = (claim: Claim) => {
-  const verified = claim.receipts.filter((r) => Predicate.isTagged(r, "Verified")).length;
+/**
+ * `Claim recorded for review: abc1234 on b, 2 commits, 1 of 2 receipts verified. Not verified:
+ * "tests" on earlier code.` `recorded` holds the receipts as decided; until then none is judged.
+ */
+export const claimSummary = (claim: Claim, recorded: Pick<Claim, "receipts"> = claim) => {
+  const verified = recorded.receipts.filter((r) => Predicate.isTagged(r, "Verified")).length;
+
+  const unverified = recorded.receipts.flatMap((r) =>
+    CheckReceipt.guards.Reported(r) && r.ran !== undefined
+      ? [`${JSON.stringify(r.label)} ${ranWords(r.ran)}`]
+      : []
+  );
+
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-  return `Claim recorded for review: ${claim.head.slice(0, 9)} on ${claim.branch}, ${count(claim.commits.length, "commit")}, ${verified} of ${count(claim.receipts.length, "receipt")} verified.`;
+  return `Claim recorded for review: ${claim.head.slice(0, 9)} on ${claim.branch}, ${count(claim.commits.length, "commit")}, ${verified} of ${count(recorded.receipts.length, "receipt")} verified.${unverified.length === 0 ? "" : ` Not verified: ${unverified.join(", ")}.`}`;
 };
 
 /**

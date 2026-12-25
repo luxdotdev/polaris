@@ -220,7 +220,7 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
           });
           const ownerRpc = yield* connectFake(owner.server.socketPath);
           const workerRpc = yield* connectFake(worker.server.socketPath);
-          yield* mirrorRemoteAssignments(yield* graphOf(owner), workerRpc);
+          yield* mirrorRemoteAssignments(yield* graphOf(owner), workerRpc, ownerRpc);
 
           const commands = yield* withRemoteWorkerCommands(worker.graphs).pipe(
             Effect.provideService(TransferStorage, worker.storage),
@@ -308,7 +308,7 @@ test("remote MCP SendBack feedback survives outbox relay and worker restart befo
               }
             )
           );
-          yield* mirrorRemoteAssignments(yield* graphOf(owner), workerRpc);
+          yield* mirrorRemoteAssignments(yield* graphOf(owner), workerRpc, ownerRpc);
           pending = (yield* worker.storage.assignments).find((a) => a.attemptId === retry.id)!;
           expect(pending.graph.attempts[0]!.rejectionReason).toBe(reason);
           expect((yield* worker.store.model).sessions.get(initial.sessionId)!.turns).toHaveLength(

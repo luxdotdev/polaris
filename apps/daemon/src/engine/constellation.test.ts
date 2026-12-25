@@ -203,8 +203,8 @@ describe("Constellation decider", () => {
     });
 
     expect(
-      apply(record, command, ctx({ recordedChecks: [{ reference: ref, item }] })).graph.attempts[0]
-        ?.evidence
+      apply(record, command, ctx({ recordedChecks: [{ reference: ref, item, code: "claimed" }] }))
+        .graph.attempts[0]?.evidence
     ).toBe("verified");
     const text = CheckReceipt.cases.Reported.make({ label: "tests", text: "passed" });
     expect(

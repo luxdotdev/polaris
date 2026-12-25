@@ -4,18 +4,25 @@ import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationPreparation, ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees, gitOperation, transferError } from "../worktrees.ts";
-import { startIntegration, verifiedLeadPath } from "../leadCheckout.ts";
+import { leadCheckout, startIntegration, verifiedLeadPath } from "../leadCheckout.ts";
 import { leadTarget, type RetargetCaller } from "./retarget.ts";
 import { acceptFindings } from "../attempts.ts";
 import { receiptBelongsTo, sameCommand, workerClaimChecks } from "../claimDraft.ts";
 import { finding, refusal } from "../decision.ts";
+import { recordedChecks } from "../recordedChecks.ts";
+import { canonicalPaths, checkedAgainst, treeOf } from "../receipts/code.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { RelayFacts } from "./outbox.ts";
 import { TransferStorage, decodeReceipt } from "./storage.ts";
 import {
+  type Attempt,
   CheckReceipt,
+  type Constellation,
   ConstellationOutboxPacket,
   ConstellationTransferError,
+  type HostId,
 } from "@polaris/protocol";
+import { waitBriefly } from "../cleanup/background.ts";
 import { cleanupCommittedWorktrees } from "./cleanup.ts";
 import { Schema } from "effect";
 
@@ -26,6 +33,7 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
   const worktrees = yield* ConstellationWorktrees;
   const storage = yield* TransferStorage;
   const hostId = yield* ConstellationOwner;
+  const scope = yield* Effect.scope;
 
   const context = yield* Effect.context<EventStore | ConstellationWorktrees | TransferStorage>();
 
@@ -42,10 +50,13 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
     afterCommit: (binding, command, envelopes) =>
       runtime.afterCommit(binding, command, envelopes).pipe(
         Effect.andThen(
-          cleanupCommittedWorktrees(envelopes, hostId).pipe(
-            Effect.provide(context),
-            // Best-effort: the commit already stands, so no cleanup failure reaches its caller.
-            Effect.catchCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
+          waitBriefly(
+            cleanupCommittedWorktrees(envelopes, hostId).pipe(
+              Effect.provide(context),
+              // Best-effort: the commit already stands, so no cleanup failure reaches its caller.
+              Effect.catchCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
+            ),
+            scope
           )
         )
       ),
@@ -80,7 +91,8 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
 
       if (Predicate.isTagged(command, "WorkerClaim")) {
         if (attempt.hostId === hostId) {
-          checks.push(...(yield* workerClaimChecks(store, attempt, command.claim.receipts)));
+          const { receipts, head } = command.claim;
+          checks.push(...(yield* workerClaimChecks(store, attempt, receipts, head)));
           probe = yield* worktrees.probeClaim(attempt).pipe(Effect.mapError(mapError));
         } else if (
           relay !== null &&
@@ -107,20 +119,28 @@ export const withWorktreePreparation = Effect.fnUntraced(function* (
 
         if (findings.length > 0) return yield* refusal(record, findings);
 
-        if (attempt.hostId === hostId)
-          yield* workerClaimChecks(store, attempt, addedOfWorker(attempt, command.action.receipts));
+        const { mergedHead, receipts } = command.action;
+
+        if (attempt.hostId === hostId) {
+          const added = addedOfWorker(attempt, receipts);
+          checks.push(...(yield* workerClaimChecks(store, attempt, added, mergedHead)));
+        }
 
         const accepted = yield* acceptedChecks(
           record,
           attempt,
           model,
-          command.action.mergedHead,
+          mergedHead,
           worktrees,
           storage,
           store
         ).pipe(Effect.mapError(mapError));
 
         checks.push(...accepted.checks);
+
+        checks.push(
+          ...(yield* leadChecks(store, hostId, model, record.graph, attempt, receipts, accepted))
+        );
         mergeFindings = accepted.findings;
       }
 
@@ -247,8 +267,61 @@ const acceptedChecks = Effect.fnUntraced(function* (
 
   const merged = yield* worktrees.mergeClaim(record.graph, attempt, leadPath, head, trailers);
 
-  return { checks: yield* relayedChecks(storage, attempt), findings: merged.findings };
+  return {
+    checks: yield* relayedChecks(storage, attempt),
+    findings: merged.findings,
+    leadPath,
+    leadHead: merged.leadHead,
+  };
 });
+
+/** The Lead's own commands an Accept cites, each with whether it ran on the claimed or merged code. */
+const leadChecks = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  hostId: HostId,
+  model: ReadModel,
+  graph: Constellation,
+  attempt: Attempt,
+  receipts: ReadonlyArray<CheckReceipt>,
+  { leadPath, leadHead }: { readonly leadPath: string; readonly leadHead: string }
+) {
+  const refs = receipts
+    .filter(CheckReceipt.guards.Verified)
+    .flatMap(({ item }) => (receiptBelongsTo(item, attempt) ? [] : [item]));
+
+  if (refs.length === 0) return [];
+
+  const found = yield* recordedChecks(store, hostId, model, refs).pipe(
+    Effect.mapError((error) =>
+      refusal(undefined, [finding("E-STORE", error.message, "Retry the same call.")])
+    )
+  );
+
+  const reviewed = yield* Effect.promise(() => reviewedCode(graph, attempt, leadPath, leadHead));
+
+  return found.map((check) => checkedAgainst(check, reviewed));
+});
+
+const reviewedCode = async (
+  graph: Constellation,
+  attempt: Attempt,
+  leadPath: string,
+  leadHead: string
+) => {
+  const unreadable = () => null;
+  const target = await leadCheckout(graph, leadPath).catch(unreadable);
+
+  const checkouts = [
+    ...(Predicate.isString(target) ? [target] : []),
+    ...(attempt.hostId === graph.hostId ? [attempt.worktree] : []),
+  ];
+
+  return {
+    claimed: attempt.claim === null ? null : await treeOf(leadPath, attempt.claim.head),
+    merged: await treeOf(leadPath, leadHead),
+    checkouts: await canonicalPaths(checkouts),
+  };
+};
 
 /** What the Attempt's worker Host recorded and relayed, from the outbox receipts stored here. */
 const relayedChecks = Effect.fnUntraced(function* (

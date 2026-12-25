@@ -2,7 +2,7 @@ import { ConstellationTransferError } from "@polaris/protocol";
 import { Context } from "effect";
 import { EXIT_WAIT_MS, finishingGit, interruptSignal, underSignal } from "../../git/interrupt.ts";
 
-/** How long a cleanup lets git run: Accept waits for it, so none of it may hang (V-5). */
+/** How long a cleanup lets git run, and how long its Accept waits for that (V-5). */
 export interface CleanupTimes {
   /** One look at a worktree: its registration, status and ancestry. */
   readonly checkMs: number;
@@ -10,11 +10,13 @@ export interface CleanupTimes {
   readonly removeMs: number;
   /** After this many timeouts the rest of the run's worktrees are kept unchecked. */
   readonly timeouts: number;
+  /** An Accept's whole wait; the cleanup goes on past it (`background.ts`). */
+  readonly waitMs: number;
 }
 
 export class CleanupLimits extends Context.Reference<CleanupTimes>(
   "polaris/constellation/CleanupLimits",
-  { defaultValue: () => ({ checkMs: 15_000, removeMs: 120_000, timeouts: 3 }) }
+  { defaultValue: () => ({ checkMs: 15_000, removeMs: 120_000, timeouts: 3, waitMs: 3_000 }) }
 ) {}
 
 export const GIT_TIMEOUT = "E-GIT-TIMEOUT";

@@ -5,14 +5,8 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { WorkerPlacement } from "./commands.ts";
 import { BlobId, SessionId, HostId } from "../ids.ts";
 import { PermissionMode, Timestamp, TurnItem } from "../domain.ts";
-import {
-  Attempt,
-  AttemptId,
-  Constellation,
-  ConstellationId,
-  TaskDefinition,
-  ToolCallReference,
-} from "./domain.ts";
+import { Attempt, AttemptId, Constellation, ConstellationId, TaskDefinition } from "./domain.ts";
+import { CheckedCode, ToolCallReference } from "./receipts.ts";
 import { ConstellationOutboxEntry } from "./events.ts";
 import { ConstellationRejected, ConstellationResult } from "./rpc.ts";
 
@@ -66,7 +60,12 @@ export const ClaimProbe = Schema.Struct({
   head: Schema.String,
 });
 
-export const RecordedRemoteCheck = Schema.Struct({ reference: ToolCallReference, item: TurnItem });
+export const RecordedRemoteCheck = Schema.Struct({
+  reference: ToolCallReference,
+  item: TurnItem,
+  /** What the worker Host found it ran on; absent from an older one. */
+  code: Schema.optionalKey(CheckedCode),
+});
 
 /** Why a worker Host's Attempt can't go on: its worker failed, or its Agent Session was archived. */
 export const RemoteAttemptEnd = Schema.Struct({

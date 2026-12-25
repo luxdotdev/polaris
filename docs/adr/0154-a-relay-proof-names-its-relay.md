@@ -1,5 +1,5 @@
 ---
-status: proposed (ENG-1643)
+status: proposed (ENG-1643, ENG-1806)
 amends: ADR 0080
 ---
 
@@ -27,8 +27,12 @@ must be negotiated. The attacker is the relay, so it is the one that would remov
   `PLRBIND1`, leaving 192 random bits. TLS 1.3 marks its server random the same way against
   downgrades. A new party that sees the prefix signs only the bound form. The attacker can't
   remove the prefix, because the relay that made the nonce verifies against it unchanged.
-- **Unbound proofs are still taken** without `auth.relay`, for released apps.
+- **Unbound proofs are still taken** without `auth.relay`, for released apps, until the relay's
+  operator refuses them (`POLARIS_RELAY_UNBOUND_PROOFS=refuse`). `relay.connection` says whether
+  each proof was bound, so the operator can see who would be closed.
 - **A party signs only 32-byte nonces**, whatever the relay.
+- **Every party signs this way**: devices, the Web App, Hosts, the Gateway's links and the load
+  generator.
 - The Polaris Gateway's Host links prove themselves the same way. Its gateway proof stays as it is:
   it covers the address that the same `auth` proves, so it is no use without that proof.
 
@@ -49,8 +53,9 @@ The attack needs a party that signs a nonce unbound and a relay that takes the a
 - A new party can't be talked down on a new relay's nonce. It does sign an old relay's nonce
   unbound, and it can't warn, since an honest old relay looks the same.
 - A self-hosted relay is covered only when its operator updates it and sets its origins.
-- The last two rows close when a relay refuses unbound proofs. That locks out every older app, so
-  it is a later step, once few connect.
+- The last two rows close when a relay refuses unbound proofs
+  (`POLARIS_RELAY_UNBOUND_PROOFS=refuse`, which needs its origins set). That locks out every
+  older app, so it is a later step, once few connect; the relay README has the order.
 - An origin is a name, not a key. Whoever controls the relay's DNS name and a certificate for it is
   that relay, as before.
 
@@ -64,6 +69,11 @@ The attack needs a party that signs a nonce unbound and a relay that takes the a
   links would have to carry it. The dialled origin is already in every link and TLS proves it.
 - **Take the origin from the `Host` header.** The attacker dials the other relay with its own name
   in it, and the proof matches.
+- **One relay identity per relay.** An answer for one relay would then be no use at another,
+  with no help from either relay. But a Host lists a device by its one address, so every link
+  made so far would have to be made again.
+- **A setting that makes a party refuse to sign unbound proofs.** Nothing would set it, and a
+  relay that refuses unbound proofs already makes a replayed one worthless there.
 - **Send bound and unbound proofs together.** The unbound one is what gets replayed.
 - **A new path or wire version for bound proofs only.** The old path must stay for released apps,
   and an attacker takes the challenge from there. A new party would sign it unless its nonce were

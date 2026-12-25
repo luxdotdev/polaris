@@ -4,7 +4,7 @@ import { offersAlwaysAllow } from "../../thread/requests.ts";
  * file change or tool; choice chips and Reply… for a question; a secret opens its agent session.
  * Approve is filled white.
  */
-import { type ApprovalRequest, approveLabel } from "@polaris/protocol";
+import { type ApprovalKind, type ApprovalRequest, approveLabel } from "@polaris/protocol";
 import { mobileFont } from "@polaris/ui/tokens";
 import { Match, Option } from "effect";
 import { ComputerUseApproval } from "../../computerUse/index.ts";
@@ -12,7 +12,13 @@ import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { harnessName } from "../model/format.ts";
-import { answersInline, approvalDetail, askLine, quickQuestion } from "../model/lines.ts";
+import {
+  answersInline,
+  approvalDetail,
+  askLine,
+  quickQuestion,
+  WELL_KINDS,
+} from "../model/lines.ts";
 import { haptics } from "../../motion/index.ts";
 import type { Reply } from "../model/respond.ts";
 import {
@@ -251,15 +257,38 @@ const Question = (props: ApprovalActionsProps) => {
   );
 };
 
-/** A session that needs you with no request in its feed: what it waits on is in the thread. */
-export const OpenToAnswer = ({ onOpen }: { readonly onOpen: () => void }) => {
+/**
+ * A session that needs you with no request in its feed: what it waits on is in the thread. A kept
+ * row names what it `asked` and holds the request's place until `host` answers (ADR 0168).
+ */
+export const OpenToAnswer = ({
+  asked,
+  host,
+  onOpen,
+}: {
+  readonly asked: ApprovalKind | null;
+  readonly host: string;
+  readonly onOpen: () => void;
+}) => {
   const styles = useStyles();
+  const well = asked !== null && WELL_KINDS.has(asked);
 
   return (
     <View style={styles.block}>
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.ask}>
-        Needs your reply
+        {well ? askLine({ kind: asked }) : "Needs your reply"}
       </Text>
+      {well ? (
+        <View style={styles.command}>
+          <Text
+            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+            style={[styles.commandText, styles.quietLabel]}
+            numberOfLines={1}
+          >
+            Waiting for {host}
+          </Text>
+        </View>
+      ) : null}
       <View style={styles.buttons}>
         <Button label="Open the agent session" kind="outlined" disabled={false} onPress={onOpen} />
       </View>

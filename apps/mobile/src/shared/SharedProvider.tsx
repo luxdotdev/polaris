@@ -78,6 +78,12 @@ const relayTransport = (
       teammate: { issuer, personId: share.personId },
     });
   }),
+  // Keys that can't be read fail the next attempt, which says so.
+  cameToFront: () =>
+    void device().then(
+      (relay) => relay.cameToFront(),
+      () => undefined
+    ),
 });
 
 /** Each signed-in Account's unanswered Invites, or null where its server didn't answer. */

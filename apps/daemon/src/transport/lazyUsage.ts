@@ -5,11 +5,28 @@ import { Context, Effect, Layer, Scope, Stream, SubscriptionRef } from "effect";
 import { paths } from "../paths.ts";
 import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
 import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
-import type { UsageSessions } from "../usage/sessions.ts";
+import { UsageSessions } from "../usage/sessions.ts";
 import { LimitSourceCache, type SourceInventory } from "../usage/sources/cache.ts";
 import { type LimitSourceOptions, startLimitSources } from "../usage/sources/index.ts";
 import type { UsageIndexOptions } from "../usage/UsageIndex.ts";
 import { cacheScopedBuild } from "./lazy.ts";
+
+/** Holds the Antigravity poll while one of its Agent Sessions is in a Turn, which spends its limits. */
+const holdInTurn = (
+  { inTurn }: UsageSessions["Service"],
+  hold: Effect.Effect<void, never, Scope.Scope>
+) =>
+  inTurn === undefined
+    ? Effect.void
+    : inTurn("antigravity").pipe(
+        Stream.switchMap((working) =>
+          working ? Stream.unwrap(Effect.as(hold, Stream.never)) : Stream.never
+        ),
+        Stream.runDrain,
+        Effect.forever,
+        Effect.forkScoped,
+        Effect.asVoid
+      );
 
 /**
  * The Usage index and its Plan Limit sink, loaded on the first Usage request or reported Plan
@@ -19,14 +36,13 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
   Layer.fromBuild((memoMap, scope) =>
     Effect.gen(function* () {
       const context = yield* Effect.context<UsageSessions>();
+      const sessions = Context.get(context, UsageSessions);
       // Shutdown stops source refreshes before closing the Usage database.
       const indexScope = yield* Scope.fork(scope);
       const quotaVersion = yield* SubscriptionRef.make(0);
       let loaded: UsageIndex["Service"] | null = null;
 
-      let external:
-        | { readonly codexbarFound: boolean; readonly refresh: Effect.Effect<void> }
-        | undefined;
+      let external: Effect.Success<ReturnType<typeof startLimitSources>> | undefined;
 
       const load = yield* cacheScopedBuild(indexScope, (attempt) =>
         Effect.gen(function* () {
@@ -39,6 +55,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
                   ...options,
                   codexbarFound: Effect.succeed(external.codexbarFound),
                   refreshLimitSources: external.refresh,
+                  holdLimitSources: external.holdAgy,
                   codexBarSetting: sources.codexBarSetting,
                 };
 
@@ -82,6 +99,9 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
           startLimitSources(sources, report, noFiveHour, reconcile),
           scope
         );
+
+        if (external.agyFound)
+          yield* Scope.provide(holdInTurn(sessions, external.holdAgy()), scope);
       }
 
       return Context.make(
@@ -108,6 +128,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
               : Effect.succeed(emptyQuota);
           }),
           quotaVersion,
+          keepAgyLimits: external?.holdAgy() ?? Effect.void,
           planLimits: Effect.suspend(() =>
             loaded === null ? Effect.succeed([]) : loaded.planLimits
           ),

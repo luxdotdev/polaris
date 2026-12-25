@@ -6,7 +6,8 @@ export const marker = "[redacted]";
  * element's content: a value in the tag before it ends with the tag, at `after`. `whole` marks an
  * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
  * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
- * the code in it was taken out.
+ * the code in it was taken out. `guessed` marks a word known by its place alone: other rules still read
+ * it, and what they find goes too.
  */
 export type Span = { readonly start: number; readonly end: number };
 
@@ -18,6 +19,7 @@ export type Range = {
   readonly whole?: boolean;
   readonly later?: boolean;
   readonly clipped?: boolean;
+  readonly guessed?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -192,7 +194,7 @@ const keySeparatorAhead = new RegExp(`${keyTailSource}${separatorSource}`, "iy")
 const nonKeyCredential = (text: string, start: number, end: number): Range | undefined =>
   endOf(keySeparatorAhead, text, end) > end ? undefined : credential(text, start, end);
 
-const opaqueWord = /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}])/y;
+const opaqueWord = /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}>]|\.(?:\s|$))/y;
 
 const nonCredential = /^(?:[\da-f-]+$|sha(?:1|256|384|512)-)/i;
 
@@ -220,8 +222,35 @@ export const pinCredential = (text: string, start: number): Range | undefined =>
   return end > start ? nonKeyCredential(text, start, end) : opaqueCredential(text, start);
 };
 
-export const spacedCredential = (text: string, offset: number): Range | undefined =>
-  opaqueCredential(text, endOf(spaces, text, offset));
+// `token is x`, `password -> x`, `token: is x`, `secret (x)`, `passwd [x]` and a value on the next line.
+const spacedGap =
+  /[^\S\r\n]{0,64}(?:(?:is(?=[\s:]):?|[-=]>|→|：)[^\S\r\n]{0,64}|\r?\n[^\S\r\n]{0,64}(?=[\w"'`-]{12,258}[^\S\r\n]{0,16}(?:[\r\n]|$)))?[(<[]?/y;
+
+// Whole words and a short version, as in `tokenizerV2Fast`.
+const namedThing = /^[A-Za-z][a-z]{3,}(?:[A-Z][a-z]{2,}|V\d{1,2})+$/;
+
+// `token tokenizerV2Fast`: a name built on the label's own word, not a value.
+const namesLabel = (text: string, offset: number, { start, end }: Range): boolean => {
+  const label = /[a-z]{5,16}$/i.exec(text.slice(Math.max(0, offset - 16), offset))?.[0];
+  const word = text.slice(start, end);
+
+  return (
+    label !== undefined &&
+    namedThing.test(word) &&
+    word.toLowerCase().startsWith(label.toLowerCase()) &&
+    /[a-z]/.test(word[label.length] ?? "")
+  );
+};
+
+export const spacedCredential = (text: string, offset: number): Range | undefined => {
+  const range = opaqueCredential(text, endOf(spacedGap, text, offset));
+
+  return range !== undefined && namesLabel(text, offset, range) ? undefined : range;
+};
+
+/** `token =` with its value alone on the next line. */
+export const nextLineCredential = (text: string, start: number): Range | undefined =>
+  isBreak(text[start]) ? spacedCredential(text, start) : undefined;
 
 /** An authenticate call whose only argument is a literal token, not a user or scheme. */
 export const singleAuthCredential = (text: string, start: number): Range | undefined => {

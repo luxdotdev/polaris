@@ -128,7 +128,7 @@ for (const tier of ["verified", "reported", "asserted"] satisfies ReadonlyArray<
         revision: reviewed.graph.attempts[0]!.revision,
         action: ReviewAction.cases.Accept.make({ mergedHead: claim.head, receipts: [] }),
       }),
-      ctx({ recordedChecks: [{ reference: check, item: checked }] })
+      ctx({ recordedChecks: [{ reference: check, item: checked, code: "claimed" }] })
     );
 
     expect(accepted.graph.attempts[0]).toMatchObject({ state: "accepted", evidence: tier });

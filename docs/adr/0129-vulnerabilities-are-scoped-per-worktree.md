@@ -25,22 +25,37 @@ The Workspace book is available to Agent Sessions working in its directory. Revi
 unidentified checkouts are refused with `E-CHECKOUT-UNSUPPORTED`; neither falls back to that book.
 
 The public Worktree id still names its path. A Sweep also records the checkout generation and the
-identity of the linked Worktree: the name of git's administrative directory for it, which
-`git worktree add` makes once, and that directory's inode, with its creation time on Linux. Linux
+identity of the linked Worktree, in two parts: its working tree's directory, by inode, and git's
+administrative directory for it, by name and inode, each with its creation time on Linux. The
+Sweep stays in the book while either part still matches (ENG-1806). `git worktree remove` and `add`
+make both directories again, so that starts a new book, while a Worktree that was never removed keeps
+its book when only git's directory is renamed, copied to another name or replaced by a copy, when
+its `.git` file names no directory, or when only the working tree's directory is replaced. Linux
 file systems reuse a removed directory's inode at once but never let a write move a creation time;
 on macOS a `touch` to an earlier time moves the creation time, and APFS and NTFS don't reuse inodes. A
-file system without creation times (ext4 with 128-byte inodes) adds the modification time of the
-directory's `commondir` file instead, so there a `touch` still changes the identity. Restoring a
+file system without creation times (ext4 with 128-byte inodes) can't tell a working tree's directory
+from the next one given its inode, so there the identity is git's directory alone, with the
+modification time of its `commondir` file, and a `touch` still changes it. Restoring a
 repository from a backup makes new directories, so it starts new books and lists the old ones as
-replaced. (Until ENG-1764 the identity was the `.git` file's device, inode and creation time, which
+replaced.
+
+When both directories are new and no removal was recorded, the Daemon can't tell a restored or
+hand-made Worktree from the one before it. The book starts empty, but not silently: the listing
+shows the earlier book as `replaced`, and `sweep_start` and `vulnerabilities` name it to the agent
+working there, with the call that reads it (`vulnerabilities/earlierBooks.ts`). After a recorded
+removal they name none. Emptying a Worktree's directory and adding a Worktree in it again, before
+the Daemon records the removal, keeps the book, since the directory is the same one.
+
+(Until ENG-1806 the identity was git's directory alone. Until ENG-1764 the identity was the `.git` file's device, inode and creation time, which
 copying that file over itself or remounting its volume changed; V-107. Until ENG-1643 it was the
 name and `commondir`'s modification time, which any `touch` changed; V-549.) The generation is zero until the first recorded
 removal, then the sequence of the last `WorktreeRemoved` event. A manual removal and recreation
-changes that identity even when the path, branch and HEAD stay the same. Changing
+changes both parts even when the path, branch and HEAD stay the same. A book's key carries the
+identity observed when it was listed; a key from before a rewrite still opens the live book. Changing
 branch or HEAD in place does not reset the book. A watch resets to a new snapshot on the next
-relevant journal event. An older Sweep with a recorded generation but no identity, or one of an
-earlier kind, stays in the book when the current Worktree's creation time (on Windows, when git wrote
-`commondir`) predates its start, or when it carries the identity the current Worktree had under the
+relevant journal event. An older Sweep with a recorded generation but no identity, or one that
+doesn't name the working tree's directory, stays in the book when the current Worktree's creation
+time (the earlier of its two directories'; on Windows, when git wrote `commondir`) predates its start, or when it carries the identity the current Worktree had under the
 ENG-1764 rule. If it cannot establish this
 continuity, it keeps only its numbered place in the Workspace's log and any independently
 authorized published paired review history.
@@ -162,11 +177,47 @@ count even if their retained locations are unchanged. The journal checks that th
 read the count is still current when it decides the exit. A newer observation makes it retry. The exit report still lists Open Lows and verified Open pre-existing
 Vulnerabilities, with a total if the list is cut. The label never changes status or Severity.
 
+### A second party agrees (ENG-1806)
+
+The Daemon checks that the reported code is unchanged. Leaving a record out of a Loop's count is
+also a judgement, so it takes two parties: a verified label leaves the count only once a second
+one agrees (`vulnerabilities/labelAgreement.ts`):
+
+- **Another session** found the record in a Round of this Loop in which its recorder found it too.
+  It is not the recorder, nor in its chain of Forks, Subagents and Starters (`sameChain`,
+  ADR 0146); a chain that cannot be followed does not agree. The Rounds come from the Sweeps'
+  stamps. An imported report does not agree, nor does a credit that only came with a merge.
+- **The Constellation's Lead** says so with `vulnerability_dismiss { id, agreePreExisting: true,
+  note }`, under the authority of its dismissals (ADR 0146). It cannot agree with a record that it,
+  or a Subagent or Fork of it, recorded. The agreement holds for that Constellation's Loops only.
+
+Until then the record counts. The agreement is stored on the record (`labelAgreement`), leaves it
+Open, and is voided by a find that clears the label or adds a location, by a merge, and by the
+user reopening the record. When records were merged, each needs its own second party.
+
+A reading stores who agreed for each labelled record (`agreedBy`: `session`, `lead` or null), so
+`status`, the Round and cap notices and the exit report say why each counts or doesn't. The
+records nobody agreed with come first, with how each leaves the count.
+
+**Records labelled before this** load unchanged and keep their label. No event is rewritten: their
+Sweeps' stamps are read by the same rule, so one that a second session found in its recorder's
+Round stays out of the count, and every other one counts from the Loop's next reading. Readings
+already stored keep their count and show the label with no agreement.
+
+A record found by one pair alone while its review runs can cost a Round: the Lead cannot decide on
+it until the Round settles.
+
 ## Considered options
 
+- Let a verified label leave the count without a second party: the judgement would be one
+  session's.
+- A new Lead tool for the agreement: the same authority, refusals and Harness checks as a
+  dismissal, for one more tool in every Lead's catalog.
 - One Workspace-wide book with a label only: would still share unrelated history and a fix or
   dismissal between Worktrees.
 - Publish each record once its Sweep finishes: a faster pair would influence its sibling in the
   same Round. Publication follows the Round instead.
+- Record the first identity seen for a Worktree and follow each change with an event: a read would
+  have to write, and it still could not tell two new directories from another Worktree.
 - Start numbering again in each Worktree: a later Round would need compound ids or to renumber
   records, breaking existing fix references and links.

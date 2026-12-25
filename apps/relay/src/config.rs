@@ -26,6 +26,8 @@ pub struct Config {
     pub gate: GateLimits,
     /// The origins parties dial this relay at; with any, it asks for proofs bound to them.
     pub origins: Vec<String>,
+    /// Take a proof that names no relay, as parties older than bound proofs make it.
+    pub unbound_proofs: bool,
     pub max_peers: usize,
     pub messages_per_second: u32,
     pub bytes_per_second: u32,
@@ -68,6 +70,7 @@ impl Default for Config {
                 max_connections_per_gateway: 1_024,
             },
             origins: Vec::new(),
+            unbound_proofs: true,
             max_peers: 64,
             messages_per_second: 500,
             bytes_per_second: 8 * 1024 * 1024,
@@ -194,6 +197,20 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
         }
     }
 
+    /// `take` or `refuse`. Refusing needs origins: with none, no party can make a bound proof.
+    fn unbound_proofs(&self, origins: &[String]) -> Result<bool, String> {
+        match self.get("POLARIS_RELAY_UNBOUND_PROOFS").as_deref().map(str::trim) {
+            None | Some("take") => Ok(true),
+            Some("refuse") if origins.is_empty() => {
+                Err("POLARIS_RELAY_UNBOUND_PROOFS: refuse needs POLARIS_RELAY_ORIGINS".into())
+            }
+            Some("refuse") => Ok(false),
+            Some(other) => {
+                Err(format!("POLARIS_RELAY_UNBOUND_PROOFS: expected take or refuse, got {other:?}"))
+            }
+        }
+    }
+
     fn client_ip_header(&self, fallback: String) -> Result<String, String> {
         match self.get("POLARIS_RELAY_CLIENT_IP_HEADER") {
             None => Ok(fallback),
@@ -206,6 +223,13 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
 
     pub fn config(&self) -> Result<Config, String> {
         let d = Config::default();
+
+        let origins = self
+            .get("POLARIS_RELAY_ORIGINS")
+            .map(|list| origins(&list))
+            .transpose()
+            .map_err(|error| format!("POLARIS_RELAY_ORIGINS: {error}"))?
+            .unwrap_or(d.origins);
 
         Ok(Config {
             port: self.parsed("PORT", d.port)?,
@@ -236,12 +260,8 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
                     d.gate.max_connections_per_gateway,
                 )?,
             },
-            origins: self
-                .get("POLARIS_RELAY_ORIGINS")
-                .map(|list| origins(&list))
-                .transpose()
-                .map_err(|error| format!("POLARIS_RELAY_ORIGINS: {error}"))?
-                .unwrap_or(d.origins),
+            unbound_proofs: self.unbound_proofs(&origins)?,
+            origins,
             max_peers: self.parsed("POLARIS_RELAY_MAX_PEERS", d.max_peers)?,
             messages_per_second: self
                 .parsed("POLARIS_RELAY_MESSAGES_PER_SECOND", d.messages_per_second)?,
@@ -357,6 +377,19 @@ mod tests {
 
         assert_eq!(c.gate.gateway_keys, [*key(1).as_bytes(), *key(2).as_bytes()]);
         assert_eq!(c.gate.max_connections_per_gateway, 4096);
+    }
+
+    #[test]
+    fn unbound_proofs_are_taken_unless_refused_and_refusing_needs_origins() {
+        let taken = |pairs: &[(&str, &str)]| config(pairs).map(|c| c.unbound_proofs);
+        let origins = ("POLARIS_RELAY_ORIGINS", "wss://relay.example.com");
+
+        assert_eq!(taken(&[]), Ok(true));
+        assert_eq!(taken(&[origins]), Ok(true));
+        assert_eq!(taken(&[origins, ("POLARIS_RELAY_UNBOUND_PROOFS", "take")]), Ok(true));
+        assert_eq!(taken(&[origins, ("POLARIS_RELAY_UNBOUND_PROOFS", "refuse")]), Ok(false));
+        assert!(taken(&[("POLARIS_RELAY_UNBOUND_PROOFS", "refuse")]).is_err());
+        assert!(taken(&[origins, ("POLARIS_RELAY_UNBOUND_PROOFS", "false")]).is_err());
     }
 
     #[test]

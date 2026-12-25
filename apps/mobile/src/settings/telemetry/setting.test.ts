@@ -162,6 +162,7 @@ const connected = (hostId: string, status: Partial<HostStatus> = {}) => ({
     epoch: 1,
     latencyMs: null,
     lastSeenAt: null,
+    frontAt: null,
     ...status,
   } satisfies HostStatus,
 });

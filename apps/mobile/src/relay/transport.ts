@@ -5,4 +5,5 @@ import type { HostTransport } from "../runtime/hostConnection.ts";
 export const relayTransport = (device: RelayDevice, host: LinkedHost): HostTransport => ({
   route: "relay",
   open: device.transport(host),
+  cameToFront: device.cameToFront,
 });

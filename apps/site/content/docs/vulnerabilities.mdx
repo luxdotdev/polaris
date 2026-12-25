@@ -113,6 +113,15 @@ The daemon also refuses a lead's dismissal when:
 
 On a current client, a lead's dismissal always shows as the lead's, never as yours: "Dismissed as False positive by the lead", with its note, its harness and model, and whether it followed a worker's proposal. (An older client shows it as yours.) It stays on the record's history. You can reopen it, and after that no lead dismisses that record again. If a record a lead dismissed is later merged into another, the dismissal stays listed under the id the lead dismissed. An agent cannot merge a record a lead dismissed. Lead dismissals are listed in the [loop's](/docs/loops) exit report and in the constellation's completion, because they lower the count the loop reads.
 
+### Pre-existing vulnerabilities
+
+A vulnerability is labelled **pre-existing** when the code it reports was already there before the work under review. The label never changes its status or severity. A [loop](/docs/loops) leaves it out of its count only when both of these hold:
+
+- The daemon can verify the label for that loop.
+- A second party agrees: another session found the same vulnerability in the same round, or the constellation's lead agreed (`vulnerability_dismiss` with `agreePreExisting`). A subagent or fork of the session that recorded it, or a session it started, is not a second party.
+
+Until then the vulnerability counts. This includes the ones labelled before Polaris asked for a second party. The loop's status and its exit report say for each one who agreed, or that nobody has.
+
 ### When a re-check counts
 
 Pick the harness and model of the fix and of the later sweep:

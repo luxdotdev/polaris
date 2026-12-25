@@ -39,6 +39,7 @@ const PROTOCOL_ERROR: Ending =
 const TOO_BIG: Ending = Ending::Relay { code: ws::CLOSE_TOO_BIG, reason: "too-big" };
 const AUTH_FAILED: Ending = Ending::Relay { code: close::AUTH_FAILED, reason: "auth-failed" };
 const OTHER_RELAY: Ending = Ending::Relay { code: close::AUTH_FAILED, reason: "other-relay" };
+const UNBOUND_PROOF: Ending = Ending::Relay { code: close::AUTH_FAILED, reason: "unbound-proof" };
 const AUTH_TIMEOUT: Ending = Ending::Relay { code: close::AUTH_TIMEOUT, reason: "auth-timeout" };
 const RATE_LIMITED: Ending = Ending::Relay { code: close::RATE_LIMITED, reason: "rate-limited" };
 
@@ -94,6 +95,8 @@ pub struct Session {
     party: Option<Arc<Party>>,
     /// The gateway key this socket is counted under, by index, once it proved one.
     gateway: Option<usize>,
+    /// Whether the proof it signed in with named this relay.
+    bound: bool,
     /// An incomplete frame, kept between turns.
     partial: Option<Partial>,
     /// A fragmented message so far, and whether it is text.
@@ -153,6 +156,7 @@ impl Session {
             bytes: TokenBucket::new(bytes, bytes * 2.0, now_ms),
             party: None,
             gateway: None,
+            bound: false,
             partial: Partial::of(&upgrade.early),
             fragments: None,
             last_heard: now,
@@ -541,9 +545,10 @@ impl Session {
     }
 
     /// The bytes `auth` must sign: bound to this relay when it names one, and otherwise the
-    /// form of parties that can't bind yet. A proof for another relay is refused.
+    /// form of parties that can't bind yet, while that is taken. Another relay's is refused.
     fn auth_message(&self, auth: &Auth) -> Result<Vec<u8>, Ending> {
         match &auth.relay {
+            None if !self.relay.config.unbound_proofs => Err(UNBOUND_PROOF),
             None => Ok(wire::auth_message(&self.nonce, auth.role)),
             Some(origin) if self.relay.config.origins.contains(origin) => {
                 Ok(wire::bound_auth_message(&self.nonce, auth.role, origin))
@@ -604,6 +609,7 @@ impl Session {
         }
 
         self.party = Some(party);
+        self.bound = auth.relay.is_some();
 
         Ok(())
     }
@@ -709,6 +715,7 @@ impl Session {
             role: self.party.as_ref().map(|party| party.role.as_str()),
             authenticated: self.party.is_some(),
             gateway: self.gateway.is_some(),
+            bound: self.bound,
             duration_ms: self.opened.elapsed().as_millis() as u64,
             frames_in: self.counts.frames_in,
             bytes_in: self.counts.bytes_in,

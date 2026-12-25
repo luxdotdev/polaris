@@ -21,6 +21,8 @@ export interface RelayConfig {
   readonly maxConnectionsPerGateway?: number;
   /** The origins parties dial (README: Bound proofs); absent is none, as an older relay. */
   readonly origins?: ReadonlyArray<string>;
+  /** Whether a proof that names no relay is taken; absent is the relay's default, `take`. */
+  readonly unboundProofs?: "take" | "refuse";
   readonly maxPeers: number;
   readonly messagesPerSecond: number;
   readonly bytesPerSecond: number;
@@ -50,6 +52,7 @@ const environment = (config: RelayConfig) => ({
   POLARIS_RELAY_GATEWAY_KEYS: (config.gatewayKeys ?? []).join(","),
   POLARIS_RELAY_MAX_CONNECTIONS_PER_GATEWAY: String(config.maxConnectionsPerGateway ?? 1024),
   POLARIS_RELAY_ORIGINS: (config.origins ?? []).join(","),
+  POLARIS_RELAY_UNBOUND_PROOFS: config.unboundProofs ?? "",
   POLARIS_RELAY_MAX_PEERS: String(config.maxPeers),
   POLARIS_RELAY_MESSAGES_PER_SECOND: String(config.messagesPerSecond),
   POLARIS_RELAY_BYTES_PER_SECOND: String(config.bytesPerSecond),

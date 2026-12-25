@@ -38,7 +38,7 @@ import { commentsOf } from "./comments.ts";
 import { queueOf } from "./queuedTurns.ts";
 import { constellationOf } from "./constellation.ts";
 import { foldLeadTurn, project } from "./model.ts";
-import { dropSettledQuestions } from "./navigatorWatch.ts";
+import { foldHarnessQuestions } from "./navigatorWatch.ts";
 import { withoutConstellationsOf } from "./removal.ts";
 import { replyText } from "./userTurns.ts";
 import { storeError } from "./errors.ts";
@@ -822,5 +822,5 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
     for (const envelope of graphEvents) model = foldGraphRow(model, envelope);
 
     // The Sessions loaded with today's pending requests, so replay needs no approval rows.
-    return { ...dropSettledQuestions(model), sequence: cut };
+    return { ...foldHarnessQuestions(model), sequence: cut };
   });

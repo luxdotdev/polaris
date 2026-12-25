@@ -330,8 +330,14 @@ export class ConstellationWorktrees extends Context.Service<
       candidates: ReadonlyArray<CleanupCandidate>,
       occupancy: OccupancySource,
       mergedRef?: string,
-      onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
+      onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>,
+      onProgress?: (results: ReadonlyArray<CleanupResult>) => Effect.Effect<void>
     ) => Effect.Effect<ReadonlyArray<CleanupResult>, ConstellationTransferError>;
+    /** Runs `effect` holding the lock `prepare` and `cleanup` take for `worktree`. */
+    readonly hold: <A, E, R>(
+      worktree: string,
+      effect: Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E, R>;
   }
 >()("polaris/constellation/Worktrees") {
   static readonly layer = Layer.effect(
@@ -452,12 +458,21 @@ export class ConstellationWorktrees extends Context.Service<
               return yield* mergeClaim(graph, attempt, checkout, mergedHead, trailers);
             })
           ),
-        cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD", onRemoved) =>
+        cleanup: (
+          graph,
+          leadPath,
+          candidates,
+          occupancy,
+          mergedRef = "HEAD",
+          onRemoved,
+          onProgress
+        ) =>
           runCleanup(
-            { graph, leadPath, candidates, occupancy, mergedRef, onRemoved },
+            { graph, leadPath, candidates, occupancy, mergedRef, onRemoved, onProgress },
             storage,
             locks
           ),
+        hold: locks.hold,
       });
     })
   );

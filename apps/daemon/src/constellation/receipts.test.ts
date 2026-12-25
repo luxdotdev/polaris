@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   Attempt,
+  type CheckedCode,
   CheckReceipt,
   Claim,
   Constellation,
@@ -250,18 +251,20 @@ test("a Claim's receipt keeps the command Polaris recorded, whatever its label s
     ctx({
       binding: { kind: "session", sessionId: attempt.sessionId },
       claimProbe: { dirtyPaths: [], branch: "polaris/A", head: "head" },
-      recordedChecks: [{ reference: item, item: command("true") }],
+      recordedChecks: [{ reference: item, item: command("true"), code: "claimed" }],
     })
   );
 
   const receipt = graph.attempts.at(-1)!.claim!.receipts[0]!;
 
-  expect(receipt).toMatchObject({ command: "true", ranBy: "worker" });
-  expect(receiptLine(receipt)).toBe('"bun test: 147 pass" (verified: the worker ran "true")');
+  expect(receipt).toMatchObject({ command: "true", ranBy: "worker", code: "claimed" });
+  expect(receiptLine(receipt)).toBe(
+    '"bun test: 147 pass" (verified: the worker ran "true" on the claimed code)'
+  );
 });
 
 /** A Lead's Accept that cites `item` of `sessionId` as its own check. */
-const accepting = (sessionId: SessionId, item: TurnItem) => {
+const accepting = (sessionId: SessionId, item: TurnItem, code: CheckedCode = "merged") => {
   const record = claimed();
   const attempt = record.graph.attempts.at(-1)!;
   const reference = of(sessionId);
@@ -277,7 +280,7 @@ const accepting = (sessionId: SessionId, item: TurnItem) => {
         receipts: [CheckReceipt.cases.Verified.make({ label: "tests", item: reference })],
       }),
     }),
-    context: ctx({ recordedChecks: [{ reference, item }] }),
+    context: ctx({ recordedChecks: [{ reference, item, code }] }),
   };
 };
 
@@ -306,9 +309,29 @@ test("a Lead's own command verifies an Accept, and status says the Lead ran it (
 
   expect(accepted.graph.attempts.at(-1)).toMatchObject({
     evidence: "verified",
-    receipts: [{ label: "tests", command: "bun test", ranBy: "lead" }],
+    receipts: [{ label: "tests", command: "bun test", ranBy: "lead", code: "merged" }],
   });
   expect(statusOutline(accepted)).toContain("the lead ran");
+});
+
+test("only the deciding Host says what a receipt ran on", () => {
+  const { record, command: accept, context } = accepting(LEAD, command("bun test"));
+
+  if (!ReviewAction.guards.Accept(accept.action)) throw new Error("expected an Accept");
+
+  const forged = CheckReceipt.cases.Reported.make({
+    label: "tests",
+    text: "passed",
+    exitCode: 0,
+    ran: { item: of(LEAD), by: "worker", code: "other" },
+  });
+
+  const action = ReviewAction.cases.Accept.make({ ...accept.action, receipts: [forged] });
+  const accepted = apply(record, C.Review.make({ ...accept, action }), context);
+
+  expect(accepted.graph.attempts.at(-1)!.receipts).toEqual([
+    CheckReceipt.cases.Reported.make({ label: "tests", text: "passed", exitCode: 0 }),
+  ]);
 });
 
 test("receipts recorded before commands were kept still read", () => {
@@ -326,39 +349,42 @@ test("a claimant's words can't pass for the Daemon's account of a check (V-92)",
   expect(line).toBe(`${JSON.stringify(forged)} (reported): ${JSON.stringify(forged)}`);
 });
 
-test("what a Lead added to an Accept is withheld from a reader who may not read the Lead (V-103)", () => {
-  const { record, command: accept, context } = accepting(LEAD, command("deploy --secret"));
+test.each(["merged", "elsewhere"] as const)(
+  "what a Lead added to an Accept is withheld from a reader who may not read the Lead, run on %s code (V-103)",
+  (code) => {
+    const { record, command: accept, context } = accepting(LEAD, command("deploy --secret"), code);
 
-  if (!ReviewAction.guards.Accept(accept.action)) throw new Error("expected an Accept");
-  const said = CheckReceipt.cases.Reported.make({ label: "by hand", text: "told in secret" });
+    if (!ReviewAction.guards.Accept(accept.action)) throw new Error("expected an Accept");
+    const said = CheckReceipt.cases.Reported.make({ label: "by hand", text: "told in secret" });
 
-  const action = ReviewAction.cases.Accept.make({
-    ...accept.action,
-    receipts: [...accept.action.receipts, said],
-  });
+    const action = ReviewAction.cases.Accept.make({
+      ...accept.action,
+      receipts: [...accept.action.receipts, said],
+    });
 
-  const byLead = { ...context, binding: { kind: "session", sessionId: LEAD } } as const;
-  const accepted = apply(record, C.Review.make({ ...accept, action }), byLead);
-  const attempt = accepted.graph.attempts.at(-1)!;
+    const byLead = { ...context, binding: { kind: "session", sessionId: LEAD } } as const;
+    const accepted = apply(record, C.Review.make({ ...accept, action }), byLead);
+    const attempt = accepted.graph.attempts.at(-1)!;
 
-  const receiptsFor = (reader: SessionId) =>
-    projectStatus(
-      new ConstellationResult({
-        summary: "",
-        next: "",
-        revision: accepted.graph.revision,
-        sequence: null,
-        projections: [],
-        proposals: [],
-        constellation: accepted.graph,
-      }),
-      accepted,
-      (source, hasText) => !hasText || source === attempt.sessionId || source === reader
-    ).constellation!.attempts.at(-1)!.receipts;
+    const receiptsFor = (reader: SessionId) =>
+      projectStatus(
+        new ConstellationResult({
+          summary: "",
+          next: "",
+          revision: accepted.graph.revision,
+          sequence: null,
+          projections: [],
+          proposals: [],
+          constellation: accepted.graph,
+        }),
+        accepted,
+        (source, hasText) => !hasText || source === attempt.sessionId || source === reader
+      ).constellation!.attempts.at(-1)!.receipts;
 
-  expect(receiptsFor(LEAD)).toEqual(attempt.receipts);
-  expect(receiptsFor(attempt.sessionId)).toEqual(attempt.claim!.receipts);
-});
+    expect(receiptsFor(LEAD)).toEqual(attempt.receipts);
+    expect(receiptsFor(attempt.sessionId)).toEqual(attempt.claim!.receipts);
+  }
+);
 
 test("a failed check a Lead added keeps its place but not its label (V-103)", () => {
   const { record, command: accept, context } = accepting(LEAD, command("true"));

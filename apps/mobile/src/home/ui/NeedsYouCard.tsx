@@ -74,7 +74,7 @@ export const NeedsYouPage = ({ item, now, onOpen, onReply, menu }: NeedsYouPageP
           </LongPressMenu>
         )}
         {item.approval === null ? (
-          <OpenToAnswer onOpen={onOpen} />
+          <OpenToAnswer asked={item.asked ?? null} host={item.hostName} onOpen={onOpen} />
         ) : (
           <ApprovalActions
             approval={item.approval}

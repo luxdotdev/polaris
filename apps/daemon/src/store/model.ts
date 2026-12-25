@@ -53,7 +53,7 @@ import {
 } from "./vulnerabilities.ts";
 import { eachScheduleEvent } from "../schedules/eventTags.ts";
 import { type ScheduleBook, scheduleReducer } from "../schedules/fold.ts";
-import { dropSettledQuestions, foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
+import { foldHarnessQuestions, foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { markSeen, unseenAfter } from "./unseen.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
@@ -776,8 +776,10 @@ const foldWatched = (model: ReadModel, { event, sequence }: EventEnvelope): Read
   if (DomainEvent.guards.TurnEnded(event) || DomainEvent.guards.TurnStarted(event))
     return foldLeadTurn(model, event, sequence);
 
-  return DomainEvent.guards.ApprovalResolved(event) || DomainEvent.guards.ApprovalWithdrawn(event)
-    ? dropSettledQuestions(model)
+  return DomainEvent.guards.ApprovalResolved(event) ||
+    DomainEvent.guards.ApprovalWithdrawn(event) ||
+    (DomainEvent.guards.ApprovalRequested(event) && event.request.forUser === true)
+    ? foldHarnessQuestions(model)
     : model;
 };
 

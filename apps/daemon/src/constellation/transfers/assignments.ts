@@ -11,8 +11,10 @@ import { Context, Effect, Layer, Semaphore } from "effect";
 import { ConstellationOwner } from "../runtime.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
+import { requireKnownOwner } from "./knownOwner.ts";
 import { placedFor } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
+import { waitBriefly } from "../cleanup/background.ts";
 import { cleanupConstellationWorktrees, cleanupEligible } from "./cleanup.ts";
 import { constellationRef } from "../../git/constellationBundles.ts";
 import { transferError } from "../worktrees.ts";
@@ -69,6 +71,7 @@ export class RemoteAssignments extends Context.Service<
       const store = yield* EventStore;
       const hooks = yield* RemoteWorkers;
       const hostId = yield* ConstellationOwner;
+      const scope = yield* Effect.scope;
 
       const context = yield* Effect.context<
         EventStore | TransferStorage | ConstellationWorktrees
@@ -90,20 +93,12 @@ export class RemoteAssignments extends Context.Service<
             "E-AUTHORITY",
             "The assignment does not belong to this remote worker Host"
           );
-        const assignments = yield* storage.assignments;
 
-        const own = (yield* store.model).constellations.get(assignment.graph.id)?.graph;
+        yield* requireKnownOwner(assignment.graph, store, storage);
 
-        // V-8: this Host's own graph, or the first assignment, fixes the Constellation's owner Host.
-        if (
-          (own !== undefined && own.hostId !== assignment.graph.hostId) ||
-          assignments.some(
-            (a) => a.graph.id === assignment.graph.id && a.graph.hostId !== assignment.graph.hostId
-          )
-        )
-          return yield* transferError("E-ASSIGNMENT", "A Constellation's owner Host cannot change");
-
-        const previous = assignments.find((a) => a.attemptId === assignment.attemptId);
+        const previous = (yield* storage.assignments).find(
+          (a) => a.attemptId === assignment.attemptId
+        );
 
         if (previous !== undefined) {
           const prior = assignmentAttempt(previous);
@@ -143,12 +138,19 @@ export class RemoteAssignments extends Context.Service<
           const repoPath = yield* mirror(assignment);
 
           if (repoPath !== null && cleanupEligible(assignment.graph))
-            yield* cleanupConstellationWorktrees(
-              assignment.graph,
-              repoPath,
-              hostId,
-              constellationRef(assignment.graph.id, null)
-            ).pipe(Effect.provide(context));
+            yield* waitBriefly(
+              cleanupConstellationWorktrees(
+                assignment.graph,
+                repoPath,
+                hostId,
+                constellationRef(assignment.graph.id, null)
+              ).pipe(
+                Effect.provide(context),
+                // Logged too: past the wait nobody else hears of it.
+                Effect.tapCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
+              ),
+              scope
+            );
         }),
         resumeWorking: Effect.fnUntraced(function* () {
           for (const assignment of yield* storage.assignments) {

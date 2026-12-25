@@ -4,6 +4,11 @@ The owning Host alone commits graph events. Worker Hosts persist mirrors, Git re
 Session records and outbound requests. The Desktop App carries bundles and requests
 through its existing `HostConnection`s. There is no relay polling or idle timer.
 
+The Client carries a transfer only between the two Hosts it names, and takes a graph only from the
+Host that owns it (`packages/client/src/constellation/`). A worker Host keeps the owner Host its
+first assignment of a Constellation named, and refuses a later assignment, placement or base that
+names another (`knownOwner.ts`, `E-ASSIGNMENT`).
+
 ## L startup boundary
 
 1. Build `constellationGitLayer(path)` once per Host. It requires `EventStore` and
@@ -37,7 +42,7 @@ through its existing `HostConnection`s. There is no relay polling or idle timer.
 5. Wrap the final Runtime with `withWorktreePreparation(runtime)`. It supplies actual
    local Git Claim probes and exact fetched/merged Accept checks, preserves preparation
    fields added by L (including deferred handover), and delegates `afterCommit` before
-   safe worktree cleanup. Build `constellationRelayLayer` after providing that final
+   safe worktree cleanup, which it waits for only briefly. Build `constellationRelayLayer` after providing that final
    Runtime and remote worker hooks. It exports `ConstellationOutbox`,
    `RemoteAssignments` and `RemoteDeliveries`. Mount `ConstellationTransferHandlers`
    in L's server composition. Provide `ConstellationTransferRoot` when overriding the

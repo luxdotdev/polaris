@@ -1,7 +1,7 @@
 import { type AgentSession, type Task } from "@polaris/protocol";
 import { Clock, Effect, Option, Stream, SubscriptionRef } from "effect";
 import { Availability } from "../../harness/availability/Availability.ts";
-import { emptyQuota, readQuota, UsageIndex } from "../../usage/service.ts";
+import { emptyQuota, keepLimitsOf, readQuota, UsageIndex } from "../../usage/service.ts";
 import { pairOf } from "../sweeps/declare.ts";
 import { cachedProviders } from "./quota.ts";
 import { allowsSeat, decideSeatQuota } from "./seatQuota.ts";
@@ -10,6 +10,7 @@ export const startupQuota = Effect.fnUntraced(function* (task: Task) {
   const usage = Option.getOrUndefined(yield* Effect.serviceOption(UsageIndex));
   const availability = yield* Effect.serviceOption(Availability);
   const pair = pairOf(task);
+  let waitingFor: string | undefined;
 
   const blocker = Effect.fnUntraced(function* (session: AgentSession) {
     if (pair === null && session.state !== "limited") return null;
@@ -24,6 +25,7 @@ export const startupQuota = Effect.fnUntraced(function* (task: Task) {
     const decision = decideSeatQuota(session, session, snapshot, now, connected);
 
     if (allowsSeat(decision)) return null;
+    waitingFor = session.harness;
     const resets = decision.windows.map(({ resetsAt }) => resetsAt);
 
     if (decision.hold) resets.push(session.limitResetsAt ?? null);
@@ -53,7 +55,13 @@ export const startupQuota = Effect.fnUntraced(function* (task: Task) {
           );
 
     return (sessionChanged: Effect.Effect<void>, retryAt: number | null = null) => {
-      const wake = changed === null ? sessionChanged : Effect.raceFirst(sessionChanged, changed);
+      // The wait ends when a reading changes, so the seat's limits have to stay read.
+      const fresh =
+        changed === null
+          ? null
+          : Effect.scoped(Effect.andThen(keepLimitsOf(usage, waitingFor), changed));
+
+      const wake = fresh === null ? sessionChanged : Effect.raceFirst(sessionChanged, fresh);
 
       if (retryAt === null) return wake;
 

@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -18,11 +18,12 @@ import {
   TaskId,
   ToolCallReference,
   TurnId,
-  type TurnItem,
+  TurnItem,
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema, Stream } from "effect";
+import { workerClaimChecks } from "../../constellation/claimDraft.ts";
 import { CONSTELLATION_SKILL_VERSION } from "../../constellation/skills/index.ts";
 import { type ConstellationRuntimeService } from "../../constellation/runtime.ts";
 import { decideSession, type SessionInput } from "../../engine/session.ts";
@@ -206,13 +207,33 @@ const prepare = (root: string, command: ConstellationCommand, model: ReadModel) 
   return { attempts, claimProbe, newLeadSessionId: null, recordedChecks: [] };
 };
 
+/** A Claim's own checks, judged against its head as the worker's Host does. */
+const claimChecks = (
+  store: EventStore["Service"],
+  command: ConstellationCommand,
+  model: ReadModel
+) => {
+  if (!Predicate.isTagged(command, "WorkerClaim")) return Effect.succeed([]);
+
+  const attempt = model.constellations
+    .get(CID)!
+    .graph.attempts.find((item) => item.id === command.attemptId)!;
+
+  return workerClaimChecks(store, attempt, command.claim.receipts, command.claim.head);
+};
+
 /** Provisioning is the test boundary; decisions, persisted receipts and revocation use production code. */
 export const runtime = (root: string, starts: Attempt[]) =>
   Effect.gen(function* () {
     const tokens = yield* McpTokens;
+    const store = yield* EventStore;
 
     return {
-      prepare: (_binding, command, model) => Effect.sync(() => prepare(root, command, model)),
+      prepare: Effect.fnUntraced(function* (_binding, command, model) {
+        const prepared = prepare(root, command, model);
+
+        return { ...prepared, recordedChecks: yield* claimChecks(store, command, model) };
+      }),
       resumeWorking: () => Effect.void,
       afterCommit: (_binding, _command, envelopes) =>
         Effect.forEach(
@@ -242,6 +263,15 @@ const signal = (store: typeof EventStore.Service, sessionId: SessionId, input: S
       return Effect.succeed(decision.events);
     },
   });
+
+/** The item with the staged tree it ran on, which the Engine records outside this fixture. */
+const withStagedTree = (item: TurnItem, cwd: string) =>
+  Predicate.isTagged(item, "CommandExecution")
+    ? TurnItem.cases.CommandExecution.make({
+        ...item,
+        ranOn: { root: realpathSync.native(cwd), tree: git(cwd, "write-tree") },
+      })
+    : item;
 
 export const runBenchTurn = Effect.fnUntraced(function* (
   attachment: ConstellationAttachment,
@@ -287,7 +317,7 @@ export const runBenchTurn = Effect.fnUntraced(function* (
                   sessionId: attachment.sessionId,
                   turnId,
                   subagentId: null,
-                  item: event.item,
+                  item: withStagedTree(event.item, cwd),
                 }),
               ]),
           });
@@ -342,6 +372,9 @@ export const runAttempt = Effect.fnUntraced(function* (
   const task = graph.tasks.find((item) => item.id === attempt.taskId)!;
   let attachment: ConstellationAttachment | undefined;
   let receipt: CheckReceipt | undefined;
+  // As a worker does: change the files, run the check in the Turn, then commit.
+  writeFileSync(join(attempt.worktree, `${attempt.taskId}.txt`), `${attempt.id}\n`);
+  git(attempt.worktree, "add", `${attempt.taskId}.txt`);
   yield* startWorker(
     {
       constellationId: CID,
@@ -371,8 +404,6 @@ export const runAttempt = Effect.fnUntraced(function* (
       }),
     }
   );
-  writeFileSync(join(attempt.worktree, `${attempt.taskId}.txt`), `${attempt.id}\n`);
-  git(attempt.worktree, "add", `${attempt.taskId}.txt`);
   git(attempt.worktree, "commit", "-m", `Complete ${attempt.id}`);
 
   if (attachment === undefined || receipt === undefined) throw new Error("Worker did not start");

@@ -139,4 +139,23 @@ describe("the inbox", () => {
       "attic-rpi offline",
     ]);
   });
+
+  test("a cached Host's requests are listed but not counted, and it reads as updating", () => {
+    const inbox = inboxOf([
+      host("Vega Studio", studio),
+      { ...host("attic-rpi", vm), cached: true, updating: true },
+    ]);
+
+    expect(inbox.items.map((row) => [String(row.session.id), row.stale])).toEqual([
+      ["build", false],
+      ["tests", true],
+      ["push", false],
+    ]);
+    expect(inbox.count).toBe(2);
+    expect(inbox.away).toBe(false);
+    expect(inbox.hosts.map((footer) => footer.label)).toEqual([
+      "1 connected",
+      "attic-rpi updating",
+    ]);
+  });
 });

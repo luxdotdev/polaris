@@ -147,8 +147,11 @@ const WORD_OF_STATE: Readonly<Record<TaskState, string>> = {
   failed: "failed",
 };
 
-const reportedResult = (exitCode: number | null | undefined): Check["result"] => {
-  if (exitCode == null) return "reported";
+type Reported = Extract<CheckReceipt, { readonly _tag: "Reported" }>;
+
+/** A recorded pass on other code than the claim's is no pass of the claim (ADR 0011). */
+export const reportedResult = ({ exitCode, ran }: Reported): Check["result"] => {
+  if (exitCode == null || (ran !== undefined && exitCode === 0)) return "reported";
 
   return exitCode === 0 ? "passed" : "failed";
 };
@@ -156,7 +159,7 @@ const reportedResult = (exitCode: number | null | undefined): Check["result"] =>
 export const checkOf = (receipt: CheckReceipt): Check =>
   Match.value(receipt).pipe(
     Match.tag("Verified", (r) => ({ label: r.label, result: "passed" as const })),
-    Match.tag("Reported", (r) => ({ label: r.label, result: reportedResult(r.exitCode) })),
+    Match.tag("Reported", (r) => ({ label: r.label, result: reportedResult(r) })),
     Match.exhaustive
   );
 

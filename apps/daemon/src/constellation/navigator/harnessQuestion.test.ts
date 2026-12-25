@@ -5,8 +5,10 @@ import {
   ApprovalDecision,
   ApprovalQuestion,
   ApprovalRequest,
+  attentionRequests,
   DomainEvent,
   MessageTarget,
+  navigatedLead,
   PersonId,
   RequestId,
   type SessionState,
@@ -15,14 +17,18 @@ import {
   SharePerson,
   ShareTarget,
   SHARE_ROLE_GRANTS,
+  Turn,
 } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
+import { Effect, Struct } from "effect";
+import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
 import { awaitDelivery, wait, world } from "../delivery/testing.ts";
 import { advance, kickoff, lead, message, now, watches } from "../delivery/watchReview.testing.ts";
 import { CID } from "../../engine/constellation.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { newTurn } from "../delivery/turns.ts";
+import { QUESTION_FALLBACK_MS } from "./harnessQuestion.ts";
 import { LEAD, NAV } from "./navigator.testing.ts";
 
 const opens = Effect.fnUntraced(function* (fields: Partial<ApprovalRequest> = {}) {
@@ -66,7 +72,7 @@ const opens = Effect.fnUntraced(function* (fields: Partial<ApprovalRequest> = {}
 
 const told = (w: ReturnType<typeof world>) => watches(w).map(({ prompt }) => prompt);
 
-test("a question the Lead's Harness opens wakes the Navigator once, with its options", async () => {
+test("a question the Lead's Harness opens wakes the Navigator once and at once, with its options", async () => {
   const w = world(":memory:", { canSteer: false });
   await w.run(
     Effect.gen(function* () {
@@ -75,7 +81,7 @@ test("a question the Lead's Harness opens wakes the Navigator once, with its opt
       yield* delivery.start();
       yield* opens();
       yield* awaitDelivery();
-      yield* advance(2_000);
+      yield* advance(0);
 
       expect(told(w)).toHaveLength(1);
       expect(told(w)[0]).toContain("Which bucket holds the export?");
@@ -96,25 +102,23 @@ const navigatorIs = (state: SessionState) =>
     })
   );
 
-const notices = Effect.flatMap(EventStore, (store) =>
-  Effect.gen(function* () {
-    const { sequence } = yield* store.model;
+/** The Lead's questions that every Client shows in Needs You, by title. */
+const needsUser = Effect.map(
+  Effect.flatMap(EventStore, (store) => store.model),
+  ({ constellations, sessions }) => {
+    const graph = constellations.get(CID)!.graph;
+    const { session, pending } = sessions.get(LEAD)!;
 
-    const rows = yield* store.readEvents({
-      after: 0,
-      upTo: sequence,
-      sessionId: LEAD,
-      eventTypes: ["SessionNotified"],
-    });
-
-    return rows.flatMap(({ event }) =>
-      Predicate.isTagged(event, "SessionNotified") ? [event.notification] : []
-    );
-  })
+    return attentionRequests({
+      session,
+      pendingApprovals: [...pending.values()],
+      quietLead: navigatedLead(graph, graph.settings.navigator === true) === LEAD,
+    }).map(({ title }) => title);
+  }
 );
 
 test.each(["dormant", "failed", "limited", "archived"] as const)(
-  "a question opened while the Navigator is %s notifies the user, once (ENG-1778)",
+  "a question opened while the Navigator is %s is in the user's Needs You at once (ENG-1778)",
   async (state) => {
     const w = world(":memory:", { canSteer: false });
     await w.run(
@@ -125,37 +129,123 @@ test.each(["dormant", "failed", "limited", "archived"] as const)(
         yield* navigatorIs(state);
         yield* opens();
         yield* relayed(1);
-        // Another question scans the first again.
         yield* opens({ id: RequestId.make("second"), title: "Ship it?", questions: [] });
         yield* relayed(2);
+        yield* handedOver(2);
 
-        const sent = yield* notices;
-        expect(sent.map(({ title }) => title)).toEqual(["The Lead asks you", "The Lead asks you"]);
-        expect(sent[0]!.body).toContain("Which bucket holds the export?");
-        expect(sent[1]!.body).toContain("Ship it?");
-        expect((yield* owed).every(({ text }) => text?.includes("You were away"))).toBe(true);
+        expect(yield* needsUser).toEqual(["Which bucket?", "Ship it?"]);
+        expect(yield* askedTimes).toBe(4);
       })
     );
   }
 );
 
-test.each(["idle", "working", "needs-you"] as const)(
-  "a question opened while the Navigator is %s stays with it",
-  async (state) => {
-    const w = world(":memory:", { canSteer: false });
-    await w.run(
-      Effect.gen(function* () {
-        yield* kickoff;
-        const delivery = yield* ConstellationDelivery;
-        yield* delivery.start();
-        yield* navigatorIs(state);
-        yield* opens();
-        yield* relayed(1);
-        expect(yield* notices).toEqual([]);
-      })
-    );
-  }
+const handedOver = (count: number) =>
+  Effect.flatMap(EventStore, (store) =>
+    wait(() =>
+      Effect.map(
+        store.model,
+        ({ sessions }) =>
+          [...sessions.get(LEAD)!.pending.values()].filter(({ forUser }) => forUser === true)
+            .length === count
+      )
+    )
+  );
+
+/** How often the Lead's questions were recorded: once as asked, once more when handed over. */
+const askedTimes = Effect.gen(function* () {
+  const store = yield* EventStore;
+  const { sequence } = yield* store.model;
+
+  const rows = yield* store.readEvents({
+    after: 0,
+    upTo: sequence,
+    sessionId: LEAD,
+    eventTypes: ["ApprovalRequested"],
+  });
+
+  return rows.length;
+});
+
+/** The Navigator is in a Turn of its own that takes no steer, so a Watch waits for it to end. */
+const navigatorBusy = Effect.flatMap(EventStore, (store) =>
+  store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed(
+        decideSession(model.sessions.get(NAV), {
+          type: "turn.send",
+          turn: newTurn(model.sessions.get(NAV)!.session, "Look into it", "2026-01-01T00:00:00Z"),
+        }).events
+      ),
+  })
 );
+
+test("a question a busy Navigator doesn't take within a minute becomes the user's", async () => {
+  const w = world(":memory:", { canSteer: false });
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+      yield* navigatorBusy;
+      yield* opens();
+      yield* relayed(1);
+      yield* advance(QUESTION_FALLBACK_MS - 1);
+      expect(yield* needsUser).toEqual([]);
+
+      yield* advance(1);
+      expect(yield* needsUser).toEqual(["Which bucket?"]);
+      expect(told(w)).toEqual([]);
+
+      // The Navigator still hears of it, and that the user has it.
+      yield* navigatorDone;
+      yield* advance(0);
+      expect(told(w)).toHaveLength(1);
+      expect(told(w)[0]).toContain("Which bucket holds the export?");
+      expect(told(w)[0]).toContain("Polaris put it in the user's Needs You");
+      expect(told(w)[0]).not.toContain("The user got no notification");
+    })
+  );
+});
+
+const navigatorDone = Effect.flatMap(EventStore, (store) =>
+  store.commit({
+    commandId: null,
+    decide: (model) => {
+      const turn = model.sessions.get(NAV)!.turns.find(({ status }) => status === "working")!;
+
+      return Effect.succeed([
+        DomainEvent.cases.TurnEnded.make({
+          turn: new Turn(
+            Struct.assign(turn, { status: "completed" as const, endedAt: "2026-01-01T00:01:00Z" })
+          ),
+        }),
+        DomainEvent.cases.SessionStateChanged.make({ sessionId: NAV, state: "idle", reason: null }),
+      ]);
+    },
+  })
+);
+
+test("a question the Navigator took stays with it, until the Navigator goes away", async () => {
+  const w = world(":memory:", { canSteer: false });
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+      yield* opens();
+      yield* awaitDelivery();
+      yield* advance(QUESTION_FALLBACK_MS * 2);
+      expect(told(w)).toHaveLength(1);
+      expect(yield* needsUser).toEqual([]);
+
+      yield* navigatorIs("failed");
+      yield* handedOver(1);
+      expect(yield* needsUser).toEqual(["Which bucket?"]);
+    })
+  );
+});
 
 test("a question opened before the Daemon started is told at startup", async () => {
   const w = world(":memory:", { canSteer: false });
@@ -231,10 +321,12 @@ test.each(["answered", "withdrawn"] as const)(
         yield* kickoff;
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
+        yield* navigatorBusy;
         yield* opens();
         yield* relayed(1);
 
         yield* settle(how);
+        yield* navigatorDone;
         yield* advance(2_000);
         expect(told(w)).toEqual([]);
 
@@ -260,6 +352,7 @@ test("a question answered before a restart stays settled, and one still open sta
         yield* kickoff;
         const delivery = yield* ConstellationDelivery;
         yield* delivery.start();
+        yield* navigatorBusy;
         yield* opens();
         yield* opens({ id: RequestId.make("still-open"), title: "Still open?", questions: [] });
         yield* relayed(2);

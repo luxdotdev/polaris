@@ -45,6 +45,16 @@ Constellation event or a caller-supplied role.
   old binding; subsequent relay decisions and digest Turns use the current Lead.
   Workers and outboxes keep their assignment identities.
 
+## Which Host owns a graph (ENG-1806)
+
+- Every Host in a Constellation is one the user added, and the user's authenticated Client is the
+  trusted carrier between them. A Host's id is its own statement, made in `hello`; Daemons don't
+  authenticate each other. A caller with the user's access on a worker Host is trusted there.
+- The Client takes a graph only from the Host it names as its owner, and carries an assignment,
+  placement, report or delivery only between the owner and worker it names.
+- A worker Host records the owner Host with a Constellation's first assignment. It keeps it across
+  restarts and refuses a later assignment, placement or base that names another.
+
 ## Considered options
 
 - **Each worker Host commits graph events.** Rejected: concurrent decisions
@@ -53,6 +63,8 @@ Constellation event or a caller-supplied role.
   network topology and credential/routing surface alongside the Client's.
 - **Keep remote intents only in the Desktop App.** Rejected: closing the app
   could lose a worker's result after its tool call was acknowledged.
+- **Give Hosts keys and sign each graph.** Not taken: it adds a second identity to manage, between
+  Hosts one user added and already reaches through an authenticated Client.
 
 ## Consequences
 
@@ -70,7 +82,8 @@ reported evidence until a Daemon-recorded reference can be verified.
 Host resolves the recorded command in the Attempt's own Agent Session and checks
 that its canonical recorded working directory is the worktree or one of its
 subdirectories. The full reference carries no authority of its own. The Lead's
-separate Accept receipts are not bound to the worker's Agent Session.
+separate Accept receipts are not bound to the worker's Agent Session, but they are bound to the
+code they ran on, as below.
 
 A command lookup stops at the latest finished matching run in that worktree,
 even if it timed out, was killed or has no verifiable exit code. An item id
@@ -85,6 +98,54 @@ To keep an ancestor swap from substituting the replay file, the reader checks th
 file descriptor against the expected path on macOS and Linux, rejecting a mismatch
 before reading. Every read is bounded and checks the content hash and both stream
 byte counts, which also bind the bytes on platforms without a descriptor-path check.
+
+**Which code a check ran on (ENG-1806).** A Verified receipt means that the check passed on the
+code being claimed or accepted. The evidence is the git tree of the working tree, read as the
+command starts and again as it passes (`engine/commandCode.ts`) and kept on the recorded command
+as `CommandExecution.ranOn`. It is compared with the tree of the claimed head, or of the merged
+head for a Lead's check. HEAD and a dirty flag would not do: a worker normally tests, then
+commits, and a dirty flag can't tell that commit from another edit.
+
+| What happened around the pass | The receipt |
+|---|---|
+| Committed after it, message amended, rebased or merged to the same tree | Verified |
+| Files edited, amended or rebased to another tree after it | reported, "on earlier code" |
+| Files changed while it ran | reported, "while its files changed" |
+| A Lead's check in the Attempt's worktree or the merge target, on the claimed or merged tree | Verified |
+| A check in any other directory | reported, with the directory |
+| No tree was read | reported, "on code Polaris did not record" |
+
+- A pass on other code is kept and shown, never refused: refusing would push workers into
+  rerunning every suite after each small edit. The receipt becomes Reported with `ran`, which an
+  older Client reads as an ordinary report. Only the deciding Host writes `ran` and `code`; what a
+  caller sends in them is dropped.
+- Untracked files that git doesn't ignore are part of the tree. A scratch file left there during
+  the check and removed before the commit makes it another tree. Ignored files are not compared.
+- Only commands of an Attempt's Turn or of a Constellation's Lead are read, inside a checkout of
+  that Constellation, and not ones that only read (`harness/readOnlyCommand.ts`). Claude Code's
+  own snapshots are used where its hooks take them (ADR 0117). Elsewhere the Daemon takes one as it
+  hears of the command, without holding it, so an edit in the first moments of a command can
+  come before that snapshot. One not finished when the command ends doesn't count.
+- A completion waits at most 400 ms for its tree. A later tree completes the item again.
+- The directory is where the command says it went: its starting directory and each `cd` or `pushd`
+  to a plain path. `engine/commandDirectories.ts` follows the shell's own directory, and a subshell
+  gives it back at its closing bracket. It answers with every directory a check can have run in,
+  or that it doesn't know: a lost place costs a rerun, a wrong one a false Verified.
+  - Followed: subshells, nested, piped or in the background; `cd` with `-L`, `-P`, `-e` and `--`;
+    an absolute `cd` in a branch, loop or `{ … }`, which leaves the directory after it unsure.
+  - Unknown: `popd`; a `cd` in a pipeline or in the background; a relative `cd` in a branch, loop
+    or `{ … }`, after `||`, or after a `cd` that may not have run; `..` after `cd -P`; a `cd` to a
+    variable, substitution or glob, or inside text another command may run (`sh -c 'cd …'`); a
+    function, `case` or here-document beside a `cd`; brackets or quotes that don't pair up;
+    `env -C`, `--chdir` or `-S`; more than 32 changes of directory; a `cd` to what isn't a directory.
+  - Known limits, where a check counts as run where the text says: a tool's own directory option
+    (`git -C`, `bun --cwd`, `make -C`), a script the text sources or evaluates (`. ./env.sh`), a
+    `CDPATH` or shell option from outside the text, and `..` from a start reached by a symlink.
+  - A Lead whose Attempts all run on other Hosts has no checkout here to compare with, so a check
+    outside the integration checkout is one in another directory, not one nobody recorded. A check
+    that started elsewhere and went on into a checkout is unknown.
+- A Claim recorded before this has receipts without `code`. They still read, and an Attempt
+  already accepted keeps its evidence. An Accept of such a Claim records them as reported.
 
 **fx Worker profile MCP (ENG-1303).** Polaris opts Workers into fx's profile MCP servers
 with `profileMcpServers`; fx owns the connections and sign-ins. In `auto`, fx's own permission

@@ -4,7 +4,6 @@ import { optionalArray, optionalNullable } from "../models.ts";
 import { InspectionVerdict } from "./logbook.ts";
 import {
   AttemptId,
-  CheckReceipt,
   Claim,
   ConstellationId,
   ConstellationQuestion,
@@ -19,6 +18,7 @@ import {
   TaskId,
   TaskPatch,
 } from "./domain.ts";
+import { CheckReceipt } from "./receipts.ts";
 
 /**
  * A worker's declared wait on its own background work (the `wait` tool, ENG-742): it holds

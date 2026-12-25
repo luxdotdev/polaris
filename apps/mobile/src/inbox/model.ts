@@ -6,17 +6,20 @@ import type { ConnectionState } from "@polaris/protocol";
 import { counted, shortHostName } from "../home/model/format.ts";
 import { buildHome, type HomeHost, type SessionRow } from "../home/model/home.ts";
 
+export type FooterState = ConnectionState | "updating";
+
 export interface FooterHost {
   /** A Host's id, or "connected" for the folded connected Hosts. */
   readonly key: string;
   /** "2 connected", "attic-rpi reconnecting". */
   readonly label: string;
-  readonly connection: ConnectionState;
+  readonly connection: FooterState;
 }
 
 export interface Inbox {
   /** Oldest first across every Host, as on Home. */
   readonly items: ReadonlyArray<SessionRow>;
+  /** The badge: only what a Host has confirmed since the launch, so it can trail `items`. */
   readonly count: number;
   /** The empty state's second line ("4 sessions working on 2 hosts"); null when nothing works. */
   readonly working: string | null;
@@ -26,8 +29,9 @@ export interface Inbox {
   readonly away: boolean;
 }
 
-const stateWord: Record<ConnectionState, string> = {
+const stateWord: Record<FooterState, string> = {
   connected: "",
+  updating: " updating",
   reconnecting: " reconnecting",
   "needs-attention": " needs attention",
   offline: " offline",
@@ -38,15 +42,18 @@ const workingLine = (home: ReturnType<typeof buildHome>, hostCount: number) =>
     ? null
     : `${counted(home.working, "session")} working on ${counted(hostCount, "host")}`;
 
+const footerState = (host: HomeHost): FooterState =>
+  host.connection === "connected" && host.updating === true ? "updating" : host.connection;
+
 const footerOf = (hosts: ReadonlyArray<HomeHost>): ReadonlyArray<FooterHost> => {
   const named = (host: HomeHost): FooterHost => ({
     key: host.hostId,
-    label: `${shortHostName(host.name)}${stateWord[host.connection]}`,
-    connection: host.connection,
+    label: `${shortHostName(host.name)}${stateWord[footerState(host)]}`,
+    connection: footerState(host),
   });
 
-  const connected = hosts.filter((host) => host.connection === "connected");
-  const away = hosts.flatMap((host) => (host.connection === "connected" ? [] : [named(host)]));
+  const connected = hosts.filter((host) => footerState(host) === "connected");
+  const away = hosts.flatMap((host) => (footerState(host) === "connected" ? [] : [named(host)]));
 
   if (connected.length === 1 && away.length === 0) return connected.map(named);
 
@@ -61,13 +68,17 @@ const footerOf = (hosts: ReadonlyArray<HomeHost>): ReadonlyArray<FooterHost> => 
 export const inboxOf = (hosts: ReadonlyArray<HomeHost>): Inbox => {
   const home = buildHome(hosts, null);
   const items = home.sections.needsYou;
-  const busyHosts = new Set(home.sections.working.map((row) => row.hostId));
+  const cached = new Set(hosts.flatMap((host) => (host.cached === true ? [host.hostId] : [])));
+
+  const busyHosts = new Set(
+    home.sections.working.flatMap(({ hostId }) => (cached.has(hostId) ? [] : [hostId]))
+  );
 
   return {
     items,
-    count: items.length,
+    count: home.needsYou,
     working: workingLine(home, Math.max(busyHosts.size, 1)),
     hosts: footerOf(hosts),
-    away: items.some((row) => row.stale),
+    away: items.some((row) => row.connection !== "connected"),
   };
 };

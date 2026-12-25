@@ -311,3 +311,28 @@ test("the note names three views and counts the rest", () => {
     "Ask a database admin to grant this user SHOW VIEW on a, SHOW VIEW on b, SHOW VIEW on c and the same on 2 more, so Polaris can check it and show what is safe."
   );
 });
+
+test.each([
+  ["a view", "SELECT n FROM facts", true],
+  ["a function", "SELECT direct()", true],
+  ["a function that calls one", "SELECT outer_one()", true],
+  ["a function over a view", "SELECT by_view()", true],
+  ["an ordinary view", "SELECT id FROM paid", false],
+  ["an ordinary function", "SELECT total(1), count(*) FROM orders", false],
+])("%s that reaches a system schema is told before the read (V-560)", async (_, sql, reaches) => {
+  const tx = catalogOf(
+    {
+      orders: { columns: ["id"] },
+      paid: { columns: ["id"], view: "select `app`.`orders`.`id` AS `id` from `app`.`orders`" },
+      facts: { columns: ["n"], view: "select 1 AS `n` from `information_schema`.`TABLES`" },
+    },
+    {
+      direct: "RETURN (SELECT count(*) FROM performance_schema.threads)",
+      outer_one: "RETURN direct()",
+      by_view: "RETURN (SELECT count(*) FROM facts)",
+      total: "BEGIN DECLARE sys int DEFAULT 1; RETURN sys + (SELECT count(*) FROM orders); END",
+    }
+  );
+
+  expect((await mysqlRelations(tx, sql, MYSQL)).catalogView).toBe(reaches);
+});

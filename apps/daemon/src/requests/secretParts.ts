@@ -108,25 +108,83 @@ const userinfoParts = (userinfo: string, scheme: string): ReadonlyArray<string> 
     : [password, ...token];
 };
 
-const queryParts = (rest: string): ReadonlyArray<string> => {
-  const query = rest.includes("?") ? rest.slice(rest.indexOf("?") + 1).split("#")[0]! : "";
-
-  return query.split("&").flatMap((pair) => {
+const credentialsIn = (pairs: ReadonlyArray<string>): ReadonlyArray<string> =>
+  pairs.flatMap((pair) => {
     const equals = pair.indexOf("=");
     const key = decoded(pair.slice(0, Math.max(0, equals)));
 
     return sensitive(key) || QUERY_KEY.test(key) ? [pair.slice(equals + 1)] : [];
   });
+
+/** Credential-named query values, and properties after a `;` (`jdbc:sqlserver://host;password=…`). */
+const queryParts = (rest: string): ReadonlyArray<string> => {
+  const query = rest.includes("?") ? rest.slice(rest.indexOf("?") + 1).split("#")[0]! : "";
+
+  return [...credentialsIn(query.split("&")), ...credentialsIn(rest.split(";").slice(1))];
 };
 
-/** Userinfo and credential-named query values, as written and decoded. */
-const urlParts = (url: string): ReadonlyArray<string> => {
-  const [, scheme = "", rest = ""] = /^\s*([a-z][a-z\d+.-]*):\/\/(\S+)\s*$/i.exec(url) ?? [];
+interface FoundUrl {
+  readonly scheme: string;
+  /** What follows `://`. */
+  readonly rest: string;
+}
 
-  return [
-    ...userinfos(rest).flatMap((userinfo) => userinfoParts(userinfo, scheme)),
-    ...queryParts(rest),
-  ].flatMap((value) => [value, decoded(value)]);
+const CLOSERS = new Map([
+  ['"', '"'],
+  ["'", "'"],
+  ["`", "`"],
+  ["<", ">"],
+]);
+
+/** What `text` has after `start`, up to the quote before `start` when it is closed, or a space. */
+const urlRest = (text: string, opening: string, start: number) => {
+  const rest = /^\S*/.exec(text.slice(start))![0];
+  const closing = opening === "" ? -1 : rest.lastIndexOf(CLOSERS.get(opening) ?? "\n");
+
+  return closing < 0 ? rest : rest.slice(0, closing);
+};
+
+/**
+ * Every URL in `text`, whatever is around it: `jdbc:` before the scheme, quotes, `export NAME=`.
+ * One inside another (a redirect in a query) belongs to the outer one.
+ */
+const urlsIn = (text: string): ReadonlyArray<FoundUrl> => {
+  const urls: Array<FoundUrl> = [];
+  let from = 0;
+
+  for (let at = text.indexOf("://"); at >= 0; at = text.indexOf("://", from)) {
+    let start = at;
+
+    while (start > from && /[a-z\d+.:-]/i.test(text[start - 1]!)) start--;
+    const schemes = text.slice(start, at);
+    const scheme = schemes.slice(schemes.lastIndexOf(":") + 1);
+    const rest = urlRest(text, text[start - 1] ?? "", at + 3);
+    from = at + 3 + rest.length;
+
+    if (/^[a-z]/i.test(scheme)) urls.push({ scheme, rest });
+  }
+
+  return urls;
+};
+
+/** Userinfo and credential-named query values of every URL in `text`, as written and decoded. */
+const urlParts = (text: string): ReadonlyArray<string> =>
+  urlsIn(text)
+    .flatMap(({ scheme, rest }) => [
+      ...userinfos(rest).flatMap((userinfo) => userinfoParts(userinfo, scheme)),
+      ...queryParts(rest),
+    ])
+    .flatMap((value) => [value, decoded(value)]);
+
+/** `NAME=value`, with or without `export` and quotes. */
+const ASSIGNED =
+  /^\s*(?:(?:export\s+)?[A-Za-z_]\w*\s*=\s*)?(["']?)([a-z][a-z\d+.:-]*:\/\/\S+)\1;?\s*$/i;
+
+/** The URL alone, when the secret is one that was pasted with its quotes or its variable's name. */
+const wrappedUrl = (secret: string): ReadonlyArray<string> => {
+  const url = ASSIGNED.exec(secret)?.[2];
+
+  return url === undefined ? [] : [url];
 };
 
 /** Every value under a credential-named key, any private key, and the parts of any URL. */
@@ -149,6 +207,7 @@ export const withParts = (secrets: ReadonlyArray<string>): ReadonlyArray<string>
     secrets.flatMap((secret) => [
       secret,
       ...[
+        ...wrappedUrl(secret),
         ...urlParts(secret),
         ...pemParts(secret),
         ...(/^\s*[[{]/.test(secret) ? jsonParts(secret) : []),

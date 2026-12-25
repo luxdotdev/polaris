@@ -36,7 +36,7 @@ export const pushRegistration = (
 
 /** Re-registering replaces the Host's registration for this device (a new token, key or switch). */
 export const registerPush = (
-  host: HostConnection,
+  host: Pick<HostConnection, "run">,
   device: PushDevice,
   hostAddress: RelayAddress,
   switches: PushSwitches

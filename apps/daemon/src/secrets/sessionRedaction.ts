@@ -12,7 +12,7 @@ import {
 } from "../requests/secretForms.ts";
 import { withParts } from "../requests/secretParts.ts";
 import { maskDecoded } from "../requests/decodedRuns.ts";
-import { byteLists, byteListTails, byteText } from "./byteLists.ts";
+import { byteListRanges, byteListTails, byteText } from "./byteLists.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 import { redactViews } from "./textViews.ts";
 
@@ -103,7 +103,7 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
       current = next;
     }
 
-    return redactViews(current, plain, compact, REDACTED, byteLists);
+    return redactViews(current, plain, compact, REDACTED, byteListRanges);
   };
 
   return {

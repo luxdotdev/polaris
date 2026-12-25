@@ -2,10 +2,16 @@
  * The claim sheet's model (Paper MX-AA): one task's latest claim with its summary, checks, head
  * and branch, and its rail row so the verdict goes through the same outbox. Pure.
  */
-import type { CheckReceipt } from "@polaris/protocol";
+import { type CheckReceipt, unverifiedCaption } from "@polaris/protocol";
 import { Match } from "effect";
 import { shortSha } from "./copy.ts";
-import { type Check, type ConstellationSource, type TaskRow, taskRow } from "./model.ts";
+import {
+  type Check,
+  type ConstellationSource,
+  reportedResult,
+  type TaskRow,
+  taskRow,
+} from "./model.ts";
 
 export interface ClaimCheck extends Check {
   /** A short reported result ("23 pass", "clean"); longer output stays on the Host. */
@@ -29,10 +35,10 @@ export interface ClaimDetail {
 
 const DETAIL_MAX = 16;
 
-const reported = (exitCode: number | null | undefined): Check["result"] => {
-  if (exitCode == null) return "reported";
+const detailOf = ({ ran, text }: Extract<CheckReceipt, { readonly _tag: "Reported" }>) => {
+  if (ran !== undefined) return unverifiedCaption(ran);
 
-  return exitCode === 0 ? "passed" : "failed";
+  return text.length <= DETAIL_MAX ? text : null;
 };
 
 const checkOf = (receipt: CheckReceipt): ClaimCheck =>
@@ -40,8 +46,8 @@ const checkOf = (receipt: CheckReceipt): ClaimCheck =>
     Match.tag("Verified", (r) => ({ label: r.label, result: "passed" as const, detail: null })),
     Match.tag("Reported", (r) => ({
       label: r.label,
-      result: reported(r.exitCode),
-      detail: r.text.length <= DETAIL_MAX ? r.text : null,
+      result: reportedResult(r),
+      detail: detailOf(r),
     })),
     Match.exhaustive
   );

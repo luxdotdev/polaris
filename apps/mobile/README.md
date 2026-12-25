@@ -35,6 +35,9 @@ The app is a Client, not an Extension: every screen shares one `HostConnection` 
 (`src/runtime/hostConnection.ts`), a `DaemonRpcs` client over a pluggable byte transport with
 `@polaris/client`'s Connection State machine. `src/runtime/hosts.tsx` provides them to React
 (`HostsProvider`, `useHosts`, `useHost`, `useHostStatus`, `useLiveHost`, `useHostRegistry`).
+Coming back from the background, `CheckAlive` calls each connection's `checkAlive`, the one entry
+point for it: the relay socket is checked once per relay and Hosts that aren't live are tried at
+once ([ADR 0167](../../docs/adr/0167-coming-to-the-front-checks-the-relay-socket-with-a-stand-by.md)).
 Release builds reach Hosts through the Polaris Relay; development builds also have the dev bridge.
 
 `dev:daemon` starts the dev bridge (`scripts/devBridge.ts`): a WebSocket on 127.0.0.1 that
@@ -56,6 +59,16 @@ Only `__DEV__` builds read the variable; the bridge itself is a script and never
 them. An approval whose command runs past four lines is answered in the agent session, never
 inline. An Unseen agent session (ADR 0140) that stays in front for 5 seconds is marked seen on its
 Host (`feed/visits.ts`, run from the shell), so it leaves Finished on every Client.
+
+A cold start draws each linked Host's last known rows at once (ADR 0168). `cache/` keeps them:
+`record.ts` is the file's Schema and limits, `homeCache.ts` the writes and deletes, and
+`modules/polaris-widgets` holds the files (complete data protection, out of backups). A build whose
+module lacks them keeps nothing and starts from an empty Home. `feed/quiet.ts` decides what is said of a Connection State:
+"Updating" for a first attempt, nothing for a brief drop, else the true state. Screens read
+`shownHostsOf`; anything outside them (widgets, the Live Activity) reads `homeHostsOf`, which never
+holds a kept row. `bunx tear test src/home/cache/homeCache.tear.ts` checks unlinks against late
+writes.
+
 `scripts/home.daemon.slow.test.ts` approves, denies and answers against a real Daemon.
 `src/hosts/` is Paper M7: each Host's Connection State and route, read only.
 
@@ -356,8 +369,9 @@ opaquely; the Notification Service Extension opens it.
 
 - `modules/polaris-push`: a local Expo module. `pushKey()` makes the P-256 push key on first use
   and keeps it in the Keychain group `HWD6374DUX.dev.lux.polaris.shared`, which the extension
-  shares (accessible after first unlock, this device only). `rotatePushKey()` replaces it;
-  re-register afterwards. `apnsEnvironment()` reads the provisioning profile: sandbox for
+  shares (accessible after first unlock, this device only). `rotatePushKey()` replaces it in one
+  Keychain update, so the extension reads the old key or the new one; only `src/push/pushKeys.ts`
+  calls it. `apnsEnvironment()` reads the provisioning profile: sandbox for
   development builds and the simulator, production otherwise.
 - `targets/notification-service`: the extension (@bacons/apple-targets). It opens the payload
   with CryptoKit (`P256_SHA256_AES_GCM_256`), sets title, subtitle, body, thread and category, and
@@ -387,9 +401,24 @@ opaquely; the Notification Service Extension opens it.
     sat on the Host sheet), as `automatic`: off, each Host stops sending Polaris's own
     constellation notifications here.
 
-Unlinking this iPhone asks each Host to drop its registration (`devices.unregisterPush`, up to
-3 s) before the connections close, and rotates the push key, so a Host that missed it can't be
-read here.
+Unlinking asks each Host it covers to drop its registration (`devices.unregisterPush`, up to 3 s)
+before the connection closes. Then the push key is replaced, whether one Host was unlinked or all
+of them, so nothing sealed to the old key opens here (V-555):
+
+- **When.** `src/push/pushKeys.ts` records the relay address of each Host before sending it the key
+  (Keychain, `polaris.push.key-holders`). Once a recorded Host is no longer linked, the key is
+  rotated. The app closing midway loses nothing: the next launch compares the record with the
+  linked Hosts, and coming back to the front retries what the Keychain refused. An install with no
+  record yet rotates once.
+- **The Hosts that remain** are registered with the new key, for push and the Live Activity, over
+  their open connections (`useHostRegistrations.ts`). `registrar.ts` sends a Host one registration
+  at a time, so an earlier one never lands after the new key's.
+- **A Host offline then** gets the new key when the app next connects to it. Until that, and for a
+  push already on its way, the notification keeps the generic alert ("Open Polaris to see what
+  changed.") and the Live Activity shows that Host's slice as one it can't open.
+
+`pushKeys.tear.ts` runs unlinks, links, Hosts going offline, refused writes and relaunches in any
+order, and checks who ends up with the current key.
 
 An unlink survives the app closing (ENG-1630, `src/relay/linked.ts` and `linkStore.ts`). A Host
 that revoked this iPhone is marked in the Keychain (`polaris.relay.revoked`: Host ids only,

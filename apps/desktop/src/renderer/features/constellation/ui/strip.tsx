@@ -131,7 +131,9 @@ export const Checks = ({
         >
           <CheckMark check={hollow ? { ok: null, tier: c.tier } : c} />
           <span className="min-w-0 truncate">{c.label}</span>
-          {hollow ? <span className="text-text-subtle shrink-0">(reported)</span> : null}
+          {hollow ? (
+            <span className="text-text-subtle shrink-0">({c.ranOn?.caption ?? "reported"})</span>
+          ) : null}
         </span>
       );
     })}

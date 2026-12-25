@@ -115,7 +115,23 @@ propTest(
 );
 
 test.each([
+  "sessId",
+  "SessId",
+  "sessID",
+  "phpSessId",
+  "PHPSessId",
+  "jSessionId",
+  "JSessionId",
+  "JSessionID",
+])("%s names a login's cookie, as sessid and JSESSIONID do (ENG-1806)", (name) => {
+  expect(redactText(`${name}=${value}`)).toBe(`${name}=[redacted]`);
+});
+
+test.each([
   "sessionId",
+  "SessionID",
+  "agentSessionId",
+  "objSessionId",
   "sId",
   "pageToKen",
   "PassWordPolicy",

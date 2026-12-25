@@ -56,6 +56,13 @@ const embedded = (
   );
 };
 
+/** A secret in base32, alone and among other bytes, in either case. */
+const base32Forms = (secret: string) => {
+  const forms = [base32(Buffer.from(secret, "utf8")), ...embedded(secret, base32, 5, 5)];
+
+  return [...forms, ...forms.map((form) => form.toLowerCase())];
+};
+
 /**
  * A secret's bytes in hex, base32 or base64, alone or inside a longer encoded value. Literal text,
  * so a wrapped or cut encoding is found without decoding; only for secrets matched as substrings.
@@ -65,8 +72,7 @@ export const encodedForms = (secret: string): ReadonlyArray<string> =>
     ? []
     : [
         ...hexForms(secret),
-        base32(Buffer.from(secret, "utf8")),
-        ...embedded(secret, base32, 5, 5),
+        ...base32Forms(secret),
         ...embedded(secret, (bytes) => bytes.toString("base64"), 6, 3),
         ...embedded(secret, (bytes) => bytes.toString("base64url"), 6, 3),
       ];

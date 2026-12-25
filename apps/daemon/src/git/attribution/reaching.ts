@@ -10,6 +10,7 @@ import { awayFrom, pathsUnder, writesUnder } from "./evidence.ts";
 import {
   checkoutRoot,
   farDuring,
+  foldsCase,
   neighbours,
   overlaps,
   reachesBack,
@@ -60,6 +61,7 @@ export const reaching = Effect.fn("git.reaching")(function* (
   const turnIds = yield* store.turnsNaming({
     turnIds: [...byTurn.keys()],
     paths: names,
+    foldCase: foldsCase(root),
     upTo,
   });
 
@@ -71,14 +73,14 @@ export const reaching = Effect.fn("git.reaching")(function* (
     const record = byTurn.get(id)!;
     const { cwd } = record.session;
     const pathOf = pathsUnder(root, cwd, []);
+    const away = awayFrom(root, names, cwd);
 
     const did = [
       ...(items.get(id) ?? []),
       ...(subagents.get(id) ?? []).flatMap((one) => one.items),
     ];
 
-    if (did.some((item) => writesUnder(awayFrom(root, names, cwd), pathOf, item)))
-      found.add(record);
+    if (did.some((item) => writesUnder(away, pathOf, item))) found.add(record);
   }
 
   return [...found];

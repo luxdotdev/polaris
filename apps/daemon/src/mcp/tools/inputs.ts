@@ -42,7 +42,7 @@ export const FriendlyReview = Schema.TaggedUnion({
     receipts: Schema.optionalKey(
       Schema.Array(AcceptReceipt).annotate({
         description:
-          "Extra receipts from your own checks, or commands this Attempt's worker ran; the Claim's are already counted. Each is { label, hostId, sessionId, turnId, itemId } or { label, text }.",
+          "Extra receipts from your own checks, or commands this Attempt's worker ran; the Claim's are already counted. Yours are verified when they ran in the Attempt's worktree on the claimed code, or in the merge target on the merged code; others are recorded as reported. Each is { label, hostId, sessionId, turnId, itemId } or { label, text }.",
       })
     ),
   },

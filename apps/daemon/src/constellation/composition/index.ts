@@ -59,7 +59,7 @@ import { loopRunnerLayer } from "../loop/runner.ts";
 import { attachmentProvider } from "./provider.ts";
 import { ConstellationRpcHandlers } from "../rpc.ts";
 import { ConstellationTransferHandlers, ConstellationTransferRoot } from "../transfers/rpc.ts";
-import { constellationGitLayer } from "../transfers/index.ts";
+import { constellationGitLayer, resumeCleanups } from "../transfers/index.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { ConstellationStatsService } from "../stats/index.ts";
 import { McpTokens } from "../../mcp/tokens.ts";
@@ -345,7 +345,8 @@ export const constellationHandlers = (root: string) => {
   );
 
   const base = Layer.mergeAll(
-    constellationGitLayer(constellationTransferPath(root)),
+    // Before any service here can start a Turn in a worktree the last Daemon was removing.
+    resumeCleanups.pipe(Layer.provideMerge(constellationGitLayer(constellationTransferPath(root)))),
     McpTokens.layer(`${root}/mcp.sqlite`),
     ConstellationLiveness.layer,
     Layer.succeed(ConstellationTransferRoot)(root)

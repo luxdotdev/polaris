@@ -68,6 +68,8 @@ interface SessionOptions {
 /** One session of the checkout; its steps run at once, on the checkout's own clock. */
 export class SharedSession {
   readonly turns: Array<Turn> = [];
+  /** How its file tools write the checkout's root. */
+  rootAs: string;
   private subagents = 0;
   /** The current Turn as it started. */
   private started: ConstructorParameters<typeof Turn>[0] | null = null;
@@ -76,7 +78,9 @@ export class SharedSession {
     readonly checkout: SharedCheckout,
     readonly id: SessionId,
     readonly cwd: string
-  ) {}
+  ) {
+    this.rootAs = checkout.root;
+  }
 
   private get turn(): Turn {
     return this.turns.at(-1)!;
@@ -148,7 +152,7 @@ export class SharedSession {
         TurnItem.cases.FileChange.make({
           id: this.checkout.next(),
           startedAt,
-          changes: [{ path: join(this.checkout.root, path), kind, patch }],
+          changes: [{ path: `${this.rootAs}/${path}`, kind, patch }],
           status: "completed",
         }),
         subagentId,

@@ -5,17 +5,19 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { SECRET_MAX_BYTES, SessionId, TurnItem } from "@polaris/protocol";
 import { Effect, Predicate, Redacted, type Scope } from "effect";
 import { callHeading, framedCallTexts, outputTexts } from "../cli/mcpGateway/callFrames.ts";
 import { waitUntil } from "../engine/testing.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { expectPrivate } from "./privacy.testing.ts";
+import type { Json } from "./redaction.ts";
 import { sessionSecretFiles } from "./sessionFiles.ts";
 
 const S = SessionId.make("s1");
@@ -78,7 +80,7 @@ test("a secret is deleted when its time is up", async () => {
 test("on start, an expired secret is deleted and a live one is kept and still redacted", async () => {
   const dir = root();
   const segment = Buffer.from(S).toString("hex");
-  mkdirSync(join(dir, segment), { recursive: true });
+  mkdirSync(join(dir, segment), { recursive: true, mode: 0o700 });
   const expired = join(dir, segment, "0".repeat(32));
   const live = join(dir, segment, "1".repeat(32));
   writeFileSync(expired, "expired-value", { mode: 0o600 });
@@ -275,7 +277,7 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
       yield* files.write(S, files.reserve(S), Redacted.make(secret));
       const stream = [S, "turn-1", "item-1", "output", ""];
 
-      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y\n`].map((chunk) =>
+      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y.\n`].map((chunk) =>
         files.deltas.push(stream, chunk)
       );
 
@@ -289,7 +291,7 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
 
   expect(text).toEqual(encoded.map(() => "out [secret] end"));
   expect(item).toBe(encoded.map(() => "[secret]").join(" "));
-  expect(streamed).toBe("x [secret] y\n");
+  expect(streamed).toBe("x [secret] y.\n");
 });
 
 test("a short secret is redacted as a whole token, raw or encoded, and not inside words (V-230)", async () => {
@@ -429,12 +431,13 @@ test("live secrets that join to the same text still get their own redaction", as
   expect(redacted).toBe("[secret] [secret]");
 });
 
-/** A store holding, under a session's directory, each given file. */
+/** Files under a session's directory, private as the store makes them. */
 const plant = (dir: string, files: Readonly<Record<string, string>>) => {
   const session = join(dir, Buffer.from("s9").toString("hex"));
-  mkdirSync(session, { recursive: true });
+  mkdirSync(session, { recursive: true, mode: 0o700 });
 
-  for (const [name, content] of Object.entries(files)) writeFileSync(join(session, name), content);
+  for (const [name, content] of Object.entries(files))
+    writeFileSync(join(session, name), content, { mode: 0o600 });
 
   return session;
 };
@@ -462,7 +465,7 @@ test("on start, a planted link is removed and nothing behind it is read or delet
 
   expect(readFileSync(notes, "utf8")).toBe("broken");
   expect(readFileSync(join(victim, "sub", "deep.txt"), "utf8")).toBe("deep");
-  expect(readdirSync(dir)).toEqual([Buffer.from("s9").toString("hex")]);
+  expect(readdirSync(dir).sort()).toEqual([Buffer.from("s9").toString("hex"), "index.json"]);
   expect(readdirSync(session)).toEqual([]);
 });
 
@@ -532,4 +535,187 @@ test("on start, a temporary file a crash left behind is deleted, on every platfo
   await sweepThenRedact(dir, "");
 
   expect(readdirSync(session)).toEqual([]);
+});
+
+/** Starts the store at `dir`, keeps `value` in it for session s9, and stops. */
+const keep = (dir: string, value: string) =>
+  run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      const id = SessionId.make("s9");
+      const path = files.reserve(id);
+      yield* files.write(id, path, Redacted.make(value));
+
+      return path;
+    })
+  );
+
+test("on start, only the files this store wrote are live again, not one that is named alike (V-273)", async () => {
+  const dir = root();
+  const path = await keep(dir, VALUE);
+
+  const session = plant(dir, {
+    ["d".repeat(32)]: "error",
+    [`${"e".repeat(32)}.tmp`]: "function",
+  });
+
+  for (let start = 0; start < 2; start++)
+    expect(await sweepThenRedact(dir, `an error in function ${VALUE}`)).toBe(
+      "an error in function [secret]"
+    );
+
+  // What it didn't write it leaves alone, as anything else put there.
+  expect(readdirSync(session).sort()).toEqual(
+    [basename(path), "d".repeat(32), `${"e".repeat(32)}.tmp`].sort()
+  );
+});
+
+test("on start, a secret file whose content was replaced is deleted, not made live (V-273)", async () => {
+  const dir = root();
+  const path = await keep(dir, VALUE);
+  writeFileSync(path, "error");
+
+  expect(await sweepThenRedact(dir, "an error")).toBe("an error");
+  expect(existsSync(path)).toBe(false);
+});
+
+test("on start, what a crash left of a secret being written is deleted (V-273)", async () => {
+  for (const suffix of [".tmp", ".0123456789abcdef"]) {
+    const dir = root();
+    const path = await keep(dir, VALUE);
+    renameSync(path, `${path}${suffix}`);
+    writeFileSync(join(dir, `index.json${suffix}`), "half");
+
+    await sweepThenRedact(dir, "");
+
+    expect(readdirSync(dirname(path))).toEqual([]);
+    expect(readdirSync(dir)).not.toContain(`index.json${suffix}`);
+  }
+});
+
+test("a secret is listed before its file exists, so an unfinished write is known (V-273)", async () => {
+  const dir = root();
+
+  const path = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      const path = files.reserve(S);
+      // Something in the way of the file: the write can't finish.
+      mkdirSync(join(path, "taken"), { recursive: true });
+      yield* files.write(S, path, Redacted.make(VALUE)).pipe(Effect.flip);
+
+      return path;
+    })
+  );
+
+  expect(readFileSync(join(dir, "index.json"), "utf8")).toContain(basename(path));
+});
+
+test("the files of a store without an index are taken over once, and stay live after (V-273)", async () => {
+  const dir = root();
+  plant(dir, { ["1".repeat(32)]: VALUE });
+  expect(await sweepThenRedact(dir, VALUE)).toBe("[secret]");
+  plant(dir, { ["2".repeat(32)]: "error" });
+
+  expect(await sweepThenRedact(dir, `an error, ${VALUE}`)).toBe("an error, [secret]");
+});
+
+test("a store that starts empty takes over nothing later (V-273)", async () => {
+  const dir = join(root(), "store");
+  await sweepThenRedact(dir, "");
+  plant(dir, { ["1".repeat(32)]: "error" });
+
+  expect(await sweepThenRedact(dir, "an error")).toBe("an error");
+});
+
+test.skipIf(process.platform === "win32")(
+  "a file others may read isn't one the store made, with or without an index (V-273)",
+  async () => {
+    const dir = root();
+    const session = plant(dir, {});
+    writeFileSync(join(session, "d".repeat(32)), "error", { mode: 0o644 });
+
+    expect(await sweepThenRedact(dir, "an error")).toBe("an error");
+  }
+);
+
+test("the index lists a secret only while its file exists, and never its value (V-273)", async () => {
+  const dir = root();
+  const index = () => readFileSync(join(dir, "index.json"), "utf8");
+  const path = await keep(dir, VALUE);
+  expect(index()).toContain(basename(path));
+  expect(index()).not.toContain(VALUE);
+  expectPrivate(join(dir, "index.json"), "file");
+
+  await run(Effect.flatMap(sessionSecretFiles(dir), (files) => files.discard(path)));
+  expect(index()).not.toContain(basename(path));
+
+  const other = await keep(dir, VALUE);
+  await run(Effect.flatMap(sessionSecretFiles(dir), (files) => files.forget(SessionId.make("s9"))));
+  expect(index()).not.toContain(basename(other));
+});
+
+const BYTES = [...Buffer.from(VALUE)];
+
+/** `items` as redacted while VALUE is live. */
+const redactedItems = (items: ReadonlyArray<TurnItem>) =>
+  run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(root());
+      yield* files.write(S, files.reserve(S), Redacted.make(VALUE));
+
+      return items.map(files.redact);
+    })
+  );
+
+test("a tool call keeps its id, name and input however its output spreads a secret's bytes (ENG-1806)", async () => {
+  const call = (output: Json) =>
+    TurnItem.cases.ToolCall.make({
+      id: "a1b2c3d4",
+      startedAt: "2026-12-25T00:00:00.000Z",
+      name: "add",
+      title: "cafe",
+      input: { ref: "deadbeef", count: 5, page: "12" },
+      output,
+      status: "completed",
+    });
+
+  const outputs: ReadonlyArray<Json> = [
+    BYTES.map((b) => ({ b })),
+    [BYTES.slice(0, 9), BYTES.slice(9)],
+    BYTES.map((b) => ({ b: b.toString(16) })),
+    BYTES.map((b, at) => ({ b: at % 2 === 0 ? b : String(b) })),
+  ];
+
+  for (const [at, item] of (await redactedItems(outputs.map(call))).entries()) {
+    const { output: _, ...kept } = call(null);
+    const { output, ...rest } = TurnItem.guards.ToolCall(item) ? item : call(null);
+
+    expect(rest, `output ${at}`).toEqual(kept);
+    expect(JSON.stringify(output), `output ${at}`).toContain("[secret]");
+    expect(JSON.stringify(output), `output ${at}`).not.toMatch(/\d/);
+  }
+});
+
+test("an item's id that holds a secret itself is redacted (ENG-1806)", async () => {
+  const [item] = await redactedItems([
+    TurnItem.cases.AssistantMessage.make({ id: `m-${VALUE}`, startedAt: null, text: "ok" }),
+  ]);
+
+  expect(item).toMatchObject({ id: "m-[secret]", text: "ok" });
+});
+
+test("a background command keeps the ids that link it to its task (ENG-1806)", async () => {
+  const command = TurnItem.cases.CommandExecution.make({
+    id: "c0ffee",
+    startedAt: null,
+    command: "ls",
+    cwd: "/x",
+    output: BYTES.join(" "),
+    exitCode: 0,
+    status: "running",
+    backgroundTaskId: "b0b0",
+  });
+
+  expect(await redactedItems([command])).toEqual([{ ...command, output: "[secret]" }]);
 });

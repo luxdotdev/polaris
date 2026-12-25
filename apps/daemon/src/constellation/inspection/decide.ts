@@ -262,7 +262,7 @@ export const inspect = (d: GraphDecision, command: GraphCommand<"Inspect">) => {
       ...fields(d, recorded),
       mergedHead: inspection.head,
       acceptedInLoop: acceptanceLoop(recorded),
-      receipts: [...(attempt.claim?.receipts ?? [])],
+      receipts: granted.weighed.receipts,
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(granted.weighed),
     })

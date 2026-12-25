@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
 import type { SessionState } from "../domain.ts";
+import { CheckReceipt } from "./receipts.ts";
 import { HarnessKind } from "../harnesses.ts";
 import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
@@ -170,6 +171,11 @@ export const LEAD_DISMISSED_MAX = 50;
 
 export const LEAD_DISMISSED_NOTE_MAX = 500;
 
+/** The second party to a pre-existing label: another session in the same Round, or the Lead. */
+export const LabelParty = Schema.Literals(["session", "lead"]);
+
+export type LabelParty = typeof LabelParty.Type;
+
 /** What the Daemon read when it checked an exit condition; whether it held is `LoopRound.met`. */
 export const LoopReading = Schema.TaggedUnion({
   /**
@@ -187,9 +193,17 @@ export const LoopReading = Schema.TaggedUnion({
   Count: {
     count: Schema.NullOr(Revision),
     breakdown: optionalArray(Schema.Struct({ severity: Severity, count: Revision })),
-    /** Open Lows and open pre-existing records, for the exit report. */
+    /**
+     * Open Lows and open pre-existing records, for the exit report. `agreedBy`: who agreed with
+     * the label, null while it counts; absent on a Low, and on readings from before ENG-1806.
+     */
     remaining: optionalArray(
-      Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
+      Schema.Struct({
+        id: VulnerabilityId,
+        severity: Severity,
+        preExisting: Schema.Boolean,
+        agreedBy: Schema.optionalKey(Schema.NullOr(LabelParty)),
+      })
     ),
     remainingTotal: Schema.optionalKey(Revision),
     /**
@@ -424,33 +438,6 @@ export const AttemptCause = Schema.TaggedUnion({
 });
 
 export type AttemptCause = typeof AttemptCause.Type;
-
-/** Verified receipts reference the persisted item; callers cannot supply its output as proof. */
-export class ToolCallReference extends Schema.Class<ToolCallReference>("ToolCallReference")({
-  hostId: HostId,
-  sessionId: SessionId,
-  turnId: TurnId,
-  itemId: Schema.NonEmptyString,
-}) {}
-
-export const CheckReceipt = Schema.TaggedUnion({
-  Verified: {
-    label: Schema.NonEmptyString,
-    item: ToolCallReference,
-    /** The recorded command, cut to size; the deciding Host writes it, never the caller (V-92). */
-    command: Schema.optionalKey(Schema.String),
-    /** Whose command it was (V-103); like `command`, absent in older logs. */
-    ranBy: Schema.optionalKey(Schema.Literals(["worker", "lead"])),
-  },
-  Reported: {
-    label: Schema.NonEmptyString,
-    text: Schema.NonEmptyString,
-    command: optionalNullable(Schema.String),
-    exitCode: optionalNullable(Schema.Int),
-  },
-});
-
-export type CheckReceipt = typeof CheckReceipt.Type;
 
 export class ConstellationQuestion extends Schema.Class<ConstellationQuestion>(
   "ConstellationQuestion"

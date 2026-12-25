@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { ForgottenLesson, Lesson, type RequestId } from "@polaris/protocol";
+import { ForgottenLesson, Lesson, type RequestId, type WorkspaceId } from "@polaris/protocol";
 import { Schema } from "effect";
 import type {
   MemoryActor,
@@ -9,6 +9,7 @@ import type {
   MemoryMutationReceipt,
 } from "../service.ts";
 import { memoryError } from "./errors.ts";
+import { scopeToken } from "./lessons.ts";
 
 type DigestPart = string | number | null;
 
@@ -123,14 +124,15 @@ export const reserveApproval = (
 
   const result = db
     .query(`
-      INSERT INTO requests(key, input, pending, approval_turn) VALUES (?, ?, ?, ?)
+      INSERT INTO requests(key, input, pending, approval_turn, workspace) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(approval_turn) WHERE approval_turn IS NOT NULL DO NOTHING
     `)
     .run(
       request.key,
       request.input,
       fingerprint(actor, changeDigest(change)),
-      digest([turn.sessionId, turn.turnId])
+      digest([turn.sessionId, turn.turnId]),
+      scopeToken(actor.context.workspaceId)
     );
 
   if (result.changes !== 1) throw memoryError("conflict");
@@ -139,14 +141,18 @@ export const reserveApproval = (
 export const saveReceipt = (
   db: Database,
   request: Request | null,
-  receipt: MemoryMutationReceipt
+  receipt: MemoryMutationReceipt,
+  chargedTo: WorkspaceId | null
 ) => {
   if (request === null) return;
-  db.query("INSERT INTO requests(key, input, lesson_id, revision) VALUES (?, ?, ?, ?)").run(
+  db.query(
+    "INSERT INTO requests(key, input, lesson_id, revision, workspace) VALUES (?, ?, ?, ?, ?)"
+  ).run(
     request.key,
     request.input,
     receipt.id,
-    receipt.revision
+    receipt.revision,
+    chargedTo === null ? null : scopeToken(chargedTo)
   );
 };
 

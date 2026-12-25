@@ -40,8 +40,11 @@ const Receipt = ({ r }: { readonly r: ReceiptView }) => (
     <span className="text-code-inline text-text-default min-w-0 flex-1 truncate font-mono">
       {r.command ?? r.label}
     </span>
-    <span className="text-caption text-text-subtle shrink-0">
-      {r.tier}
+    <span
+      className="text-caption text-text-subtle max-w-1/2 shrink-0 truncate"
+      title={r.ranOn?.directory ?? undefined}
+    >
+      {r.ranOn?.caption ?? r.tier}
       {r.exitCode === null ? "" : ` · exit ${r.exitCode}`}
     </span>
   </li>
@@ -397,7 +400,7 @@ const Accept = ({
             setKept(next);
           }}
           label={r.label}
-          hint={r.tier}
+          hint={r.ranOn?.caption ?? r.tier}
         />
       ))}
       {refusal === null ? null : <Refused copy={refusal} onApprove={() => onMode("approve")} />}

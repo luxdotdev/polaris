@@ -1,7 +1,7 @@
 /**
  * The real session decider against `packages/spec/turn-queue.qnt` (ENG-941): random Turns
  * from three people into a shared or unshared session, including explicit Queue, feedback, Harness starts,
- * cancels, edits, ends and losses, compared with a reference that transcribes the spec's `apply`.
+ * cancels, edits, ends, losses and pauses of its Constellation, compared with a reference that transcribes the spec's `apply`.
  */
 import { expect, test } from "bun:test";
 import {
@@ -16,6 +16,7 @@ import {
   LineRange,
   PersonId,
   SessionId,
+  SetConstellationStateAction,
   ShareId,
   TurnId,
   TurnTrigger,
@@ -24,9 +25,25 @@ import {
 import { Effect, Exit, Predicate } from "effect";
 import fc from "fast-check";
 import { decide, type DecideContext } from "../engine/decider.ts";
+import {
+  A,
+  apply as applyGraph,
+  C,
+  CID,
+  dispatched,
+  draft as attemptDraft,
+  planned,
+} from "../engine/constellation.testing.ts";
+import { pausedInputRefusal } from "../engine/sessionBoundary.ts";
 import { QUEUE_LIMIT } from "../engine/session.queue.ts";
 import { decideSession, type SessionInput } from "../engine/session.ts";
-import { emptyModel, foldSession, type SessionRecord, workingTurn } from "../store/model.ts";
+import {
+  emptyModel,
+  foldSession,
+  type ReadModel,
+  type SessionRecord,
+  workingTurn,
+} from "../store/model.ts";
 import { queueOf } from "../store/queuedTurns.ts";
 import { pbtAssert, pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 
@@ -72,6 +89,8 @@ interface View {
   readonly ran: ReadonlyArray<Queued>;
   readonly next: number;
   readonly last: Outcome;
+  /** The owner holds the session's Constellation paused. */
+  readonly held: boolean;
 }
 
 const EMPTY: View = {
@@ -82,6 +101,7 @@ const EMPTY: View = {
   ran: [],
   next: 0,
   last: "nothing",
+  held: false,
 };
 
 type Step =
@@ -102,6 +122,7 @@ type Step =
       readonly barred: ReadonlyArray<number>;
     }
   | { readonly type: "resume"; readonly by: number; readonly barred: ReadonlyArray<number> }
+  | { readonly type: "hold"; readonly on: boolean }
   | { readonly type: "lose"; readonly how: "exit" | "crash" | "restart" | "fail" };
 
 const COMMENTS = [1, 2];
@@ -114,7 +135,11 @@ const message = (id: number, by: number): Queued => ({
   comments: [],
 });
 
+const holds = (v: View, by: number) => v.held && by !== 0;
+
 const send = (v: View, turn: Queued, shared: boolean, explicit: boolean): View => {
+  if (holds(v, turn.by)) return { ...v, last: "refused" };
+
   if (v.autonomous && !explicit) return { ...v, last: "nothing" };
   const waits = v.inFlight < 0 ? v.queue.length > 0 : shared || explicit;
 
@@ -157,6 +182,8 @@ const edit = (q: Queued, shown: ReadonlyArray<number>): Queued => {
 const change = (v: View, id: number, by: number, shown?: ReadonlyArray<number>): View => {
   const entry = v.queue.find((q) => q.id === id);
 
+  if (shown !== undefined && holds(v, by)) return { ...v, last: "refused" };
+
   if (entry === undefined || !(by === 0 || by === entry.by)) return { ...v, last: "refused" };
 
   return shown === undefined
@@ -179,7 +206,7 @@ const drop = (v: View): View => ({
 
 /** `advance`: barred people's queued Turns go; the first of the rest starts. */
 const advance = (v: View, barred: ReadonlyArray<number>, idle: Outcome): View => {
-  const [first, ...rest] = v.queue.filter((q) => !barred.includes(q.by));
+  const [first, ...rest] = v.queue.filter((q) => !barred.includes(q.by) && !holds(v, q.by));
 
   return first === undefined
     ? { ...v, state: "idle", inFlight: -1, autonomous: false, queue: [], last: idle }
@@ -204,8 +231,8 @@ const end = (v: View, status: string, barred: ReadonlyArray<number>): View => {
     : advance(v, barred, "nothing");
 };
 
-const resume = (v: View, barred: ReadonlyArray<number>): View => {
-  if (v.inFlight >= 0 || v.queue.length === 0) return { ...v, last: "refused" };
+const resume = (v: View, by: number, barred: ReadonlyArray<number>): View => {
+  if (holds(v, by) || v.inFlight >= 0 || v.queue.length === 0) return { ...v, last: "refused" };
 
   return advance(v, barred, "changed");
 };
@@ -233,7 +260,9 @@ const apply = (v: View, step: Step): View => {
     case "end":
       return end(v, step.status, step.barred);
     case "resume":
-      return resume(v, step.barred);
+      return resume(v, step.by, step.barred);
+    case "hold":
+      return { ...v, held: step.on, last: "nothing" };
     case "lose":
       return v.inFlight < 0 ? v : drop(v);
   }
@@ -277,7 +306,25 @@ interface Real {
   readonly record: SessionRecord;
   readonly ran: ReadonlyArray<Queued>;
   readonly last: Outcome;
+  readonly held: boolean;
 }
+
+const RUNNING = dispatched(planned(), attemptDraft(A, "a1", S));
+
+const PAUSED = applyGraph(
+  RUNNING,
+  C.SetState.make({
+    constellationId: CID,
+    action: SetConstellationStateAction.cases.Pause.make({}),
+  })
+);
+
+/** The Host's model: the session works for a Constellation that is running or paused. */
+const modelOf = ({ record, held }: Real): ReadModel => ({
+  ...emptyModel,
+  sessions: new Map([[S, record]]),
+  constellations: new Map([[CID, held ? PAUSED : RUNNING]]),
+});
 
 const fresh = (): SessionRecord =>
   foldSession(
@@ -309,11 +356,15 @@ const fresh = (): SessionRecord =>
     AT
   )!;
 
-/** The queued Turns of `people`, as the Host's check of Shares and Pairings would list them. */
-const barredTurns = (v: View, people: ReadonlyArray<number>) =>
-  v.queue
-    .filter((q) => people.includes(q.by))
-    .map((q) => ({ turnId: turnId(q.id), reason: "Their share ended" }));
+/** The queued Turns of `people`, as the Host's check of Shares would list them, and the paused. */
+const barredTurns = (real: Real, people: ReadonlyArray<number>) =>
+  queueOf(real.record).flatMap((q) => {
+    const reason = people.includes(personOf(q.actor))
+      ? "Their share ended"
+      : pausedInputRefusal(modelOf(real), S, q);
+
+    return reason === null ? [] : [{ turnId: q.id, reason }];
+  });
 
 const context = (
   by: number,
@@ -367,7 +418,12 @@ const after = (real: Real, events: ReadonlyArray<DomainEvent>, refused: boolean)
           ? "changed"
           : "nothing";
 
-  return { record: foldSession(S, real.record, events, AT)!, ran: [...real.ran, ...started], last };
+  return {
+    ...real,
+    record: foldSession(S, real.record, events, AT)!,
+    ran: [...real.ran, ...started],
+    last,
+  };
 };
 
 /** An engine signal: it may start the head of the queue, and never answers a command. */
@@ -385,8 +441,7 @@ const command = (
   c: Command,
   barred: ReadonlyArray<{ turnId: TurnId; reason: string }> = []
 ): Real => {
-  const model = { ...emptyModel, sessions: new Map([[S, real.record]]) };
-  const exit = Effect.runSyncExit(decide(model, c, context(by, id, shared, barred)));
+  const exit = Effect.runSyncExit(decide(modelOf(real), c, context(by, id, shared, barred)));
 
   if (Exit.isFailure(exit)) return { ...real, last: "refused" };
   const next = after(real, exit.value, false);
@@ -476,7 +531,7 @@ const run = (real: Real, step: Step, expected: View): Real => {
             status: step.status,
             error: step.status === "failed" ? "the Turn failed" : null,
             checkpoint: null,
-            barred: barredTurns(expected, step.barred),
+            barred: barredTurns(real, step.barred),
             at: AT,
           });
     case "resume":
@@ -486,8 +541,10 @@ const run = (real: Real, step: Step, expected: View): Real => {
         0,
         false,
         Command.cases.ResumeQueue.make({ sessionId: S }),
-        barredTurns(expected, step.barred)
+        barredTurns(real, step.barred)
       );
+    case "hold":
+      return { ...real, held: step.on, last: "nothing" };
     case "lose":
       return working === undefined ? real : { ...signal(real, LOSSES[step.how]), last: "nothing" };
   }
@@ -504,6 +561,7 @@ const observe = (real: Real): Omit<View, "next"> => {
     queue: queueOf(real.record).map((q) => parse(q.id, q.prompt, q.actor, q.feedback)),
     ran: real.ran,
     last: real.last,
+    held: real.held,
   };
 };
 
@@ -561,6 +619,10 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   },
   {
     weight: 1,
+    arbitrary: fc.record({ type: fc.constant("hold" as const), on: fc.boolean() }),
+  },
+  {
+    weight: 1,
     arbitrary: fc.record({
       type: fc.constant("lose" as const),
       how: fc.constantFrom("exit" as const, "crash" as const, "restart" as const, "fail" as const),
@@ -575,7 +637,7 @@ test(
       import.meta.path,
       fc.property(fc.array(step, { maxLength: 28 }), (steps) => {
         let expected = EMPTY;
-        let real: Real = { record: fresh(), ran: [], last: "nothing" };
+        let real: Real = { record: fresh(), ran: [], last: "nothing", held: false };
 
         for (const next of steps) {
           const before = expected;

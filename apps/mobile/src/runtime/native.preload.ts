@@ -124,6 +124,16 @@ const svg = {
   LinearGradient: "Gradient",
 };
 
+const newPushKey = async () => (native.pushKey = `push-key-${(native.pushKeys += 1)}`);
+
+const polarisPush = {
+  pushKey: async () => native.pushKey ?? newPushKey(),
+  rotatePushKey: newPushKey,
+  apnsEnvironment: () => "sandbox",
+  beginAnswer: async () => undefined,
+  endAnswer: async () => undefined,
+};
+
 const stubs = {
   "react-native": reactNative,
   "react-native-svg": svg,
@@ -138,7 +148,7 @@ const stubs = {
   "react-native-gesture-handler/ReanimatedSwipeable": { default: "Swipeable" },
   "react-native-webview": named("WebView"),
   expo: {
-    requireNativeModule: inert,
+    requireNativeModule: (name: string) => (name === "PolarisPush" ? polarisPush : {}),
     requireOptionalNativeModule: () => null,
     requireNativeView: (name: string) => name,
   },
@@ -178,6 +188,10 @@ const stubs = {
   },
   "expo-notifications": {
     setNotificationHandler: nothing,
+    setNotificationCategoryAsync: async () => null,
+    requestPermissionsAsync: async () => ({ granted: true }),
+    getDevicePushTokenAsync: async () => ({ type: "ios", data: "AB".repeat(32) }),
+    getLastNotificationResponseAsync: async () => null,
     addNotificationResponseReceivedListener: subscription,
     addNotificationReceivedListener: subscription,
   },

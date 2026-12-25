@@ -1,7 +1,6 @@
 import {
   Attempt,
   type AttemptId,
-  CheckReceipt,
   Claim,
   Constellation,
   type ConstellationCommand,
@@ -26,6 +25,7 @@ import {
   WorkerActivity,
   WorkerLiveness,
   WorkerWaiting,
+  type ToolCallReference,
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Struct } from "effect";
 import type { ConstellationBinding } from "../engine/constellation.inputs.ts";
@@ -34,6 +34,7 @@ import type { ConstellationRecord } from "../store/constellation.ts";
 import type { LoopSources, TextSources } from "./taskSources.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { rejectedHead, rejectedHeadMessage } from "./attempts.ts";
+import { recordedItem } from "./claimDraft.ts";
 import { claimCommitIds, hasClaimText } from "./claimText.ts";
 import { attemptData, declaredTaskData, graphData } from "./data.ts";
 
@@ -258,11 +259,13 @@ const allowsAdded = (
     receipts.length > (claim?.receipts.length ?? 0)
   );
 
+const allowsItem = (allow: WorkerText, item: ToolCallReference | undefined) =>
+  item === undefined || allow(item.sessionId, true);
+
 const acceptedReceipts = (allow: WorkerText, { claim, receipts }: Attempt, added: boolean) =>
   receipts.filter(
     (receipt, index) =>
-      (index < (claim?.receipts.length ?? 0) || added) &&
-      (!CheckReceipt.guards.Verified(receipt) || allow(receipt.item.sessionId, true))
+      (index < (claim?.receipts.length ?? 0) || added) && allowsItem(allow, recordedItem(receipt))
   );
 
 /** A failed check keeps its place in the count when its label is withheld. */
