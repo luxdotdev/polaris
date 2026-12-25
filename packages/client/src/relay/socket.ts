@@ -3,7 +3,8 @@
  * proves the device's relay key, tracks which Hosts are online, and hands each Host's
  * records to the sessions listening for them. Reconnects with backoff and full jitter
  * while it is wanted; idle, it sends nothing (the relay pings). The relay's pings never
- * reach JS, so a socket that died without closing is found out by a session (`suspect`).
+ * reach JS, so a socket that died without closing is found out by a session (`suspect`), or
+ * when the app comes back to the front (`cameToFront`, ADR 0155).
  */
 import {
   decodeDataFrame,
@@ -30,6 +31,15 @@ const MAX_BUFFERED_BYTES = 1024 * 1024;
 /** How long a probe waits for the relay's answer before the socket counts as dead. */
 export const PROBE_TIMEOUT_MS = 3_000;
 
+/**
+ * Coming back to the front, how long the relay has to answer before a stand-by socket is
+ * dialled beside this one: a few round trips, so a live socket on a fair network dials nothing.
+ */
+export const STANDBY_AFTER_MS = 250;
+
+/** Coming back to the front, a dial still unanswered after this long is given up for a new one. */
+export const STALE_DIAL_MS = 3_000;
+
 const jittered = (attempt: number) =>
   Math.random() * Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** attempt);
 
@@ -46,6 +56,8 @@ export interface RelaySocketTimer {
 
 export type RelaySocketSchedule = (fn: () => void, ms: number) => RelaySocketTimer;
 
+const isStale = (dialledAt: number) => Date.now() - dialledAt >= STALE_DIAL_MS;
+
 const defaultSchedule: RelaySocketSchedule = (fn, ms) => {
   const id = setTimeout(fn, ms);
 
@@ -61,8 +73,16 @@ export interface RelaySocketOptions {
   readonly backoff?: ((attempt: number) => number) | undefined;
   /** For tests: a shorter wait for the relay's answer to a probe. */
   readonly probeTimeoutMs?: number | undefined;
-  /** For tests: replaces `setTimeout` for the probe wait. */
+  /** For tests: replaces `setTimeout` for the probe and stand-by waits. */
   readonly scheduleProbe?: RelaySocketSchedule | undefined;
+}
+
+/** A socket dialled beside one that may be dead; it proves nothing until it takes over. */
+interface Standby {
+  readonly ws: WebSocket;
+  readonly dialledAt: number;
+  /** What the old socket had heard when this one was dialled. */
+  readonly mark: number;
 }
 
 export class RelaySocket {
@@ -76,6 +96,11 @@ export class RelaySocket {
   private address: RelayAddress | null = null;
   private probing = false;
   private probeTimer: RelaySocketTimer | null = null;
+  /** When the current socket was dialled. */
+  private dialledAt = 0;
+  /** Counts down to dialling a stand-by. */
+  private standbyTimer: RelaySocketTimer | null = null;
+  private standby: Standby | null = null;
   private readonly online = new Set<string>();
   private readonly listeners = new Map<string, Set<PeerListener>>();
   private readonly waiters = new Set<() => void>();
@@ -104,6 +129,7 @@ export class RelaySocket {
 
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    this.dismissStandby();
     this.ws?.close();
     this.drop("the relay socket was closed");
   }
@@ -141,26 +167,127 @@ export class RelaySocket {
     const mark = this.heard;
 
     void this.send(address, [new Uint8Array(0)]).then((sent) => {
-      if (!this.probing || this.ws !== ws) return;
-
-      this.probeTimer = (this.options.scheduleProbe ?? defaultSchedule)(
-        () => {
-          this.endProbe();
-
-          if (this.ws === ws && !this.heardSince(mark)) this.recycle(reason);
-        },
-        sent ? (this.options.probeTimeoutMs ?? PROBE_TIMEOUT_MS) : 0
-      );
+      if (!this.probing || this.ws !== ws || this.probeTimer !== null) return;
+      this.awaitProbe(ws, mark, reason, sent ? undefined : 0);
     });
+  }
+
+  /**
+   * The app came back to the front: a pending backoff ends now, and a socket that looks open
+   * proves it. One that doesn't answer within `STANDBY_AFTER_MS` gets a stand-by dialled beside
+   * it, and whichever the relay answers on first is kept (ADR 0155). Calling it again, as each
+   * Host on this relay does, starts nothing new.
+   */
+  cameToFront(): void {
+    if (this.stopped || !this.options.reconnect) return;
+
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+      this.attempt = 0;
+      this.dial();
+
+      return;
+    }
+
+    const ws = this.ws;
+
+    if (ws === null) return;
+    const address = this.address;
+
+    if (!this.ready || address === null) {
+      this.attempt = 0;
+
+      if (isStale(this.dialledAt)) this.recycle("the relay did not answer");
+    } else if (this.standby !== null) {
+      if (isStale(this.standby.dialledAt)) this.dialStandby(ws);
+    } else if (this.standbyTimer === null) this.proveAlive(ws, address);
+  }
+
+  /** Probes a socket that looks open, with a stand-by to follow if it stays silent. */
+  private proveAlive(ws: WebSocket, address: RelayAddress): void {
+    if (ws.readyState !== WebSocket.OPEN) {
+      this.recycle("the relay socket was closed");
+
+      return;
+    }
+
+    // An earlier suspicion's wait goes: what it heard may be from before the suspension.
+    this.endProbe();
+    this.probing = true;
+    const mark = this.heard;
+
+    // Straight to the socket: queued uploads must not hold back the probe.
+    ws.send(encodeDataFrame(RelayOp.Forward, address, new Uint8Array(0)));
+    this.awaitProbe(ws, mark, "the relay stopped answering");
+    this.standbyTimer = this.schedule(() => {
+      this.standbyTimer = null;
+
+      if (this.ws === ws && this.probing) this.dialStandby(ws);
+    }, STANDBY_AFTER_MS);
+  }
+
+  private schedule(fn: () => void, ms: number): RelaySocketTimer {
+    return (this.options.scheduleProbe ?? defaultSchedule)(fn, ms);
+  }
+
+  /** Recycles `ws` if nothing at all arrives on it before the probe's wait ends. */
+  private awaitProbe(
+    ws: WebSocket,
+    mark: number,
+    reason: string,
+    ms = this.options.probeTimeoutMs ?? PROBE_TIMEOUT_MS
+  ): void {
+    this.probeTimer = this.schedule(() => {
+      const silent = !this.heardSince(mark);
+      this.endProbe();
+
+      if (this.ws !== ws) return;
+
+      if (silent) this.recycle(reason);
+      else this.dismissStandby();
+    }, ms);
   }
 
   private endProbe(): void {
     this.probeTimer?.cancel();
     this.probeTimer = null;
+    this.standbyTimer?.cancel();
+    this.standbyTimer = null;
     this.probing = false;
   }
 
-  /** Drops the socket and dials again at once. */
+  private dismissStandby(): void {
+    const standby = this.standby;
+    this.standby = null;
+    standby?.ws.close();
+  }
+
+  private dialStandby(old: WebSocket): void {
+    this.dismissStandby();
+
+    if (this.url === null || this.ws !== old) return;
+    this.standby = { ws: this.connect(this.url), dialledAt: Date.now(), mark: this.heard };
+  }
+
+  /**
+   * The relay greeted the stand-by: a full dial went by. Unless the old socket was heard
+   * meanwhile, it is dead and the stand-by takes over. Only now does it prove the device's key,
+   * since the relay closes the older of two sockets that prove the same one.
+   */
+  private greeted(standby: Standby, greeting: string): void {
+    if (this.heardSince(standby.mark)) {
+      this.endProbe();
+      this.dismissStandby();
+
+      return;
+    }
+
+    this.recycle("the relay stopped answering");
+    this.control(standby.ws, greeting);
+  }
+
+  /** Drops the socket and goes on with the stand-by, or dials again at once. */
   recycle(reason: string): void {
     const ws = this.ws;
 
@@ -168,9 +295,25 @@ export class RelaySocket {
     this.ws = null;
     ws.close();
     this.lastError = reason;
-    this.drop(reason);
 
-    if (this.options.reconnect) this.dial();
+    // Before the sessions hear of it: one that reconnects at once finds the new socket.
+    if (this.options.reconnect) this.replace();
+    this.drop(reason);
+  }
+
+  /** The stand-by becomes the socket; without one, a new dial does. */
+  private replace(): void {
+    const standby = this.standby;
+
+    if (standby === null) {
+      this.dial();
+
+      return;
+    }
+
+    this.standby = null;
+    this.ws = standby.ws;
+    this.dialledAt = standby.dialledAt;
   }
 
   /** True once the relay said `peer` is online on this socket, since the last connect. */
@@ -245,11 +388,24 @@ export class RelaySocket {
       return;
     }
 
-    const ws = new WebSocket(this.url);
+    this.dialledAt = Date.now();
+    this.ws = this.connect(this.url);
+  }
+
+  /** Opens a socket to the relay; its events count while it is the current one or the stand-by. */
+  private connect(url: string): WebSocket {
+    const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
-    this.ws = ws;
 
     ws.onmessage = (event) => {
+      const standby = this.standby;
+
+      if (standby?.ws === ws && Predicate.isString(event.data)) {
+        this.greeted(standby, event.data);
+
+        return;
+      }
+
       if (this.ws !== ws) return;
       this.heard++;
 
@@ -258,25 +414,44 @@ export class RelaySocket {
     };
 
     ws.onerror = () => {
-      this.lastError = `could not reach the relay at ${this.url}`;
+      if (this.ws === ws) this.lastError = `could not reach the relay at ${url}`;
     };
 
     ws.onclose = (event) => {
-      if (this.ws !== ws) return;
-      this.ws = null;
+      if (this.standby?.ws === ws) this.standby = null;
 
-      if (event.code !== 1000 && event.code !== 1006)
-        this.lastError = `the relay closed the socket (${event.code} ${event.reason})`;
-      this.drop(this.lastError);
-
-      if (this.stopped || !this.options.reconnect) return;
-      const delay = (this.options.backoff ?? jittered)(this.attempt++);
-      this.timer = setTimeout(() => {
-        this.timer = null;
-
-        if (!this.stopped) this.dial();
-      }, delay);
+      if (this.ws === ws) this.closed(event);
     };
+
+    return ws;
+  }
+
+  private closed(event: {
+    readonly code?: number | undefined;
+    readonly reason?: string | undefined;
+  }): void {
+    // Just back at the front, the app is waiting: no backoff for the socket it came back to.
+    const awaited = this.standbyTimer !== null || this.standby !== null;
+    this.ws = null;
+
+    if (event.code !== 1000 && event.code !== 1006)
+      this.lastError = `the relay closed the socket (${event.code} ${event.reason})`;
+
+    if (!this.stopped && this.options.reconnect) {
+      if (awaited) this.replace();
+      else this.backOff();
+    }
+
+    this.drop(this.lastError);
+  }
+
+  private backOff(): void {
+    const delay = (this.options.backoff ?? jittered)(this.attempt++);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+
+      if (!this.stopped) this.dial();
+    }, delay);
   }
 
   private control(ws: WebSocket, text: string): void {
@@ -305,6 +480,12 @@ export class RelaySocket {
         this.notify();
         break;
       case "unreachable":
+        // The probe's own answer: this socket is alive.
+        if (message.peer === this.address) {
+          this.endProbe();
+          this.dismissStandby();
+        }
+
         this.online.delete(message.peer);
         this.lose(message.peer, "the relay could not reach the Host");
         this.notify();

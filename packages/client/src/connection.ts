@@ -17,6 +17,9 @@
  *   `restartGraceMs`: still Reconnecting.
  * - Transient failures for `offlineAfterMs` since the last good connection:
  *   Offline, retried every `offlineRetryMs`.
+ * - A Client that gets suspended (a phone's app) counts only the time it was in use: a
+ *   failure while `away`, and coming back (`resumed`), start the Offline clock again, and
+ *   `resumed` starts the backoff again too (ADR 0155).
  */
 import type { ConnectionState } from "@polaris/protocol";
 import { setup, types } from "xstate/fsm";
@@ -88,9 +91,13 @@ export type ConnectionEvent =
       readonly failure: ConnectFailure;
       readonly now: number;
       readonly jitter: number;
+      /** The app was in the background: this time doesn't count towards Offline. */
+      readonly away?: boolean;
     }
   /** The user asked to try now (`retryNow`), whatever the state. */
-  | { readonly type: "retry" };
+  | { readonly type: "retry" }
+  /** The app came back to the front: try now (Reconnecting), unless only the user can fix it. */
+  | { readonly type: "resumed"; readonly now: number };
 
 const backoff = (policy: ReconnectPolicy, attempt: number, jitter: number) => {
   const base = Math.min(policy.maxDelayMs, policy.initialDelayMs * policy.factor ** attempt);
@@ -109,7 +116,7 @@ const failed = (
   const { policy } = context;
   const { failure, now } = event;
   const attempt = wasConnected ? 0 : context.attempt + 1;
-  const failingSince = wasConnected ? now : context.failingSince;
+  const failingSince = wasConnected || event.away === true ? now : context.failingSince;
   const lostAt = wasConnected ? now : context.lostAt;
   const base = { attempt, failingSince, lostAt, failure };
 
@@ -144,6 +151,12 @@ const failed = (
 
 const retry = { target: "reconnecting" as const, context: { delay: null } };
 
+/** Coming back to the front: the Offline clock and the backoff start afresh. */
+const resumed = ({ event }: { event: Extract<ConnectionEvent, { type: "resumed" }> }) => ({
+  target: "reconnecting" as const,
+  context: { attempt: 0, failingSince: event.now, delay: null },
+});
+
 export const connectionMachine = setup({
   schemas: {
     context: types<ConnectionContext>(),
@@ -151,6 +164,7 @@ export const connectionMachine = setup({
       connected: types<Omit<Extract<ConnectionEvent, { type: "connected" }>, "type">>(),
       failed: types<Omit<Failed, "type">>(),
       retry: types<Record<never, never>>(),
+      resumed: types<Omit<Extract<ConnectionEvent, { type: "resumed" }>, "type">>(),
     },
   },
 }).createFSM({
@@ -171,6 +185,7 @@ export const connectionMachine = setup({
         connected: ({ event }) => ({ target: "connected", context: connectedWith(event.epoch) }),
         failed: (args) => failed(args, false),
         retry,
+        resumed,
       },
     },
     connected: {
@@ -183,6 +198,10 @@ export const connectionMachine = setup({
         connected: ({ event }) => ({ target: "connected", context: connectedWith(event.epoch) }),
         failed: (args) => failed(args, false),
         retry,
+        resumed: (args) =>
+          args.context.failure !== null && MANUAL_REASONS.has(args.context.failure.reason)
+            ? { context: { failingSince: args.event.now } }
+            : resumed(args),
       },
     },
     offline: {
@@ -190,6 +209,7 @@ export const connectionMachine = setup({
         connected: ({ event }) => ({ target: "connected", context: connectedWith(event.epoch) }),
         failed: (args) => failed(args, false),
         retry,
+        resumed,
       },
     },
   },
