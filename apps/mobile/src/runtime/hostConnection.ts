@@ -34,6 +34,11 @@ export interface HostTransport {
   readonly route: HostRoute;
   /** One connection's bytes; a TransportError counts as a transient "unreachable". */
   readonly open: Effect.Effect<ByteTransport, ConnectFailure | TransportError, Scope.Scope>;
+  /**
+   * The app came back to the front: checks or redials what this route shares between Hosts.
+   * Every Host calls it, so only the first call may start anything.
+   */
+  readonly cameToFront?: () => void;
 }
 
 export interface HostStatus {
@@ -96,8 +101,10 @@ export interface HostConnection {
   readonly run: <A, E>(use: (client: DaemonClient) => Effect.Effect<A, E>) => Promise<A>;
   readonly retryNow: () => void;
   /**
-   * Asks the live connection for a pong (the app came back to the front); one that
-   * doesn't answer in time is dropped and reconnected, and its feeds resume.
+   * The app came back to the front (ADR 0155), the one call for it, whatever the state. The
+   * route checks its shared socket. A live connection must also answer a ping in time, or it is
+   * dropped and reconnected. A Host that isn't live is tried at once, its backoff and Offline
+   * clock started afresh, unless only the user can fix its failure.
    */
   readonly checkAlive: () => void;
   readonly close: () => Promise<void>;
@@ -114,6 +121,8 @@ export interface HostConnectionOptions {
   readonly pingIntervalMs?: number;
   /** How long `checkAlive` waits for the pong. */
   readonly aliveTimeoutMs?: number;
+  /** Whether the app is in the background now: failures then don't count towards Offline. */
+  readonly isAway?: () => boolean;
   /**
    * A Teammate's statement from their Account Server, fetched fresh for each hello and before
    * the last one lapses (`account.refreshStatement`). Absent for the owner's own Hosts.
@@ -126,6 +135,9 @@ export interface HostConnectionOptions {
 export const PING_INTERVAL_MS = 15_000;
 
 export const ALIVE_TIMEOUT_MS = 5_000;
+
+/** Coming back to the front, an attempt this old began before the app left: start it over. */
+export const STALE_ATTEMPT_MS = 3_000;
 
 /** A statement lives 15 minutes (`STATEMENT_LIFETIME_S`): a new one goes well before. */
 export const STATEMENT_REFRESH_MS = 10 * 60_000;
@@ -173,6 +185,9 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
   let nextAttemptAt: number | null = null;
   let closed = false;
   let current: Fiber.Fiber<never, unknown> | null = null;
+  let attemptedAt = 0;
+  /** The attempt in flight was given up for a new one, so its end is no failure. */
+  let startOver = false;
   const listeners = new Set<() => void>();
   const waiting = sleeper();
   /** The live connection's pong, timed out into dropping it: `checkAlive`. */
@@ -325,6 +340,7 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
       failure,
       now: Date.now(),
       jitter: Math.random(),
+      away: options.isAway?.() ?? false,
     })[0];
     const { delay } = snapshot.context;
     nextAttemptAt = delay === null ? null : Date.now() + delay;
@@ -335,12 +351,16 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
 
   const loop = async () => {
     for (let epoch = 1; !closed; epoch += 1) {
+      startOver = false;
+      attemptedAt = Date.now();
       const fiber = Effect.runFork(attempt(epoch));
       current = fiber;
       const exit = await Effect.runPromise(Fiber.await(fiber));
       current = null;
 
       if (closed) return;
+
+      if (startOver && live === null) continue;
 
       const delay = failed(
         Exit.isFailure(exit) ? failureOf(exit.cause) : transient("connection-lost", "closed")
@@ -380,7 +400,27 @@ export const openHostConnection = (options: HostConnectionOptions): HostConnecti
         : Effect.runPromise(use(now.client));
     },
     checkAlive: () => {
-      if (alive !== null) Effect.runFork(alive);
+      if (closed) return;
+      options.transport.cameToFront?.();
+
+      if (alive !== null) {
+        Effect.runFork(alive);
+
+        return;
+      }
+
+      snapshot = connectionMachine.transition(snapshot, { type: "resumed", now: Date.now() })[0];
+
+      // Only the user can fix it: the machine left it waiting for them.
+      if (connectionStateOf(snapshot) === "needs-attention") return;
+      nextAttemptAt = null;
+      changed();
+      waiting.wake();
+
+      if (current !== null && Date.now() - attemptedAt >= STALE_ATTEMPT_MS) {
+        startOver = true;
+        Effect.runFork(Fiber.interrupt(current));
+      }
     },
     retryNow: () => {
       if (closed || live !== null) return;
