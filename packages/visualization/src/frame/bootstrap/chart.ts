@@ -49,6 +49,29 @@ function paint(chart) {
   });
 }
 
+/** Sideways bars group by row, everything else by column. */
+function indexAxis(chart) {
+  return chart.options.indexAxis === "y" ? "y" : "x";
+}
+
+/** Chart.js's "index" mode looks along x unless told; this looks along the chart's own index axis. */
+function hoverByIndex(byIndex) {
+  return function (chart, event, options, useFinalPosition) {
+    return byIndex(chart, event, {
+      axis: options.axis || indexAxis(chart),
+      intersect: options.intersect,
+      includeInvisible: options.includeInvisible,
+    }, useFinalPosition);
+  };
+}
+
+/** The tooltip on the hovered row or column, level with the pointer; on the mark itself elsewhere. */
+function hoverPosition(items, pointer) {
+  var at = Chart.Tooltip.positioners.average.call(this, items, pointer);
+  if (!at || this.options.mode !== "index" || !this.chart.scales.x) return at;
+  return indexAxis(this.chart) === "y" ? { x: pointer.x, y: at.y } : { x: at.x, y: pointer.y };
+}
+
 function themeChartDefaults() {
   if (typeof Chart === "undefined") return;
   var d = Chart.defaults;
@@ -88,11 +111,22 @@ function themeChartDefaults() {
   tip.bodyColor = token("text");
   tip.footerColor = token("text-subtle");
   tip.boxPadding = 4;
+  tip.position = "pvHover";
+  tip.caretPadding = 8;
   d.interaction.mode = "index";
   d.interaction.intersect = false;
+  // One mark at a time where no axis groups them.
+  ["scatter", "bubble", "radar"].forEach(function (type) {
+    Chart.overrides[type].interaction = { mode: "nearest", axis: "xy", intersect: false };
+  });
+  ["pie", "doughnut", "polarArea"].forEach(function (type) {
+    Chart.overrides[type].interaction = { mode: "nearest", axis: "xy", intersect: true };
+  });
 }
 
 if (typeof Chart !== "undefined") {
+  Chart.Tooltip.positioners.pvHover = hoverPosition;
+  Chart.Interaction.modes.index = hoverByIndex(Chart.Interaction.modes.index);
   themeChartDefaults();
   Chart.register({ id: "pvTheme", beforeUpdate: paint });
   themeListeners.push(function () {

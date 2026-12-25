@@ -64,6 +64,7 @@ import { codeStreamDone, codeStreaming } from "./codeStreamScene.ts";
 import { question, questionMarkdown } from "./questionScene.ts";
 import { secret, secretPair } from "./secretScene.ts";
 import { sources } from "./sourcesScene.ts";
+import { tables } from "./tablesScene.ts";
 import { startTurnWork, turnWork, turnWorkLive } from "./turnWorkScene.ts";
 import { SHARED_SESSION_ID, shared, sharedDraft, sharedRecall } from "./sharedScene.ts";
 import {
@@ -246,6 +247,7 @@ const SCENES = {
   "turn-work": turnWork,
   "turn-work-live": turnWorkLive,
   sources,
+  tables,
   ...SHARED_CHECKOUT,
   ...Object.fromEntries(LOW_USAGE_SCENES.map((name) => [name, () => lowUsage(name)])),
 } as const;
@@ -292,6 +294,7 @@ const SCENE_NAMES = [
   "turn-work",
   "turn-work-live",
   "sources",
+  "tables",
   ...SHARED_CHECKOUT_SCENES,
   ...LOW_USAGE_SCENES,
   "new",
@@ -317,7 +320,8 @@ const SCENE_NAMES = [
 type Scene = (typeof SCENE_NAMES)[number];
 
 /** These open every Turn; the long one so scrolling crosses thousands of rows. */
-const OPEN_SCENES = /^(attachments|background|polaris|shared|sources|long|turn-work(-live)?)$/;
+const OPEN_SCENES =
+  /^(attachments|background|polaris|shared|sources|tables|long|turn-work(-live)?)$/;
 
 /** The Session context card's footer: "3.8M tokens · ~$4.12 · 91% read from cache". */
 const SESSION_BUCKET = {
