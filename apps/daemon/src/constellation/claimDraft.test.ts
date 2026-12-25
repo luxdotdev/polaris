@@ -349,7 +349,7 @@ test("an unavailable newest fx replay does not verify an earlier run of the same
   ).toEqual(["E-RECEIPT-UNKNOWN"]);
 });
 
-test("a newer unfinished fx run leaves the previous completed receipt available", async () => {
+test("a newer fx run with no recorded end isn't passed over for the completed one before it", async () => {
   const entries = await replayBlobs(
     [
       ...redirected.updates,
@@ -363,9 +363,20 @@ test("a newer unfinished fx run leaves the previous completed receipt available"
     redirected.blobs
   );
 
-  const item = await inStore((store) => readReceipt(store, redirected.command), entries, "fx");
+  const { byCommand, older } = await inStore(
+    Effect.fnUntraced(function* (store) {
+      return {
+        byCommand: yield* Effect.flip(lookupReceipt(store, { command: redirected.command })),
+        older: yield* lookupReceipt(store, { itemId: redirected.itemId }),
+      };
+    }),
+    entries,
+    "fx"
+  );
 
-  expect(item?.id).toBe(redirected.itemId);
+  expect(codes(byCommand)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  expect(byCommand.findings[0]?.message).toContain("may still be running");
+  expect(older.itemId).toBe(redirected.itemId);
 });
 
 test.each([
@@ -684,7 +695,7 @@ describe("a receipt names the command as the worker sent it", () => {
       [
         turn("t1", 0),
         ...(await recorded(claudeRun("pass", sent, "bun run lint"))),
-        ...(await recorded(claudeRun("fail", sent, "bun run lint", true))),
+        ...(await recorded(claudeRun("fail", sent, "bun run lint", { end: "failed" }))),
       ],
       "claude"
     );

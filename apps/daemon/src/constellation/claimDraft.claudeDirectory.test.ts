@@ -78,9 +78,9 @@ const receipt = (entries: ReadonlyArray<DomainEvent>, command: string) =>
     })
   );
 
-const ELSEWHERE = /^No finished command/;
+const ELSEWHERE = /^No command/;
 
-const UNKNOWN = /^The Harness didn't say which directory/;
+const UNKNOWN = /^Polaris can't tell which directory/;
 
 test("a check verifies where the shell was in the worktree as it started, and only there", async () => {
   const { answers, entries } = await run(fixture());
