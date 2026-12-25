@@ -181,6 +181,15 @@ const proposalRows = (v: Vulnerability): ReadonlyArray<string> => {
   ];
 };
 
+/** The Lead's agreement with the pre-existing label, its note framed (ADR 0129). */
+const agreementRows = (v: Vulnerability): ReadonlyArray<string> =>
+  v.labelAgreement == null
+    ? []
+    : [
+        `Pre-existing, agreed by the Lead of ${v.labelAgreement.lead.constellationId} (${runner(v.labelAgreement.lead)}): that Constellation's Loops leave it out of their count:`,
+        ...quotedBlock(v.labelAgreement.note),
+      ];
+
 /** One Vulnerability in full: every untrusted note is framed as a quoted, indented block (V-359). */
 export const detail = (v: Vulnerability): ReadonlyArray<string> => [
   oneLine(v),
@@ -198,6 +207,7 @@ export const detail = (v: Vulnerability): ReadonlyArray<string> => [
     ...(fix.note === null ? [] : quotedBlock(fix.note)),
   ]),
   ...optional("Fixed", v.fixedBy === null ? null : `confirmed by ${v.fixedBy}`),
+  ...agreementRows(v),
   ...statusRows(v),
   ...proposalRows(v),
   ...optional("Merged here", v.merged.length === 0 ? null : v.merged.join(", ")),

@@ -24,7 +24,7 @@ import { VulnerabilityCommand } from "./commands.ts";
 import { draft, v } from "./decider.testing.ts";
 import { fingerprintsOf } from "./fingerprint.ts";
 import type { Vulnerabilities } from "./service.ts";
-import { as, AT, fixtureSession, layerAt } from "./service.testing.ts";
+import { as, AT, fixtureSession, layerAt, start } from "./service.testing.ts";
 
 export const CODE =
   Array.from({ length: 16 }, (_, i) => `export const value${i + 1} = ${i};`).join("\n") + "\n";
@@ -49,6 +49,25 @@ export const found = (session: SessionId, path: string, line: number, known = fa
     })
   );
 };
+
+/** The other pair finds the same spots in the same Round: the label's second party (ENG-1806). */
+export const foundByOtherPair = Effect.fnUntraced(function* (
+  ...spots: ReadonlyArray<readonly [path: string, line: number]>
+) {
+  yield* start(ONE);
+
+  for (const [path, line] of spots) yield* found(ONE, path, line);
+});
+
+/** The Lead agrees that record `id` is pre-existing. */
+export const leadAgrees = (id: number) =>
+  as(
+    LEAD,
+    VulnerabilityCommand.AgreePreExisting({
+      vulnerabilityId: v(id),
+      note: "The cited code is older than this work.",
+    })
+  );
 
 const world = Layer.provideMerge(
   Layer.provide(loopChecksLayer, Layer.mock(ConstellationWorktrees)({})),

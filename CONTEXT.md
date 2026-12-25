@@ -418,7 +418,7 @@ A suspected or confirmed security flaw in a checkout’s code, recorded by an ag
 _Avoid_: Finding (that is a Risk Finding), issue, bug, vuln (in anything a user reads)
 
 **Pre-existing**:
-A label for a Vulnerability whose reported code was already present at the checkout’s review base. It does not count toward a Loop’s Open Vulnerabilities exit condition only if the Daemon can verify the attribution for that Loop.
+A label for a Vulnerability whose reported code was already present at the checkout’s review base. It does not count toward a Loop’s Open Vulnerabilities exit condition only if the Daemon can verify the attribution for that Loop and a second party agrees: another session, outside the recorder's chain, that found it in the same Round, or the Constellation's Lead. Until then it counts.
 
 **Open**, **Fixed**, **Dismissed**:
 A Vulnerability's status, mirroring GitHub's code scanning: Fixed only once a later Sweep, on a different Harness or Model from the fix's, no longer finds it; Dismissed only by the user or by a Constellation's Lead (a Lead's dismissal), with one of False positive, Won't fix, Used in tests or Mitigated; only the user reopens it. Two records of one flaw merge into one Vulnerability rather than taking a status.

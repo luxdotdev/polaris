@@ -98,7 +98,8 @@ module vulnerabilities_model {
   /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
   type Checkout = { path: int, generation: int }
   type ScopedRecord = { id: int, checkout: Checkout, review: int, side: int, round: int,
-                        open: bool, severity: int, preExisting: bool, labelVerified: bool, observationsVerified: bool }
+                        open: bool, severity: int, preExisting: bool, labelVerified: bool, observationsVerified: bool,
+                        agreed: bool }
 
   pure def heldBy(author: int, authorSide: int, written: int,
                   review: int, side: int, round: int, phase: str): bool =
@@ -154,6 +155,16 @@ module vulnerabilities_model {
   pure def verifiedLabel(r: ScopedRecord): bool =
     r.preExisting and r.labelVerified and r.observationsVerified
 
+  /** One find of a labelled record: whose chain of sessions made it, and in which Round (0: none). */
+  type LabelFind = { chain: int, round: int }
+
+  /** ENG-1806: a second party is another chain's find in a Round the recorder found it in, or the Lead. */
+  pure def secondParty(recorder: int, finds: Set[LabelFind], leadAgreed: bool): bool =
+    leadAgreed or finds.exists(own => and {
+      own.chain == recorder, own.round > 0,
+      finds.exists(other => other.chain != recorder and other.round == own.round),
+    })
+
   pure def afterFind(r: ScopedRecord, observationAtBase: bool, checked: bool): ScopedRecord =
     { ...r, preExisting: r.preExisting and (not(checked) or observationAtBase),
       observationsVerified: r.observationsVerified and checked and observationAtBase }
@@ -174,7 +185,7 @@ module vulnerabilities_model {
     origin.constellation == constellation and origin.loop == loop
 
   pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
-    r.open and r.severity >= threshold and not(verifiedLabel(r))
+    r.open and r.severity >= threshold and not(verifiedLabel(r) and r.agreed)
 
   pure def reportedAtExit(r: ScopedRecord): bool =
     r.open and (r.severity == 1 or verifiedLabel(r))
@@ -753,7 +764,8 @@ module vulnerabilities {
   pure val sibling = { path: 2, generation: 0 }
 
   pure val previous = { id: 1, checkout: initial, review: 1, side: 1, round: 1,
-                        open: true, severity: 2, preExisting: true, labelVerified: true, observationsVerified: true }
+                        open: true, severity: 2, preExisting: true, labelVerified: true, observationsVerified: true,
+                        agreed: true }
 
   run replacementAtTheSamePathDoesNotInheritAnOldBookTest = init.expect(and {
     visibleIn(previous, initial, 0, 0, 0, "settled"),
@@ -901,6 +913,24 @@ module vulnerabilities {
     blocksLoop(afterFind(afterFind(previous, false, true), true, true), 2),
     reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
     not(reportedAtExit({ ...previous, open: false })),
+  })
+
+  run aLabelCountsUntilASecondPartyAgreesTest = init.expect({
+    val own = { chain: 1, round: 1 }
+    pure def counts(finds: Set[LabelFind], lead: bool): bool =
+      blocksLoop({ ...previous, agreed: secondParty(1, finds, lead) }, 2)
+    and {
+      counts(Set(own), false),
+      counts(Set(own, { chain: 1, round: 2 }), false),
+      counts(Set(own, { chain: 2, round: 2 }), false),
+      counts(Set({ chain: 1, round: 0 }, { chain: 2, round: 0 }), false),
+      not(counts(Set(own, { chain: 2, round: 1 }), false)),
+      not(counts(Set(own), true)),
+      // An agreement never stands in for the Daemon's own check of the label.
+      blocksLoop({ ...previous, labelVerified: false }, 2),
+      // Agreed or not, an Open labelled record is reported.
+      reportedAtExit({ ...previous, agreed: false }),
+    }
   })
 
   run countUsesAcceptanceMembershipAcrossRoundsTest = init.expect({

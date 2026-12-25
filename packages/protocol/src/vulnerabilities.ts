@@ -24,6 +24,7 @@ import {
 import { addedNullable, ModelId, optionalNullable } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
 import {
+  LeadActor,
   LeadDismissal,
   SnapshotPart,
   VulnerabilityBookKey,
@@ -246,6 +247,16 @@ export class LeadDismissalRecord extends Schema.Class<LeadDismissalRecord>("Lead
   reopenedAt: Schema.NullOr(Timestamp),
 }) {}
 
+/**
+ * A Lead's agreement that a record is pre-existing (ADR 0129): that Constellation's Loops then
+ * leave it out of their count. The record stays Open.
+ */
+export class LabelAgreement extends Schema.Class<LabelAgreement>("LabelAgreement")({
+  lead: LeadActor,
+  note: Schema.String,
+  at: Timestamp,
+}) {}
+
 /** The Lead's stamp wins over the stand-in `by`; then the import's. */
 export const dismissedBy = (dismissal: Dismissal): DismissedBy => {
   if (dismissal.lead !== null) return DismissedBy.Lead({ lead: dismissal.lead });
@@ -277,6 +288,8 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   title: Schema.String,
   /** The recorded code was already present at the Worktree's base. Only true labels the record. */
   preExisting: Schema.optionalKey(Schema.Boolean),
+  /** The Lead's agreement with the label; null once a later find, merge or reopen voids it. */
+  labelAgreement: Schema.optionalKey(Schema.NullOr(LabelAgreement)),
   /** The highest Severity any credited Sweep gave it (`highestSeverity`). */
   severity: Severity,
   locations: Schema.Array(VulnerabilityLocation),
@@ -613,6 +626,8 @@ export const vulnerabilityEventFields = {
     suggestedFix: Schema.NullOr(Schema.String),
     fix: Schema.NullOr(VulnerabilityFix),
     links: Schema.Array(VulnerabilityLink),
+    /** Set when the Lead agreed the record is pre-existing (ADR 0129); an older reader drops it. */
+    labelAgreement: Schema.optionalKey(LabelAgreement),
   },
   VulnerabilityDismissalProposed: {
     ...onVulnerability,

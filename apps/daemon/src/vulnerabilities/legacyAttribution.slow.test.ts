@@ -18,7 +18,7 @@ import { attemptData } from "../constellation/data.ts";
 import { LoopChecks } from "../constellation/loop/check.ts";
 import { loopChecksLayer } from "../constellation/loop/host.ts";
 import { L, loopedReview } from "../constellation/sweeps/loop.testing.ts";
-import { TWO } from "../constellation/sweeps/testing.ts";
+import { ONE, TWO } from "../constellation/sweeps/testing.ts";
 import { ConstellationWorktrees } from "../constellation/worktrees.ts";
 import { AT, CID, LEAD, WS } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
@@ -205,9 +205,9 @@ test(
 
 const sample = location("samples.txt", 1);
 
-const recordSample = (known: Vulnerability["id"] | null) =>
+const recordSample = (known: Vulnerability["id"] | null, by = TWO) =>
   as(
-    TWO,
+    by,
     VulnerabilityCommand.Record({
       draft: {
         title: legacyRecord.title,
@@ -219,7 +219,7 @@ const recordSample = (known: Vulnerability["id"] | null) =>
         suggestedFix: null,
         cwe: null,
       },
-      fingerprints: [],
+      fingerprints: ["sample"],
       known,
     })
   );
@@ -233,12 +233,16 @@ test(
         Effect.gen(function* () {
           yield* commit([
             ...history,
-            events.SessionCreated.make({
-              session: fixtureSession(TWO, WS, "claude", null, { cwd: root, worktreeId: null }),
-            }),
+            ...[ONE, TWO].map((id) =>
+              events.SessionCreated.make({
+                session: fixtureSession(id, WS, "claude", null, { cwd: root, worktreeId: null }),
+              })
+            ),
           ]);
           yield* start(TWO);
           yield* recordSample(null);
+          yield* start(ONE);
+          yield* recordSample(null, ONE);
         })
       );
 
@@ -258,7 +262,10 @@ test(
         {
           label: true,
           locations: [sample],
-          reading: { count: 0, remaining: [{ id: legacyRecord.id, preExisting: true }] },
+          reading: {
+            count: 0,
+            remaining: [{ id: legacyRecord.id, preExisting: true, agreedBy: "session" }],
+          },
         },
         { label: true, locations: [sample], reading: { count: 1, remaining: [] } },
         { label: true, locations: [sample], reading: { count: 1, remaining: [] } },

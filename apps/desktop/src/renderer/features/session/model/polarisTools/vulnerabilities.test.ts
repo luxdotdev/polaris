@@ -350,6 +350,33 @@ describe("Vulnerability tool rows", () => {
     expect(listWell(view).lines.map((l) => l.id)).toEqual(["V-9"]);
   });
 
+  test("a Lead's agreement reads as one, never as a dismissal (ENG-1806)", () => {
+    const input = { id: "V-9", agreePreExisting: true, note: "Unchanged since 2f1c9e0" };
+    const agreed = View.Updated.make({ vulnerability: { ...V9, preExisting: true } });
+    const view = call("vulnerability_dismiss", input, "V-9: you agreed.", agreed);
+
+    expect(line(view)).toBe("Agreed on V-9 Medium pre-existing");
+    expect(view.caption).toBe("stays open; loops leave it out");
+    expect(listWell(view).prose).toMatchObject([
+      { label: "Note", text: "Unchanged since 2f1c9e0" },
+    ]);
+    expect(listWell(view).lines.map((l) => l.id)).toEqual(["V-9"]);
+
+    const refused = call(
+      "vulnerability_dismiss",
+      input,
+      "E-NOT-PRE-EXISTING",
+      View.Refused.make({
+        findings: [
+          { code: "E-NOT-PRE-EXISTING", message: "V-9 isn't labelled", fix: "Leave it Open." },
+        ],
+      }),
+      "failed"
+    );
+
+    expect(refused.verb).toBe("Didn't agree on");
+  });
+
   test("a retried dismissal the user has reopened says so", () => {
     const view = call(
       "vulnerability_dismiss",

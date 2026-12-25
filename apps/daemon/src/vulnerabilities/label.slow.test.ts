@@ -19,6 +19,7 @@ import {
   commit,
   count,
   found,
+  foundByOtherPair,
   location,
   placed,
   registered,
@@ -207,6 +208,7 @@ test(
           yield* start(TWO);
           yield* found(TWO, "values.ts", 5);
           const result = yield* found(TWO, "alternate.ts", 1);
+          yield* foundByOtherPair(["values.ts", 5]);
 
           expect({
             oldSourceLabelled: result.vulnerabilities.get(v(1))?.preExisting === true,
@@ -237,6 +239,7 @@ const expectReachCount = async (
       yield* start(TWO);
       yield* found(TWO, first, 1);
       const result = yield* found(TWO, affected, 1);
+      yield* foundByOtherPair([first, 1], [affected, 1]);
 
       expect({
         firstLabel: result.vulnerabilities.get(v(1))?.preExisting === true,
@@ -690,6 +693,7 @@ test(
           yield* start(TWO);
           yield* found(TWO, "values.ts", 5);
           const after = yield* found(TWO, "consumer.ts", 1);
+          yield* foundByOtherPair(["values.ts", 5]);
 
           expect([...after.vulnerabilities].map(([id, v]) => [id, v.preExisting === true])).toEqual(
             [
@@ -699,7 +703,7 @@ test(
           );
           expect(yield* count).toMatchObject({
             count: 1,
-            remaining: [{ id: v(1), severity: "high", preExisting: true }],
+            remaining: [{ id: v(1), severity: "high", preExisting: true, agreedBy: "session" }],
           });
 
           yield* Effect.sync(() =>
@@ -732,6 +736,38 @@ test(
 
       expect(classify?.(flagged)).not.toBe(true);
       expect(classify?.(other)).toBe(true);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "ENG-1806: a labelled record counts until another session finds it in the same Round",
+  () =>
+    repo(async (root, outside, base) => {
+      write(root, "banner.ts", "export const title = 'Example';\n");
+      const head = await commitAll(root, "Add an unrelated banner");
+      const { events, firstDispatch } = loopedReview(2, { head });
+
+      await run(
+        Effect.gen(function* () {
+          yield* registered(root, outside, root);
+          yield* commit(placed(events.slice(0, firstDispatch), root, head, base));
+          yield* start(TWO);
+          const alone = yield* found(TWO, "values.ts", 5);
+
+          expect(alone.vulnerabilities.get(v(1))?.preExisting).toBe(true);
+          expect(yield* count).toMatchObject({
+            count: 1,
+            remaining: [{ id: v(1), preExisting: true, agreedBy: null }],
+          });
+
+          yield* foundByOtherPair(["values.ts", 5]);
+          expect(yield* count).toMatchObject({
+            count: 0,
+            remaining: [{ id: v(1), preExisting: true, agreedBy: "session" }],
+          });
+        })
+      );
     }),
   HEAVY_GIT_MS
 );

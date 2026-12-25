@@ -41,7 +41,8 @@ export type VulnerabilityCaller = Data.TaggedEnum<{
   };
   /**
    * A Constellation's Lead (ADR 0146): the seats the commit bound the calling session to
-   * (`leadOf`), never input. It dismisses its own Constellations' records, nothing else.
+   * (`leadOf`), never input. It dismisses its own Constellations' records or agrees with
+   * their pre-existing labels, nothing else.
    */
   Lead: { readonly seats: ReadonlyArray<LeadSeat> };
   /** The Daemon's own modules (the Reviewer linking a Risk Finding). */
@@ -76,6 +77,8 @@ export type VulnerabilityCommand = Data.TaggedEnum<{
     readonly reason: DismissalReason;
     readonly note: string | null;
   };
+  /** A Lead agrees the record is pre-existing (ADR 0129): it stays Open and leaves its count. */
+  AgreePreExisting: { readonly vulnerabilityId: VulnerabilityId; readonly note: string };
   Reopen: { readonly vulnerabilityId: VulnerabilityId };
   /** `from` is the same flaw as `into`. */
   Merge: { readonly from: VulnerabilityId; readonly into: VulnerabilityId };
@@ -90,3 +93,13 @@ export type VulnerabilityCommand = Data.TaggedEnum<{
 }>;
 
 export const VulnerabilityCommand = Data.taggedEnum<VulnerabilityCommand>();
+
+export type LeadCommand = Extract<
+  VulnerabilityCommand,
+  { readonly _tag: "Dismiss" | "AgreePreExisting" }
+>;
+
+/** The commands a Lead gives in its own name, decided across the Workspace's books (ADR 0146). */
+export const isLeadCommand = (command: VulnerabilityCommand): command is LeadCommand =>
+  VulnerabilityCommand.$is("Dismiss")(command) ||
+  VulnerabilityCommand.$is("AgreePreExisting")(command);
