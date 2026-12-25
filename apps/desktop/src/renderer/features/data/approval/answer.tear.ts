@@ -163,6 +163,8 @@ type Reply =
       readonly approved: boolean;
       readonly sent: boolean;
       readonly remember: boolean | null;
+      /** The Host withdraws on revoke. */
+      readonly withdraws: boolean;
     }
   | {
       readonly kind: "replied";
@@ -285,7 +287,11 @@ const answer = (app: App, a: Extract<Act, { op: "answer" }>): Reply => {
   app.decided.push(
     a.path === "inbox" && a.answer === "approved"
       ? approve(target)
-      : decide(target, decisionOf(a.answer), a.path === "auto")
+      : decide(
+          target,
+          decisionOf(a.answer),
+          a.path === "auto" ? { revokeWins: app.withdraws } : null
+        )
   );
   const call = app.calls.length > before ? app.calls.at(-1) : undefined;
 
@@ -296,6 +302,7 @@ const answer = (app: App, a: Extract<Act, { op: "answer" }>): Reply => {
     approved: a.answer === "approved",
     sent: call !== undefined,
     remember: call?.remember ?? null,
+    withdraws: app.withdraws,
   };
 };
 
@@ -418,7 +425,7 @@ const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
       decide(
         { hostKey: HOST, sessionId: REQUESTS[name].sessionId, request: REQUESTS[name] },
         decisionOf("approved"),
-        true
+        { revokeWins: app.withdraws }
       )
     );
 
@@ -648,7 +655,10 @@ const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) =>
   const prev = state.records[r.name];
 
   if (prev.resolved) return;
-  expect(r.sent, `sent-iff-the-machine-allows:${r.name}:${r.path}`).toEqual(may(prev, r.path));
+  // An answer for the user is never sent to a Host where a revoke may lose (V-394).
+  expect(r.sent, `sent-iff-the-machine-allows:${r.name}:${r.path}`).toEqual(
+    may(prev, r.path) && (r.path !== "auto" || r.withdraws)
+  );
 
   if (r.path === "auto" && r.sent)
     expect(r.remember, `an-answer-for-the-user-leaves-no-rule:${r.name}`).toEqual(false);

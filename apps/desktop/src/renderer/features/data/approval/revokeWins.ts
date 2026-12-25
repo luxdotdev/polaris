@@ -1,6 +1,6 @@
 /**
  * Whether a revoke beats an answer sent for the user (V-380). Without REVOKE_WITHDRAWS a Host may
- * still take one sent as the user revokes, so there nothing answers for them: not the settler, not a card.
+ * still take one sent as the user revokes, so there nothing answers for them: `decide` refuses it from any path.
  */
 import type { HostView } from "../../../../shared/api.ts";
 import { useApp } from "../../../shell/hooks.ts";
