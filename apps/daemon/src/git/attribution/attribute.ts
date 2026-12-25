@@ -163,7 +163,12 @@ const thatWrote = (
       owner === viewer ||
       away.has(record.session.id) ||
       turn.endedAt === null ||
-      (items.get(turn.id)?.some((log) => log.items.some((item) => mayWrite(item, window))) ?? true)
+      (items.get(turn.id)?.some(
+        // A Subagent that outlived the Turn may be writing with nothing recorded yet.
+        ({ during, items: did }) =>
+          during.to === Infinity || did.some((item) => mayWrite(item, window))
+      ) ??
+        true)
   );
 
 /** The sessions whose Turns' checkpoints are of another repository: only their items count here. */

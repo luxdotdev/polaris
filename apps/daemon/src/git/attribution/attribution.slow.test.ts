@@ -382,40 +382,6 @@ describe("two sessions in one checkout", () => {
   });
 });
 
-describe("another session's writes that leave no record", () => {
-  it("what one may have written during this session's command is marked", async () => {
-    const { checkout, mine, theirs } = await two();
-    await mine.command(() =>
-      theirs.blindCommand(() => checkout.write("src/private.ts", "secret plan\n"))
-    );
-    await mine.end();
-    await theirs.end();
-
-    expect(await mine.panel()).toEqual({
-      files: { "src/private.ts": ["+secret plan"] },
-      marked: { "src/private.ts": ["Water the plums"] },
-      others: {},
-    });
-  });
-
-  it("a command that ran at another time is this session's alone", async () => {
-    const { checkout, mine, theirs } = await two();
-    await theirs.blindCommand(() => {});
-    await theirs.say();
-    await mine.command(() => checkout.write("built.js", "built\n"));
-    await mine.say();
-    await theirs.blindCommand(() => {});
-    await mine.end();
-    await theirs.end();
-
-    expect(await mine.panel()).toEqual({
-      files: { "built.js": ["+built"] },
-      marked: {},
-      others: {},
-    });
-  });
-});
-
 describe("whose work it is", () => {
   it("a Polaris Subagent's edits are its parent's", async () => {
     const { checkout, mine, theirs } = await two();

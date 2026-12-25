@@ -158,6 +158,10 @@ const divide = (edits: ReadonlyArray<PlacedEdit>, weighed: Weighed): Verdict => 
 
 const meet = (a: Window, b: Window) => a.from < b.to && a.to > b.from;
 
+/** When a writer may have written with no record of where, or none yet: its command still runs. */
+const unknownIn = ({ unseen, unsettledFrom }: Writer): ReadonlyArray<Window> =>
+  unsettledFrom === Infinity ? unseen : [...unseen, { from: unsettledFrom, to: Infinity }];
+
 /**
  * Who may have written, unrecorded, what only this session's commands saw change (V-516). A file
  * tool or a lone Turn of its own says it did write there.
@@ -167,8 +171,10 @@ const unseenDuring = (
   mine: ReadonlyArray<Claim>
 ): ReadonlyArray<SessionId> =>
   mine.every(isCommand)
-    ? [...others].flatMap(([id, { unseen }]) =>
-        unseen.some((span) => mine.some(({ at }) => at === undefined || meet(span, at))) ? [id] : []
+    ? [...others].flatMap(([id, writer]) =>
+        unknownIn(writer).some((span) => mine.some(({ at }) => at === undefined || meet(span, at)))
+          ? [id]
+          : []
       )
     : [];
 
@@ -184,7 +190,8 @@ const verdictOf = (
       ? Verdict.Unexplained()
       : Verdict.Others({ by: weighed.named });
 
-  const by = [...new Set([...weighed.theirs.keys(), ...unseenDuring(evidence, weighed.mine)])];
+  const unseen = unseenDuring(evidence, weighed.mine);
+  const by = [...new Set([...weighed.theirs.keys(), ...unseen])];
   const shared = Verdict.Shared({ by });
 
   if (weighed.theirs.size === 0) return by.length === 0 ? Verdict.Own() : shared;
@@ -193,8 +200,8 @@ const verdictOf = (
   if (diff === null || diff.length === 0) return shared;
   const divided = divide(diff, weighed);
 
-  // What a command saw proves nothing while someone else may have written unrecorded.
-  return by.length > weighed.theirs.size && !Verdict.$is("Others")(divided) ? shared : divided;
+  // What a command saw proves nothing while another, named here or not, may have written unrecorded.
+  return unseen.length > 0 && !Verdict.$is("Others")(divided) ? shared : divided;
 };
 
 /** Every changed path's verdict; `diffs` holds the contested ones' edits (null: unreadable). */

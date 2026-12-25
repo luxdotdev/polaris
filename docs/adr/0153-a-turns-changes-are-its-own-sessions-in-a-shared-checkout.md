@@ -52,7 +52,9 @@ effect say that a session may have written, not where. The evidence keeps when (
 no item records its end, so one counts as running until its agent speaks again, or its Turn ends,
 and what may outlive its call counts from then on. A file that only this session's commands saw change
 while another may have been writing unrecorded is marked with that session's title, so Accept
-refuses it (V-516). What this session's file tool or lone Turn wrote stays its own.
+refuses it (V-516). An item is stored when it ends, so another's open Turn, or its Subagent still at
+work, counts from its start until it ends; the mark goes once what it did is recorded elsewhere.
+What this session's file tool or lone Turn wrote stays its own.
 
 **Belonging.** A Polaris Subagent's and a Harness Subagent's edits belong to their session. The
 Reviewer's and walkthrough's sessions, and sessions in another Worktree, are left out.
@@ -125,7 +127,9 @@ answer names the pair, so Review expands context from the trees it diffed.
   Summary's key names the part it covered, so the Review then starts a new one.
 - Origins still credits a Turn with every line its checkpoints added.
 - For the owner, a file another session wrote without a record is credited to this session, unmarked,
-  when this session's file tool also edited it, or when the write was a file tool's not yet recorded.
+  when this session's file tool also edited it.
+- While another session's Turn is open, every file that only this session's commands saw change
+  since that Turn began is marked, though the other may only be reading. Accept takes them once it ends.
 - For the owner, a session that started outside the checkout isn't looked for: every session of the
   Host would have its Turns searched on each diff. What it wrote shows as this session's.
 - A session at work elsewhere that reaches the checkout only by a relative path, a symlink other than
