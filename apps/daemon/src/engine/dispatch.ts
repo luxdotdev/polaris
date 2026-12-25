@@ -51,7 +51,7 @@ import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
-import { withSessionInput } from "./sessionBoundary.ts";
+import { mirroredGraphs, TURN_COMMANDS, withSessionInput } from "./sessionBoundary.ts";
 import { subagentDecisionRefusal } from "./approvals/subagents.ts";
 import { loadPairConfinement, pairConfinementRefusal } from "./pairConfinement.ts";
 import { admitSessionControl } from "../sharedMemory/crossSession.ts";
@@ -129,16 +129,6 @@ const NONE_BARRED: BarredAtCommit = () => Effect.succeed([]);
 /** What is at `path`; the probe is loaded on first use. */
 const probed = (path: string) =>
   Effect.promise(async () => (await import("./pathProbe.ts")).probePath(path));
-
-/** Commands that start a Turn: they wait at the session's boundary and need worker admission. */
-const TURN_COMMANDS = [
-  "SendTurn",
-  "Continue",
-  "Retry",
-  "SendFeedback",
-  "RunShellCommand",
-  "CompactSession",
-] as const;
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
 
@@ -578,7 +568,11 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const held = yield* teammateAtCommit(book, model, command, prepared);
 
-            return yield* decideCommand(model, assigned, { ...held, barred: yield* barred(model) });
+            return yield* decideCommand(model, assigned, {
+              ...held,
+              barred: yield* barred(model),
+              mirrors: target === null ? [] : yield* mirroredGraphs(store, target),
+            });
           }).pipe(Effect.map((events) => [...events, ...(input.also?.(model, events) ?? [])])),
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));

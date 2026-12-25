@@ -14,6 +14,11 @@
         "from": "apps/daemon/src/secrets/sessionFiles.ts",
         "to": "apps/daemon/src/secrets/sessionRedaction.ts",
         "why": "Redaction runs synchronously on each delta; it is loaded when the first Secret Request value goes live."
+      },
+      {
+        "from": "apps/daemon/src/engine/sessionBoundary.ts",
+        "to": "apps/daemon/src/engine/pausedInput.ts",
+        "why": "Each input decision reads it synchronously; it is loaded only once this Host has or mirrors a Constellation, whose services are loaded by then."
       }
     ]
   }

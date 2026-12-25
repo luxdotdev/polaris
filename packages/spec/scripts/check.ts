@@ -510,6 +510,7 @@ run("Queued Turns safety", [
   "witnessDropped",
   "witnessFull",
   "witnessBarred",
+  "witnessHeld",
   "witnessPaused",
   "witnessResumed",
 ]);
@@ -522,6 +523,7 @@ for (const mutant of [
   "interrupt",
   "feedback",
   "review_edit",
+  "pause",
 ]) {
   const main = `turn_queue_${mutant}_mutant`;
   run(`Queued Turns ${mutant} regression witness`, ["test", "turn-queue.qnt", `--main=${main}`]);

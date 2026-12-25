@@ -1,9 +1,15 @@
-import { DomainEvent, type SessionId, type Turn, TurnTrigger } from "@polaris/protocol";
+import { Actor, DomainEvent, type SessionId, type Turn, TurnTrigger } from "@polaris/protocol";
 import { Clock, Effect, Predicate, type Scope, Stream } from "effect";
 import { newTurn, startedTurn } from "../../constellation/delivery/turns.ts";
+import {
+  mirroredGraphs,
+  nextMirrorChange,
+  pausedInputRefusal,
+} from "../../engine/sessionBoundary.ts";
 import { decideSession } from "../../engine/session.ts";
 import { takesTurn } from "../../engine/session.turns.ts";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
+import { graphEvent } from "../../store/constellation.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel, SessionRecord } from "../../store/model.ts";
 import { queueOf } from "../../store/queuedTurns.ts";
@@ -72,9 +78,11 @@ const renderBatch = (model: ReadModel, parentId: SessionId, { turns, items }: Ca
 const commitBatch = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   parentId: SessionId,
-  snapshot: Capture
+  snapshot: Capture,
+  onHeld: Effect.Effect<void>
 ) {
   const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+  let held = false;
 
   const commit = yield* store.commit({
     commandId: null,
@@ -86,6 +94,13 @@ const commitBatch = Effect.fnUntraced(function* (
         const [first, ...rest] = renderBatch(model, parentId, snapshot);
 
         if (first === undefined) return [];
+        const actor = Actor.cases.AgentSession.make({ sessionId: first.turn.sessionId });
+
+        // An agent's report is not the owner's input: it stays pending until the pause ends.
+        const mirrors = yield* mirroredGraphs(store, parentId);
+        held = pausedInputRefusal(model, parentId, { actor }, mirrors) !== null;
+
+        if (held) return [];
 
         const reference = ({ name, turn }: Report) => ({
           name,
@@ -113,6 +128,8 @@ const commitBatch = Effect.fnUntraced(function* (
       }),
   });
 
+  if (held) yield* onHeld;
+
   return Predicate.isTagged(commit, "Committed")
     ? startedTurn(commit.envelopes.map(({ event }) => event))
     : undefined;
@@ -130,8 +147,23 @@ export const followSubagentReports = (
 ) => {
   const running = new Map<SessionId, Wake>();
   const waiting = new Set<SessionId>();
+  const mirrored = new Set<SessionId>();
 
-  const notify = Effect.fnUntraced(function* (sessionId: SessionId) {
+  /** Retries a pending report once the owner Host's mirror changes, as a Resume there does. */
+  const followMirror = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    changed: Effect.Effect<void>
+  ) {
+    if (mirrored.has(sessionId)) return;
+    mirrored.add(sessionId);
+    yield* changed.pipe(
+      Effect.ensuring(Effect.sync(() => mirrored.delete(sessionId))),
+      Effect.andThen(Effect.suspend(() => refresh(sessionId))),
+      Effect.forkIn(scope)
+    );
+  });
+
+  const notify = Effect.fnUntraced(function* (sessionId: SessionId): Effect.fn.Return<void> {
     const active = running.get(sessionId);
 
     if (active !== undefined) {
@@ -156,10 +188,12 @@ export const followSubagentReports = (
         if (!snapshot.pending) waiting.delete(sessionId);
 
         if (snapshot.turns.length === 0) continue;
+        const changed = yield* nextMirrorChange(store, sessionId);
+        const onHeld = changed === null ? Effect.void : followMirror(sessionId, changed);
         yield* withWorkerAdmission(
           store,
           sessionId,
-          Effect.flatMap(commitBatch(store, sessionId, snapshot), (turn) =>
+          Effect.flatMap(commitBatch(store, sessionId, snapshot, onHeld), (turn) =>
             turn === undefined ? Effect.void : runTurn(turn)
           )
         );
@@ -190,7 +224,8 @@ export const followSubagentReports = (
           Predicate.isTagged(item, "Event") &&
           (DomainEvent.guards.TurnEnded(item.envelope.event) ||
             DomainEvent.guards.SessionStateChanged(item.envelope.event) ||
-            DomainEvent.guards.QueuedTurnCancelled(item.envelope.event)),
+            DomainEvent.guards.QueuedTurnCancelled(item.envelope.event) ||
+            graphEvent(item.envelope.event) !== null),
       });
 
       yield* Effect.forEach(yield* store.subagentReports.parents, schedule, { discard: true });
@@ -203,7 +238,8 @@ export const followSubagentReports = (
                 SessionStateChanged: ({ sessionId }) => refresh(sessionId),
                 QueuedTurnCancelled: ({ sessionId }) => refresh(sessionId),
               },
-              () => Effect.void
+              // A Constellation that resumed or settled an Attempt may take its workers' reports.
+              () => Effect.forEach([...waiting], refresh, { discard: true })
             )
           : Effect.void
       );

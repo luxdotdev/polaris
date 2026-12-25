@@ -1,6 +1,6 @@
 # Polaris Subagent reports
 
-ADR 0143. The Daemon queues a report when a linked Subagent's Turn ends. The parent's next eligible boundary starts a new `SubagentsReported` Turn through the Session machine; it cannot steer a live Harness. The oldest prefix takes up to 32 reports and 32,000 characters per Turn (ADR 0131). It does not bypass a user Turn already queued or wake a parent held after a restart. Archive retires the parent's pending results.
+ADR 0143. The Daemon queues a report when a linked Subagent's Turn ends. The parent's next eligible boundary starts a new `SubagentsReported` Turn through the Session machine; it cannot steer a live Harness. The oldest prefix takes up to 32 reports and 32,000 characters per Turn (ADR 0131). It does not bypass a user Turn already queued or wake a parent held after a restart. Archive retires the parent's pending results. A parent working for a paused Constellation takes no report until it resumes (`../../engine/pausedInput.ts`); the observer tries again on the graph's events and on a mirror change.
 
 `store/subagentReports.ts` projects the queue from child Turn ends. The background report Turn's trigger reserves its batch at journal time. If Continue finds no durable Harness output for that Turn, it sends the saved report prompt on the same Turn; otherwise it continues normally.
 
