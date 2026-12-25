@@ -10,11 +10,14 @@ export interface TurnsUpTo {
   readonly upTo: number;
 }
 
+/** `text` as it reads inside an item's JSON, its quotes and backslashes escaped. */
+export const inJson = (text: string): string => JSON.stringify(text.normalize("NFC")).slice(1, -1);
+
 /** GLOB text matching `text` in an item's JSON; an accent, composed or not, matches anything. */
 const literal = (text: string, foldCase: boolean): string => {
-  const written = JSON.stringify(text.normalize("NFC")).slice(1, -1);
-
-  const glob = written.replaceAll(/[*?[]/g, "[$&]").replaceAll(/[^\p{ASCII}]+/gu, "*");
+  const glob = inJson(text)
+    .replaceAll(/[*?[]/g, "[$&]")
+    .replaceAll(/[^\p{ASCII}]+/gu, "*");
 
   // Only ASCII letters are left, which SQLite's `lower` folds the same.
   return foldCase ? glob.toLowerCase() : glob;

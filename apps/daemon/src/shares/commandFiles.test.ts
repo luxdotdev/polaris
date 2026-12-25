@@ -405,3 +405,51 @@ test("a session started in another folder whose earlier Subagent writes here sti
 
   expect(seen).toEqual({ first: [], live: [], page: [] });
 });
+
+test("a session started in another folder, known here, whose Turn ended with a Subagent at work still counts", async () => {
+  const before = turn(THEIRS, 0, -5, -2);
+  const away = turn(THEIRS, 1, 1, 3);
+
+  const seen = await run(
+    Effect.andThen(
+      commit(
+        DomainEvent.cases.SessionCreated.make({ session: session(MINE) }),
+        started(turn(MINE, 0, 0, null)),
+        ran(earlier, "earlier"),
+        DomainEvent.cases.SessionCreated.make({ session: session(THEIRS, "codex", "/elsewhere") }),
+        started(turn(THEIRS, 0, -5, null)),
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: THEIRS,
+          turnId: before.id,
+          subagentId: null,
+          item: TurnItem.cases.FileChange.make({
+            id: "wrote",
+            startedAt: at(-4),
+            changes: [{ path: "/tmp/plan.md", kind: "add" }],
+            status: "completed",
+          }),
+        }),
+        ended(before),
+        started(turn(THEIRS, 1, 1, null)),
+        DomainEvent.cases.SubagentStarted.make({
+          subagent: new Subagent({
+            id: SubagentId.make("their-helper"),
+            sessionId: THEIRS,
+            turnId: away.id,
+            parentItemId: null,
+            title: "Helper",
+            agent: null,
+            model: null,
+            status: "working",
+            startedAt: at(2),
+            endedAt: null,
+          }),
+        }),
+        ended(away)
+      ),
+      () => read(teammate(), ran(earlier, "live"))
+    )
+  );
+
+  expect(seen).toEqual({ first: [], live: [], page: [] });
+});

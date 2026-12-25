@@ -8,7 +8,7 @@ import {
   type TransferStorage,
 } from "../transfers/storage.ts";
 
-type Storage = Pick<TransferStorage["Service"], "get" | "placements" | "put">;
+type Storage = Pick<TransferStorage["Service"], "get" | "placementsAfter" | "put">;
 
 type Mark = CleaningMark | "removed" | null;
 
@@ -22,49 +22,54 @@ export interface PlacementMarks {
   /**
    * Records how far a cleanup got with `worktrees`, for a Daemon that restarts before it ends
    * (`resume.ts`): waiting for its look, being removed, neither (null), or removed for good.
+   * Answers how many open placements of Polaris's own worktrees now carry the mark.
    */
   readonly mark: (
     worktrees: ReadonlyArray<string>,
     mark: Mark
-  ) => Effect.Effect<void, ConstellationTransferError>;
+  ) => Effect.Effect<number, ConstellationTransferError>;
   /** `mark` where a failure only costs the next cleanup or restart another look. */
   readonly tryMark: (worktrees: ReadonlyArray<string>, mark: Mark) => Effect.Effect<void>;
 }
 
-/** The first mark looks every open placement's path up; later ones read only their own (V-7). */
+/**
+ * Every mark covers the placements there are when it is written: it first indexes those made since
+ * the last one. A path is looked up once, and later marks read only their own placements (V-7).
+ */
 export const placementMarks = (storage: Storage): PlacementMarks => {
   const canonical = pathCanonicalizer();
-  let keysAt: ReadonlyMap<string, ReadonlyArray<string>> | undefined;
+  const keysAt = new Map<string, Set<string>>();
+  let indexed = 0;
 
-  const index = Effect.gen(function* () {
-    const keys = new Map<string, Array<string>>();
+  const indexNew = Effect.gen(function* () {
     let looked = 0;
 
-    for (const placement of yield* storage.placements) {
-      if (placement.removed) continue;
+    for (const { row, placement } of yield* storage.placementsAfter(indexed)) {
+      if (!placement.removed) {
+        if (++looked % SLICE === 0) yield* Effect.yieldNow;
+        const path = canonical(placement.prepared.worktree);
+        const keys = keysAt.get(path) ?? new Set();
+        keysAt.set(path, keys.add(decodeRequest(placement.request).key));
+      }
 
-      if (++looked % SLICE === 0) yield* Effect.yieldNow;
-      const path = canonical(placement.prepared.worktree);
-      const { key } = decodeRequest(placement.request);
-      const same = keys.get(path);
-
-      if (same === undefined) keys.set(path, [key]);
-      else same.push(key);
+      // Never back: another fiber may have indexed further meanwhile.
+      indexed = Math.max(indexed, row);
     }
-
-    return keys;
   });
 
+  /** Whether the placement is open and Polaris's own, and so carries `mark` now. */
   const markOne = Effect.fnUntraced(function* (key: string, mark: Mark) {
     const stored = yield* storage.get("placements", key);
 
-    if (stored === null) return;
+    if (stored === null) return false;
     const { cleaning, ...placement } = decodePlacement(stored);
 
-    if (placement.removed) return;
+    if (placement.removed) return false;
+    const { managed } = placement.prepared;
 
     // Another cleanup that is already removing it says more than this one's wait.
-    if (cleaning === (mark ?? undefined) || (mark === "pending" && cleaning === "removing")) return;
+    if (cleaning === (mark ?? undefined) || (mark === "pending" && cleaning === "removing"))
+      return managed;
 
     yield* storage.put(
       "placements",
@@ -75,19 +80,25 @@ export const placementMarks = (storage: Storage): PlacementMarks => {
           : { ...placement, ...(mark !== null && { cleaning: mark }) }
       )
     );
+
+    return managed;
   });
 
   const mark = Effect.fnUntraced(function* (worktrees: ReadonlyArray<string>, to: Mark) {
-    keysAt ??= yield* index;
+    yield* indexNew;
+    let marked = 0;
 
     for (const path of new Set(worktrees.map(canonical)))
-      for (const key of keysAt.get(path) ?? []) yield* markOne(key, to);
+      for (const key of keysAt.get(path) ?? []) if (yield* markOne(key, to)) marked++;
+
+    return marked;
   });
 
   return {
     mark,
     tryMark: (worktrees, to) =>
       mark(worktrees, to).pipe(
+        Effect.asVoid,
         Effect.catchTag("ConstellationTransferError", (error) =>
           Effect.logWarning(
             `Could not record the cleanup of ${worktrees.join(", ")} (${to ?? "settled"}): ${error.message}`

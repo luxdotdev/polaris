@@ -7,6 +7,7 @@ import { Effect, Struct } from "effect";
 import type { EventStore } from "../../store/EventStore.ts";
 import {
   type Away,
+  cutShort,
   mayRunOn,
   outlastsItsTask,
   type PathOf,
@@ -37,6 +38,8 @@ export interface Left {
   readonly did: ReadonlyArray<TurnItem>;
   readonly subagents: ReadonlyArray<Worklog>;
   readonly commands: ReadonlyArray<Running>;
+  /** When the last agent of it that was cut short ended; -Infinity when none was. */
+  readonly cutAt: number;
 }
 
 /** What was read of ended Turns, while neither their session nor their items have changed. */
@@ -166,10 +169,15 @@ const leftIn = (
     return to > from ? [{ item: bare(item), during: { from: started, to } }] : [];
   });
 
-  if (subagents.length + did.length === 0) return null;
+  const cutAt = Math.max(
+    cutShort(turn) ? from : -Infinity,
+    ...agents.flatMap(({ cut, during }) => (cut === true ? [during.to] : []))
+  );
+
+  if (subagents.length + did.length === 0 && cutAt === -Infinity) return null;
   const to = Math.max(from, ...[...subagents, ...commands].map(({ during }) => during.to));
 
-  return { record, turn, during: { from, to }, did, subagents, commands };
+  return { record, turn, during: { from, to }, did, subagents, commands, cutAt };
 };
 
 const kept = new ReadTurns<Left | null>();
@@ -204,6 +212,7 @@ export const leftBy = Effect.fnUntraced(function* (
       (agents.get(turn.id) ?? []).map((detail) => ({
         items: detail.items,
         during: windowOf(detail.subagent, detail.subagent),
+        cut: cutShort(detail.subagent),
       }))
     );
 

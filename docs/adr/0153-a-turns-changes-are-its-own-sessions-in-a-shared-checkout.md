@@ -97,13 +97,18 @@ for them the Daemon decides more strictly than for the owner, on every request m
   Harness reports that task's end, or for good when it never does. The session's last three earlier
   Turns are read for them, every one of the window's, and any whose Subagent still works. A Turn of
   the shared session that such work overlaps didn't run alone.
+- An agent that ended without completing, a Turn or a Harness Subagent that was interrupted or failed,
+  or whose end was never recorded before its Workspace was removed, may have written what no item
+  says (`cutShort`). It counts as writing unrecorded from its start, so in a run of Turns it overlaps,
+  only what this session's evidence accounts for stays; a run that began after it ended is whole.
 - A session whose Workspace was removed since still counts, read back from the event log, which
   [ADR 0086](0086-removal-purges-projections-the-log-keeps-the-events.md) keeps (`removed.ts`). It
   only decides what is left out; nothing of it is shown.
 - Once a session that started elsewhere has written here, in a Turn of the window or one of its
   last three earlier ones, it is weighed as one that started here, even when none of
   the paths it wrote is among the changes: one may have been moved or removed, and while its Turn
-  is open, or its Subagent at work, its next write may not be recorded yet. One that wrote nothing
+  is open, or what a Turn left is at work, whether that Turn ended before the window or in it, its
+  next write may not be recorded yet. A command it left running counts then without naming the checkout. One that wrote nothing
   here changes nothing.
 - What was left out is only counted (`otherChanges.more`). No path, title, line or tree of it is sent.
 - The files a shell command saw change (ADR 0117) are recorded whoever wrote them, so a Teammate's

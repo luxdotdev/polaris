@@ -43,7 +43,7 @@ export const earlierTurns = ({ turns }: SessionTurns, window: Window): ReadonlyA
 export const startedSince = (items: ReadonlyArray<TurnItem>, window: Window) =>
   items.filter((item) => item.startedAt != null && Date.parse(item.startedAt) >= window.from);
 
-/** What the ended Turns of `records` left at work in `window`, wherever it writes. */
+/** Of these ended Turns, those that left something at work in `window`, or were cut short in it. */
 const leftDuring = Effect.fnUntraced(function* (
   store: LeftStore,
   asked: ReadonlyArray<TurnOf>,
@@ -52,7 +52,7 @@ const leftDuring = Effect.fnUntraced(function* (
 ) {
   const left = yield* leftBy(store, asked, upTo);
 
-  return left.filter((one) => leftSince(one, window.from) !== null);
+  return left.filter((one) => one.cutAt > window.from || leftSince(one, window.from) !== null);
 });
 
 const allEndedBefore = (store: LeftStore, records: ReadonlyArray<SessionTurns>, window: Window) =>
@@ -145,12 +145,12 @@ const reaching = Effect.fn("git.reaching")(function* (
     named.flatMap((left) => (wroteUnder(left, ...reachOf(left.record)) ? [left.record] : []))
   );
 
-  for (const { record, turn } of during)
-    if (wrote.has(record) && turn.endedAt === null) found.add(record);
+  const theirs = [...during, ...ended].filter(({ record }) => wrote.has(record));
+  const over = theirs.filter(({ turn }) => turn.endedAt !== null);
 
-  const theirs = ended.filter(({ record }) => wrote.has(record));
+  for (const { record, turn } of theirs) if (turn.endedAt === null) found.add(record);
 
-  for (const { record } of yield* leftDuring(store, theirs, window, upTo)) found.add(record);
+  for (const { record } of yield* leftDuring(store, over, window, upTo)) found.add(record);
 
   return [...found];
 });

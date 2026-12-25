@@ -3,7 +3,7 @@
  * changed while its shell commands ran (ADR 0117), by path in the repository.
  */
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type ItemFileChange, TurnItem } from "@polaris/protocol";
+import { type ItemFileChange, type Turn, TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
 import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
@@ -58,7 +58,13 @@ export interface Worklog {
   readonly items: ReadonlyArray<TurnItem>;
   /** Epoch ms; Infinity while it still works, when a write may not be recorded yet. */
   readonly during: Window;
+  /** It ended without completing: its last write may be in no item. Read for a Teammate only. */
+  readonly cut?: boolean;
 }
+
+/** Whether a Turn or Harness Subagent ended without completing, or no end of it was recorded. */
+export const cutShort = ({ status, endedAt }: Pick<Turn, "status" | "endedAt">): boolean =>
+  endedAt !== null && status !== "completed";
 
 const startOf = ({ startedAt }: TurnItem) => (startedAt == null ? null : Date.parse(startedAt));
 
@@ -205,6 +211,8 @@ export class WriterBuilder {
   private readonly claims = new Map<string, Array<Claim>>();
   private readonly unlistedAfter: Array<string> = [];
   private readonly unseen: Array<Window> = [];
+  /** When one at work elsewhere may have written, unrecorded, once it is known to write here. */
+  private readonly unseenAway: Array<Window> = [];
   private unsettledFrom = Infinity;
   /** From when one at work elsewhere still runs: it may be writing here once anything of its has. */
   private awayFrom = Infinity;
@@ -239,6 +247,14 @@ export class WriterBuilder {
       this.unseen.push({ from, to: how === "after" ? Infinity : to });
     }
 
+    this.ended(log, reading);
+  }
+
+  /** What an agent may have written in no item: its last write once cut short, the next while at work. */
+  private ended(log: Worklog, { window, away }: Reading): void {
+    if (log.cut === true && log.during.to > window.from)
+      (away === null ? this.unseen : this.unseenAway).push(log.during);
+
     if (log.during.to !== Infinity) return;
 
     if (away === null) this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
@@ -247,7 +263,7 @@ export class WriterBuilder {
 
   /** A command that may still run after its Turn, though no snapshot or later item says so. */
   runsOn(item: Command, during: Window, away: Away | null): void {
-    if (away === null || reaches(away, item)) this.unseen.push(during);
+    (away === null || reaches(away, item) ? this.unseen : this.unseenAway).push(during);
   }
 
   /** One at work elsewhere is known to have written here, though not since the window began. */
@@ -261,7 +277,7 @@ export class WriterBuilder {
     return {
       claims: this.claims,
       unlistedAfter: this.unlistedAfter,
-      unseen: this.unseen,
+      unseen: wroteHere ? [...this.unseen, ...this.unseenAway] : this.unseen,
       unsettledFrom: wroteHere ? Math.min(this.unsettledFrom, this.awayFrom) : this.unsettledFrom,
     };
   }

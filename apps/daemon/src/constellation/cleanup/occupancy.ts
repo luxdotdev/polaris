@@ -35,15 +35,15 @@ const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review
 
 type AssignmentIndex = Pick<
   TransferStorage["Service"],
-  "assignmentsForSession" | "hasAssignmentsForSession"
+  "assignedSessions" | "assignmentsForSession"
 >;
 
 /** This Host's mirrors of other owners' graphs (V-8), found through the sessions they assign. */
 const mirrorsIn = Effect.fnUntraced(function* (model: ReadModel, storage: AssignmentIndex) {
   const graphs: Array<Constellation> = [];
 
-  for (const id of model.sessions.keys())
-    if (storage.hasAssignmentsForSession?.(id) !== false)
+  for (const id of storage.assignedSessions())
+    if (model.sessions.has(id))
       for (const { graph } of yield* storage.assignmentsForSession(id)) graphs.push(graph);
 
   return graphs;
