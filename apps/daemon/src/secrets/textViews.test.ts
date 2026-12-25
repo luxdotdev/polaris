@@ -39,6 +39,27 @@ const LISTED = {
   "python list(bytes)":
     "[115, 107, 95, 108, 105, 118, 101, 95, 57, 102, 81, 50, 120, 76, 109, 84, 55, 118, 66, 52, 99, 90, 56, 49]",
   base32: "ONVV63DJOZSV6OLGKEZHQTDNKQ3XMQRUMNNDQMI=",
+  "od -t u2":
+    "0000000     27507   27743   30313   24421   26169   12881   19576   21613\n0000020     30263   13378   23139   12600                                \n0000030",
+  "hexdump -d":
+    "0000000   27507   27743   30313   24421   26169   12881   19576   21613\n0000010   30263   13378   23139   12600                                \n0000018",
+  "od -t d4":
+    "0000000        1818192755      1600484969       844195385      1416449144\n0000020         876770871       825776739                                \n0000030",
+  od: "0000000    065563  066137  073151  057545  063071  031121  046170  052155\n0000020    073067  032102  055143  030470                                \n0000030",
+  "od -t u8":
+    "0000000                                 6874030601412766579                               6083602750771390009\n0000020                                 3546684088679298615                                \n0000030",
+  "od -An -t x2":
+    "             6b73    6c5f    7669    5f65    6639    3251    4c78    546d\n             7637    3442    5a63    3138                                ",
+  'python bytes.hex(":")':
+    "73:6b:5f:6c:69:76:65:5f:39:66:51:32:78:4c:6d:54:37:76:42:34:63:5a:38:31",
+  'bytes.hex("-"), upper case':
+    "73-6B-5F-6C-69-76-65-5F-39-66-51-32-78-4C-6D-54-37-76-42-34-63-5A-38-31",
+  "bytes.hex(',')": "73,6b,5f,6c,69,76,65,5f,39,66,51,32,78,4c,6d,54,37,76,42,34,63,5a,38,31",
+  "python [hex(b) for b in …]":
+    "['0x73', '0x6b', '0x5f', '0x6c', '0x69', '0x76', '0x65', '0x5f', '0x39', '0x66', '0x51', '0x32', '0x78', '0x4c', '0x6d', '0x54', '0x37', '0x76', '0x42', '0x34', '0x63', '0x5a', '0x38', '0x31']",
+  "base32, lower case": "onvv63djozsv6olgkezhqtdnkq3xmqrumnndqmi=",
+  "Buffer.toJSON()":
+    '{"type":"Buffer","data":[115,107,95,108,105,118,101,95,57,102,81,50,120,76,109,84,55,118,66,52,99,90,56,49]}',
 };
 
 test("a secret a command prints split, coloured or as a hex dump is redacted (V-270)", () => {
@@ -68,7 +89,8 @@ test("base64 of text holding a secret, wrapped at 16 or 76 columns, is redacted 
 
 test("a secret printed as a list of its bytes is redacted to its last byte (V-311)", () => {
   // Every number, offsets aside, that stood for a byte of the secret.
-  const left = /0x[0-9a-f]{2}|\b(?:061|49|31385a63|3831|7vB4cZ81)\b/;
+  const left =
+    /0x[0-9a-f]{2}|\b(?:061|49|31385a63|3831|7vB4cZ81|27507|12600|030470|3546684088679298615)\b/;
 
   for (const [command, output] of Object.entries(LISTED)) {
     const redacted = redaction.text(`$ x\n${output}\ndone\n`);
@@ -77,6 +99,20 @@ test("a secret printed as a list of its bytes is redacted to its last byte (V-31
     expect(redacted, command).not.toMatch(left);
     expect(redacted, command).toStartWith("$ x\n");
     expect(redacted, command).toEndWith("\ndone\n");
+  }
+});
+
+test("a secret in hex between separators or in lower-case base32 is masked in a Send (V-264)", () => {
+  const send = masker(["knownSecret/+1"]);
+
+  for (const printed of [
+    "6b:6e:6f:77:6e:53:65:63:72:65:74:2f:2b:31",
+    "6B-6E-6F-77-6E-53-65-63-72-65-74-2F-2B-31",
+    "6b,6e,6f,77,6e,53,65,63,72,65,74,2f,2b,31",
+    "nnxg653oknswg4tfoqxswmi",
+  ]) {
+    expect(send.text(`x ${printed} y`)).toBe("x •••••••• y");
+    expect(send.body(`x ${printed} y`)).toBe("x •••••••• y");
   }
 });
 
@@ -108,6 +144,21 @@ test("a secret given as a JSON list or map of its bytes is redacted (V-311)", ()
 
   for (const spread of [[bytes.slice(0, 9), bytes.slice(9)], bytes.map((b) => ({ b }))])
     expect(JSON.stringify(redactDeep(spread, redaction.text))).not.toMatch(/\d/);
+
+  // Offsets, or the characters themselves, as text between the byte numbers, and the other way round.
+  const mixed = [
+    bytes.map((byte, at) => ({ at: at.toString(16).padStart(2, "0"), byte })),
+    bytes.flatMap((byte, at) => [String(at), byte]),
+    bytes.flatMap((byte, at) => [at, byte.toString(16)]),
+    bytes.map((byte, at) => (at % 2 === 0 ? byte : String(byte))),
+    bytes.map((byte) => ({ byte, text: String(byte) })),
+  ];
+
+  for (const listed of mixed) {
+    const shown = JSON.stringify(redactDeep(listed, redaction.text));
+    expect(shown, JSON.stringify(listed)).not.toMatch(/\b(?:115|107|6b|73)\b/);
+    expect(shown).toContain("[secret]");
+  }
 
   const plain = { data: [115, 107, 95, 108, 105, 118, 101], sizes: { a: 1, b: 2 } };
   expect(redactDeep(plain, redaction.text)).toEqual(plain);

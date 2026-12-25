@@ -73,21 +73,61 @@ const isObject = (value: Json): value is JsonObject =>
 
 const isArray = (value: Json): value is ReadonlyArray<Json> => Array.isArray(value);
 
-const numbersIn = (value: Json): ReadonlyArray<string> => {
-  if (Predicate.isNumber(value)) return [String(value)];
+/** A byte or word written as text, as `hex(b)` gives it. */
+const NUMBER_TEXT = /^-?(?:0[xXoO])?[0-9a-fA-F]{1,22}$/;
 
-  if (isArray(value)) return value.flatMap(numbersIn);
+type IsNumeric = (value: Json) => value is number | string;
 
-  return isObject(value) ? Object.values(value).flatMap(numbersIn) : [];
+const isNumberText = (value: Json): value is string =>
+  Predicate.isString(value) && NUMBER_TEXT.test(value);
+
+/**
+ * What may spell a secret's bytes in a list: its numbers, its numeric strings, or both. Each is read
+ * apart, so an offset written as text between two byte numbers doesn't keep them from being read.
+ */
+const NUMERIC: ReadonlyArray<IsNumeric> = [
+  Predicate.isNumber,
+  isNumberText,
+  (value): value is number | string => Predicate.isNumber(value) || isNumberText(value),
+];
+
+const numericIn = (value: Json, isNumeric: IsNumeric): ReadonlyArray<string> => {
+  if (isNumeric(value)) return [String(value)];
+
+  if (isArray(value)) return value.flatMap((child) => numericIn(child, isNumeric));
+
+  return isObject(value)
+    ? Object.values(value).flatMap((child) => numericIn(child, isNumeric))
+    : [];
 };
 
-/** Whether the numbers directly in a list or object spell a secret together, as its bytes. */
-const spellSecret = (children: ReadonlyArray<Json>, text: (s: string) => string) => {
-  const shown = children
-    .flatMap((child) => (Predicate.isNumber(child) ? [text(String(child))] : []))
-    .join("\n");
+/** The kinds of number in `value` whose texts, one a line, still hold a secret. */
+const spelling = (value: Json, text: (s: string) => string): ReadonlyArray<IsNumeric> => {
+  // Numbers and their strings often read alike: worked out once, but true of each kind.
+  const known = new Map<string, boolean>();
 
-  return text(shown) !== shown;
+  return NUMERIC.filter((isNumeric) => {
+    const shown = numericIn(value, isNumeric).join("\n");
+
+    const spells = known.get(shown) ?? (shown !== "" && text(shown) !== shown);
+    known.set(shown, spells);
+
+    return spells;
+  });
+};
+
+/** Which numbers directly in a list or object spell a secret together, as its bytes. */
+const spelledIn = (children: ReadonlyArray<Json>, text: (s: string) => string) => {
+  // One that holds a secret by itself is redacted alone, not with the numbers beside it.
+  const direct = children.filter(
+    (child) =>
+      (Predicate.isNumber(child) || Predicate.isString(child)) &&
+      text(String(child)) === String(child)
+  );
+
+  const kinds = spelling(direct, text);
+
+  return (child: Json) => kinds.some((isNumeric) => isNumeric(child));
 };
 
 const redactNode = (value: Json, text: (s: string) => string, numbers: boolean): Json => {
@@ -102,43 +142,53 @@ const redactNode = (value: Json, text: (s: string) => string, numbers: boolean):
 
   if (!isArray(value) && !isObject(value)) return value;
 
-  const bytes = numbers && spellSecret(Object.values(value), text);
+  const isByte = numbers ? spelledIn(Object.values(value), text) : () => false;
 
-  const redacted = (child: Json) =>
-    bytes && Predicate.isNumber(child) ? REDACTED : redactNode(child, text, numbers);
+  const redacted = (child: Json) => (isByte(child) ? REDACTED : redactNode(child, text, numbers));
 
   return isArray(value)
     ? value.map(redacted)
     : Object.fromEntries(Object.entries(value).map(([key, child]) => [text(key), redacted(child)]));
 };
 
-const hideNumbers = (value: Json): Json => {
-  if (Predicate.isNumber(value)) return REDACTED;
+const hideNumbers = (value: Json, kinds: ReadonlyArray<IsNumeric>): Json => {
+  if (kinds.some((isNumeric) => isNumeric(value))) return REDACTED;
 
-  if (isArray(value)) return value.map(hideNumbers);
+  if (isArray(value)) return value.map((child) => hideNumbers(child, kinds));
 
   return isObject(value)
-    ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, hideNumbers(child)]))
+    ? Object.fromEntries(
+        Object.entries(value).map(([key, child]) => [key, hideNumbers(child, kinds)])
+      )
     : value;
 };
 
 /**
  * `value` with `text` applied to every string and object key, deeply. A number whose digits hold a
- * secret becomes the redacted text, and so do numbers that are its bytes together; all are first
- * checked at once, so long lists cost one pass.
+ * secret becomes the redacted text, and so do numbers, also as strings, that are its bytes together;
+ * all are first checked at once, so long lists cost one pass.
  */
 export const redactDeep = (value: Json, text: (s: string) => string): Json => {
-  const holdSecret = (node: Json) => {
-    const numbers = numbersIn(node).join("\n");
-
-    return numbers !== "" && text(numbers) !== numbers;
-  };
-
-  if (!holdSecret(value)) return redactNode(value, text, false);
+  if (spelling(value, text).length === 0) return redactNode(value, text, false);
   const redacted = redactNode(value, text, true);
 
   // Bytes spread over several lists (`[[115, 107], [95]]`): no one list accounts for them.
-  return holdSecret(redacted) ? hideNumbers(redacted) : redacted;
+  const left = spelling(redacted, text);
+
+  return left.length > 0 ? hideNumbers(redacted, left) : redacted;
+};
+
+/** `value` with `change` applied to every string in it, but not to object keys. */
+export const mapStrings = (value: Json, change: (text: string) => string): Json => {
+  if (Predicate.isString(value)) return change(value);
+
+  if (isArray(value)) return value.map((child) => mapStrings(child, change));
+
+  return isObject(value)
+    ? Object.fromEntries(
+        Object.entries(value).map(([key, child]) => [key, mapStrings(child, change)])
+      )
+    : value;
 };
 
 /** `root` with the node at `path` replaced by `change(node)`. */
@@ -406,6 +456,23 @@ export const heldTail = (
 
   // Never cuts an escape sequence in two: the half held back would no longer read as one.
   return tail + openEscape(text.slice(0, text.length - tail));
+};
+
+/** Fewer characters than this at the end of a word say nothing: `text` ends in the `t` of `tskey-`. */
+const MIN_STARTED = 3;
+
+/** Length of the end of `text` that visibly starts a secret, for a string that is likely whole. */
+export const startedTail = (
+  text: string,
+  { forms, literals, readByteTails }: Omit<TextRedaction, "text">
+) => {
+  const tail = Math.max(
+    pendingTail(text, forms),
+    compactTail(text, forms),
+    escapedTail(text, literals, readByteTails)
+  );
+
+  return tail < MIN_STARTED ? 0 : tail;
 };
 
 /** Length of a dump block whose last line is unfinished: its columns still repeat the same bytes. */

@@ -204,6 +204,9 @@ describe("log capture", () => {
     expect(logMessage(["sent", secret, { body: new Uint8Array(secret), buffer }])).toBe(
       'sent [16 bytes] {"body":[16 bytes],"buffer":[16 bytes]}'
     );
+    expect(logMessage([secret.toJSON(), { body: secret.toJSON(), data: [1, 2] }])).toBe(
+      '[16 bytes] {"body":[16 bytes],"data":[1,2]}'
+    );
   });
 
   test("an argument that fits is scrubbed whole, quoted values with spaces included", () => {
