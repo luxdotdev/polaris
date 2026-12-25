@@ -29,11 +29,11 @@ const textKey = ({ hostId, workspaceId }: Target) => storeKey(PREFIX, hostId, wo
 const belongsTo = (target: Target, draft: typeof Kept.Type) =>
   draft.hostId === target.hostId && draft.workspaceId === target.workspaceId;
 
-const read = (raw: string | null, target: Target) => {
+/** A record without its Host and Workspace ids belongs to no place, so it reads as none. */
+const read = (raw: string | null) => {
   const kept = Option.getOrNull(decode(raw));
 
-  // Earlier apps kept the text alone: the first place to read it keeps it with its ids.
-  if (kept === null) return raw === null ? [] : [{ ...target, text: raw }];
+  if (kept === null) return [];
 
   return "hostId" in kept ? [kept] : kept;
 };
@@ -55,21 +55,21 @@ export const draftStore = (text: () => Promise<TextStore>): DraftStore => {
       inTurn(async (store) => {
         const key = textKey(target);
         const raw = await store.getItemAsync(key);
-        const records = read(raw, target);
-        const draft = records.find((record) => belongsTo(target, record));
+        const records = read(raw);
 
-        if (draft === undefined) return null;
+        if (raw !== null && records.length === 0) {
+          await store.deleteItemAsync(key).catch(() => undefined);
 
-        if (draft.text === raw)
-          await store.setItemAsync(key, encode([draft])).catch(() => undefined);
+          return null;
+        }
 
-        return draft.text;
+        return records.find((record) => belongsTo(target, record))?.text ?? null;
       }),
     save: (target, draft) =>
       inTurn(async (store) => {
         const key = textKey(target);
 
-        const records = read(await store.getItemAsync(key), target).filter(
+        const records = read(await store.getItemAsync(key)).filter(
           (record) => !belongsTo(target, record)
         );
 
