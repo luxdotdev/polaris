@@ -13,6 +13,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { placedFor } from "./ownPlacement.ts";
 import { TransferStorage } from "./storage.ts";
+import { waitBriefly } from "../cleanup/background.ts";
 import { cleanupConstellationWorktrees, cleanupEligible } from "./cleanup.ts";
 import { constellationRef } from "../../git/constellationBundles.ts";
 import { transferError } from "../worktrees.ts";
@@ -69,6 +70,7 @@ export class RemoteAssignments extends Context.Service<
       const store = yield* EventStore;
       const hooks = yield* RemoteWorkers;
       const hostId = yield* ConstellationOwner;
+      const scope = yield* Effect.scope;
 
       const context = yield* Effect.context<
         EventStore | TransferStorage | ConstellationWorktrees
@@ -143,12 +145,19 @@ export class RemoteAssignments extends Context.Service<
           const repoPath = yield* mirror(assignment);
 
           if (repoPath !== null && cleanupEligible(assignment.graph))
-            yield* cleanupConstellationWorktrees(
-              assignment.graph,
-              repoPath,
-              hostId,
-              constellationRef(assignment.graph.id, null)
-            ).pipe(Effect.provide(context));
+            yield* waitBriefly(
+              cleanupConstellationWorktrees(
+                assignment.graph,
+                repoPath,
+                hostId,
+                constellationRef(assignment.graph.id, null)
+              ).pipe(
+                Effect.provide(context),
+                // Logged too: past the wait nobody else hears of it.
+                Effect.tapCause((cause) => Effect.logWarning("Worktree cleanup failed", cause))
+              ),
+              scope
+            );
         }),
         resumeWorking: Effect.fnUntraced(function* () {
           for (const assignment of yield* storage.assignments) {

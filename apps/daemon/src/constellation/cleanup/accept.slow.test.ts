@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { closeSync, constants, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -34,6 +42,7 @@ import {
 } from "../runtime.ts";
 import { Constellations } from "../service.ts";
 import { leadCheckout } from "../leadCheckout.ts";
+import { resumeCleanups } from "../transfers/cleanup.ts";
 import { withWorktreePreparation } from "../transfers/preparation.ts";
 import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -111,6 +120,9 @@ const layer = (
     Layer.provideMerge(base)
   );
 };
+
+/** `layer` as a Daemon builds it, taking up the cleanups the last one left. */
+const restarted = () => resumeCleanups.pipe(Layer.provideMerge(layer()));
 
 const run = <T, E>(
   effect: Effect.Effect<
@@ -452,8 +464,8 @@ const hangStatus = (worktree: string) => {
 
 const fifoTest = posixTest("a FIFO is how git is made to hang");
 
-const within = (checkMs: number) =>
-  Effect.provideService(CleanupLimits, { checkMs, removeMs: checkMs, timeouts: 3 });
+const within = (checkMs: number, waitMs = checkMs * 10) =>
+  Effect.provideService(CleanupLimits, { checkMs, removeMs: checkMs, timeouts: 3, waitMs });
 
 fifoTest("a git that hangs in one Accept's cleanup stalls no other Accept (V-5)", () =>
   run(
@@ -514,7 +526,9 @@ test("overlapping cleanup returns each command's result and status follows commi
       expect(archived.summary).toContain(kept);
       expect(accepted.summary).toContain(`- removed A ${JSON.stringify(tree)}`);
       expect(existsSync(tree)).toBe(false);
-      expect((yield* graphs.status(user, CID, false)).summary).toContain(kept);
+      expect((yield* graphs.status(user, CID, false)).summary).toContain(
+        `- removed A ${JSON.stringify(tree)}`
+      );
     }),
     (worktrees) => ({
       ...worktrees,
@@ -557,3 +571,71 @@ fifoTest("a cleanup whose git never finishes ends at its limit and keeps the wor
     }).pipe(within(1_000))
   )
 );
+
+const STILL = "Still being cleaned: 1. Read status for how each ends.";
+
+/** Reads A's Constellation's status until `done` holds for it. */
+const statusUntil = (graphs: Constellations["Service"], done: (summary: string) => boolean) =>
+  Effect.gen(function* () {
+    let summary = (yield* graphs.status(user, CID, false)).summary;
+
+    while (!done(summary)) {
+      yield* Effect.sleep(10);
+      summary = (yield* graphs.status(user, CID, false)).summary;
+    }
+
+    return summary;
+  });
+
+fifoTest("an Accept answers while git hangs, and status says how the cleanup ended (V-5)", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs, placed } = yield* start([finalA]);
+      const head = work(placed);
+      const { id, claimed } = yield* claim(graphs, A, workerA(placed), head);
+      const status = hangStatus(placed.worktree);
+      const accepted = yield* accept(graphs, A, id, claimed, head, CID);
+
+      // Answered with git still hanging: nothing has fed it yet, and its limit is 600 s.
+      expect(accepted.constellation?.state).toBe("completed");
+      expect(accepted.summary).toContain(
+        `Worktree cleanup: removed 0, kept 0 (branches kept).\n${STILL}\n- still being cleaned A ${JSON.stringify(tree)}`
+      );
+      expect((yield* graphs.status(user, CID, false)).summary).toContain(STILL);
+
+      const settled = yield* statusUntil(graphs, (summary) => {
+        status.feed();
+
+        return !summary.includes(STILL);
+      });
+
+      expect(settled).toContain(`- removed A ${JSON.stringify(tree)}`);
+      expect(existsSync(tree)).toBe(false);
+    }).pipe(within(600_000, 50))
+  )
+);
+
+fifoTest("a restart finishes the cleanup its last Daemon was still at (V-5)", async () => {
+  await run(
+    Effect.gen(function* () {
+      const { graphs, placed } = yield* start([finalA]);
+      const head = work(placed);
+      const { id, claimed } = yield* claim(graphs, A, workerA(placed), head);
+      hangStatus(placed.worktree);
+
+      expect((yield* accept(graphs, A, id, claimed, head, CID)).summary).toContain(STILL);
+    }).pipe(within(1_000, 50))
+  );
+  expect(existsSync(tree)).toBe(true);
+  rmSync(join(tree, "notes"), { recursive: true });
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const removed = `- removed A ${JSON.stringify(tree)}`;
+      expect(yield* statusUntil(yield* Constellations, (s) => s.includes(removed))).toContain(
+        "Worktree cleanup: removed 1, kept 0"
+      );
+      expect(existsSync(tree)).toBe(false);
+    }).pipe(Effect.provide(restarted()))
+  );
+});

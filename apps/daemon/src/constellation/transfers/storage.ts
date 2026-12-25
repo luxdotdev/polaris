@@ -34,9 +34,19 @@ const outboxRows = Schema.decodeUnknownSync(
 
 const assignmentCodec = Schema.fromJsonString(RemoteWorkerAssignment);
 
-const placementCodec = Schema.fromJsonString(
-  Schema.Struct({ request: Schema.String, prepared: PreparedWorktree, removed: Schema.Boolean })
-);
+const Cleaning = Schema.Literals(["pending", "removing"]);
+
+/** A cleanup that hasn't settled the placement's worktree, kept across a restart (V-5). */
+export type CleaningMark = typeof Cleaning.Type;
+
+const Placement = Schema.Struct({
+  request: Schema.String,
+  prepared: PreparedWorktree,
+  removed: Schema.Boolean,
+  cleaning: Schema.optionalKey(Cleaning),
+});
+
+const placementCodec = Schema.fromJsonString(Placement);
 
 const receiptCodec = Schema.fromJsonString(
   Schema.Struct({ packet: Schema.String, receipt: ConstellationRelayReceipt })
@@ -104,7 +114,7 @@ export class TransferStorage extends Context.Service<
     readonly requests: Effect.Effect<ReadonlyArray<string>, ConstellationTransferError>;
     readonly receipts: Effect.Effect<ReadonlyArray<string>, ConstellationTransferError>;
     readonly placements: Effect.Effect<
-      ReadonlyArray<{ request: string; prepared: PreparedWorktree; removed: boolean }>,
+      ReadonlyArray<typeof Placement.Type>,
       ConstellationTransferError
     >;
     readonly assignments: Effect.Effect<

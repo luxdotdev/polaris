@@ -37,7 +37,7 @@ through its existing `HostConnection`s. There is no relay polling or idle timer.
 5. Wrap the final Runtime with `withWorktreePreparation(runtime)`. It supplies actual
    local Git Claim probes and exact fetched/merged Accept checks, preserves preparation
    fields added by L (including deferred handover), and delegates `afterCommit` before
-   safe worktree cleanup. Build `constellationRelayLayer` after providing that final
+   safe worktree cleanup, which it waits for only briefly. Build `constellationRelayLayer` after providing that final
    Runtime and remote worker hooks. It exports `ConstellationOutbox`,
    `RemoteAssignments` and `RemoteDeliveries`. Mount `ConstellationTransferHandlers`
    in L's server composition. Provide `ConstellationTransferRoot` when overriding the
