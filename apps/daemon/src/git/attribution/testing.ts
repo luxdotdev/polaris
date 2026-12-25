@@ -2,9 +2,10 @@
  * Test helpers: Agent Sessions sharing one real checkout, step by step. Each Turn takes real
  * checkpoints, and its items carry what the drivers and the Daemon record. Not used at runtime.
  */
-import { readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  Actor,
   AgentSession,
   CommandId,
   DomainEvent,
@@ -39,6 +40,13 @@ const workspaceId = WorkspaceId.make("w-shared");
 const START = Date.parse("2026-12-01T09:00:00.000Z");
 
 const blobs = makeFakeBlobChannel();
+
+/** What the Share gate puts on a Teammate's request it let through. */
+export const TEAMMATE = {
+  actor: Actor.cases.Client.make({}),
+  grant: ["read"],
+  role: "commenter",
+} satisfies RequestShare["Service"];
 
 type Runtime = ManagedRuntime.ManagedRuntime<EventStore, never>;
 
@@ -410,6 +418,15 @@ export class SharedCheckout {
   /** Someone with no session: the user's editor, a build in a terminal. */
   write(path: string, content: string): void {
     write(this.root, path, content);
+  }
+
+  move(from: string, to: string): void {
+    this.write(to, this.read(from));
+    this.remove(from);
+  }
+
+  has(path: string): boolean {
+    return existsSync(join(this.root, path));
   }
 
   remove(path: string): void {

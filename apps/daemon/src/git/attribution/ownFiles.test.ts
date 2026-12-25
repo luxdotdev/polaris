@@ -50,11 +50,38 @@ test("a file moved from one past the other's cut-short list may hold its text", 
 
   expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
   // Listed whole, theirs never held z.md.
-  expect(read(mine, writer({ "b.md": named }), { "a.md": "plan" })).toEqual(["a.md"]);
+  expect(read(mine, writer({ "b.md": command("other") }), { "a.md": "plan" })).toEqual(["a.md"]);
 });
 
 test("when both lists are cut short, a moved file may be in neither", () => {
   const mine = writer({ "a.md": command("plan") }, ["y.md"]);
 
   expect(read(mine, writer({ "b.md": named }, ["b.md"]), { "a.md": "plan" })).toEqual([]);
+});
+
+const tool = (removed: ReadonlyArray<string>, added: ReadonlyArray<string>): Claim => ({
+  how: "edit",
+  edits: [{ removed, added }],
+});
+
+test("text of a file that is gone stays out of one only this session's tools edited", () => {
+  const theirs = writer({ "b.md": tool([], ["plan"]) });
+  const mine = writer({ "a.md": tool([], ["mine"]) });
+
+  expect(read(mine, theirs, { "a.md": "plan" })).toEqual([]);
+  expect(read(mine, theirs, { "a.md": "mine" })).toEqual(["a.md"]);
+});
+
+test("so does text gone from a file still there, unless the other took it out itself", () => {
+  const mine = writer({ "a.md": command("plan") });
+  const files = { "a.md": "plan", "b.md": "new" };
+
+  expect(read(mine, writer({ "b.md": tool([], ["plan"]) }), files)).toEqual([]);
+
+  const rewritten = {
+    ...writer({}),
+    claims: new Map([["b.md", [tool([], ["plan"]), tool(["plan"], ["new"])]]]),
+  };
+
+  expect(read(mine, rewritten, files)).toEqual(["a.md"]);
 });
