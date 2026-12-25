@@ -22,7 +22,7 @@ import { serverEngine } from "./engine.ts";
 import { serverFailure, type AgentStatement, type ServerFailure } from "./agentError.ts";
 import { queryError } from "./queryError.ts";
 import { sqliteRead } from "./sqlite/client.ts";
-import { closedNote } from "./closedViews.ts";
+import { closedNote, uncheckedRefused } from "./closedViews.ts";
 import { mysqlRelations, postgresTables } from "./readRelations.ts";
 import {
   hiddenByClosedViews,
@@ -327,10 +327,16 @@ function mysqlStatement(input: ReadInput, mode: LexicalMode, checked: ReturnType
 /** What a MySQL read reaches, or a refusal when that is a catalog. */
 async function listedMysql(tx: TransactionSQL, input: ReadInput, sql: string, mode: LexicalMode) {
   const listed = await mysqlRelations(tx, sql, mode, input.source.database).catch(
-    function unlistedMysql(): ReadCatalog {
-      return { relations: [], unlisted: true, tables: [] };
+    function unlistedMysql() {
+      throw catalogReadRefused(
+        "Polaris couldn't list the views and functions this statement uses, so it can't check whether it reads a database catalog.",
+        "Try again, or read fewer tables, views and functions in one statement."
+      );
     }
   );
+
+  if (listed.unchecked !== undefined && listed.unchecked.length > 0)
+    throw uncheckedRefused(listed.unchecked);
 
   if (listed.catalogView === true) throw catalogReadRefused();
 

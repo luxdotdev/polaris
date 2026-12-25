@@ -202,6 +202,35 @@ test("a command may name the root from the home folder, or as the shared session
     ).toBe(true);
 });
 
+test("a checkout is named through whatever symlink the shared session was started below", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "polaris-names-")));
+
+  try {
+    const root = join(dir, "app");
+    await mkdir(join(root, "packages/web"), { recursive: true });
+    await symlink(root, join(dir, "link"));
+    await symlink(join(root, "packages"), join(dir, "packages"));
+    await symlink(join(root, "packages/web"), join(root, "web"));
+
+    for (const [cwd, highest] of [
+      ["link/packages/web", "link"],
+      // Gone since, or reached by a second symlink inside the first.
+      ["link/packages/removed/src", "link"],
+      ["link/web", "link"],
+      // One that leads into the checkout names no more than the folder it leads to.
+      ["packages/web", "packages"],
+      ["app/packages", "app"],
+    ] as const) {
+      const names = rootNames(root, join(dir, cwd));
+      expect(names, cwd).toContain(join(dir, highest));
+      expect(names, cwd).toContain(root);
+      expect(names, cwd).not.toContain(dir);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a session's folder inside the root hides no other way the command names the root", async () => {
   // As git gives a root: the home folder's real path, which `~` names too.
   const root = join(await realpath(homedir()), "code/app");

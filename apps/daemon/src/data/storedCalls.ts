@@ -1,10 +1,14 @@
 /** The calls in MySQL text that can only be of a stored or loadable function. */
+import { foldMysql } from "./mysqlCatalogFacts.ts";
 import { closing, isIdentifier, symbol, word } from "./readShape.ts";
 import type { ReadToken } from "./readTokens.ts";
 
 type Tokens = ReadonlyArray<ReadToken>;
 
-/** The functions MySQL 8.4 has built in. One missing here only hides more. */
+/**
+ * The functions MySQL 8.4 has built in. One missing here only hides or refuses more; one
+ * that only a later version has can be a stored function's name in 8.4.
+ */
 const BUILT_IN = (
   "abs acos adddate addtime aes_decrypt aes_encrypt any_value ascii asin atan atan2 avg " +
   "benchmark bin bin_to_uuid bit_and bit_count bit_length bit_or bit_xor cast ceil ceiling " +
@@ -90,7 +94,7 @@ const SYNTAX =
 
 const NOT_STORED = new Set([...BUILT_IN, ...RESERVED, ...SYNTAX]);
 
-export const routineKey = (schema: string, name: string) => `${schema}\0${name}`.toLowerCase();
+export const routineKey = (schema: string, name: string) => foldMysql(`${schema}\0${name}`);
 
 /** `c(a, b) AS (`: a CTE's own column list. */
 const namesColumns = (tokens: Tokens, i: number) => {
@@ -107,6 +111,9 @@ const namesColumns = (tokens: Tokens, i: number) => {
 export const storedCalls = (tokens: Tokens, schema: string, writer: "server" | "person") =>
   tokens.flatMap((token, i) => {
     if (!isIdentifier(token) || !symbol(tokens[i + 1], "(")) return [];
+
+    // A procedure, not a function.
+    if (word(tokens[symbol(tokens[i - 1], ".") ? i - 3 : i - 1], "call")) return [];
 
     if (symbol(tokens[i - 1], "."))
       return [routineKey(tokens[i - 2]?.lower ?? schema, token.lower)];

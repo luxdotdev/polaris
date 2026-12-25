@@ -54,6 +54,8 @@ export interface ReadCatalog {
   readonly hiddenReads?: boolean;
   /** A view reaches a protected catalog that the query cannot project at its source. */
   readonly catalogView?: boolean;
+  /** With `catalogView`, when it is only possible: what this user can't see that may read one. */
+  readonly unchecked?: ReadonlyArray<Closed>;
   /** A function the statement calls reads a view that can't be traced. */
   readonly closedReads?: boolean;
   /** Why the closed views can't be traced. */

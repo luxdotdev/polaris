@@ -52,6 +52,7 @@ const catalogOf = (
           .map(([name, definition]) => ({
             schema_name: "app",
             name,
+            type: "FUNCTION",
             sql_mode: sqlMode,
             definition,
           }))
@@ -317,7 +318,14 @@ test.each([
   ["a function", "SELECT direct()", true],
   ["a function that calls one", "SELECT outer_one()", true],
   ["a function over a view", "SELECT by_view()", true],
+  ["an ODBC join in a function", "SELECT joined()", true],
   ["an ordinary view", "SELECT id FROM paid", false],
+  // A name that only a later MySQL has built in is a stored function's here.
+  ["a function named as MySQL 9's own", "SELECT by_distance()", true],
+  ["a function that calls an unlisted procedure named as a function", "SELECT by_call()", true],
+  ["a column named as FETCH", "SELECT fetched()", true],
+  ["an alias named as NEXT", "SELECT next_one()", true],
+  ["a cursor", "SELECT cursors()", false],
   ["an ordinary function", "SELECT total(1), count(*) FROM orders", false],
 ])("%s that reaches a system schema is told before the read (V-560)", async (_, sql, reaches) => {
   const tx = catalogOf(
@@ -330,6 +338,14 @@ test.each([
       direct: "RETURN (SELECT count(*) FROM performance_schema.threads)",
       outer_one: "RETURN direct()",
       by_view: "RETURN (SELECT count(*) FROM facts)",
+      distance: "RETURN (SELECT count(*) FROM performance_schema.threads)",
+      by_distance: "RETURN distance(1)",
+      by_call: "BEGIN DECLARE n int; CALL total(n); RETURN total(n); END",
+      fetched: "RETURN (SELECT o.fetch FROM hidden o)",
+      next_one: "RETURN (SELECT o.fetch next FROM hidden o)",
+      cursors:
+        "BEGIN DECLARE n int; DECLARE c CURSOR FOR SELECT id FROM orders; OPEN c; FETCH NEXT FROM c INTO n; FETCH FROM c INTO n; CLOSE c; RETURN n; END",
+      joined: "RETURN (SELECT count(*) FROM {oj hidden h LEFT JOIN orders o ON o.id = h.id})",
       total: "BEGIN DECLARE sys int DEFAULT 1; RETURN sys + (SELECT count(*) FROM orders); END",
     }
   );
