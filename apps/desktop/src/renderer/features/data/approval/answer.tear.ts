@@ -330,6 +330,13 @@ const reply = async (app: App, index: number, outcome: Outcome): Promise<Reply> 
 const installWindow = (app: App) => {
   const cover = document.createElement("div");
 
+  /** What is painted at any point of the card, topmost first. */
+  const stack = () => {
+    const run = document.querySelector(`[${APPROVAL_PART}="run"]`);
+
+    return [...(app.seen.uncovered ? [] : [cover]), ...(run === null ? [] : [run])];
+  };
+
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
     get: () => (app.seen.visible ? "visible" : "hidden"),
@@ -340,11 +347,17 @@ const installWindow = (app: App) => {
   });
   Object.defineProperty(document, "elementFromPoint", {
     configurable: true,
-    value: () => (app.seen.uncovered ? document.querySelector(`[${APPROVAL_PART}="run"]`) : cover),
+    value: () => stack()[0] ?? null,
   });
+  Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: stack });
 };
 
-const WINDOW_PROPS = ["visibilityState", "hasFocus", "elementFromPoint"] as const;
+const WINDOW_PROPS = [
+  "visibilityState",
+  "hasFocus",
+  "elementFromPoint",
+  "elementsFromPoint",
+] as const;
 
 const WriteCard = () => {
   const ref = useShownApproval(hostApprovalKey(HOST, WRITE));
