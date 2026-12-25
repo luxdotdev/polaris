@@ -115,6 +115,10 @@ const verifyIndex = (db: Database) => {
   db.exec("INSERT INTO lesson_fts(lesson_fts, rank) VALUES ('secure-delete', 1)");
 };
 
+/** Rows from before v4 have no time: their 24 hours start as the store opens, whatever writes follow. */
+const startWindows = (db: Database, now: number) =>
+  db.query("UPDATE requests SET saved_at = ? WHERE saved_at IS NULL").run(now);
+
 const migrate = (db: Database) => {
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
 
@@ -131,7 +135,7 @@ const migrate = (db: Database) => {
   verifyIndex(db);
 };
 
-export const openLessonDatabase = (root: string): Database => {
+export const openLessonDatabase = (root: string, now: number): Database => {
   const path = lessonStorePath(root);
   privateDirectory(lessonStoreDirectory(root));
   privateFile(path);
@@ -139,7 +143,10 @@ export const openLessonDatabase = (root: string): Database => {
 
   try {
     db.exec("PRAGMA busy_timeout = 50; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY;");
-    db.transaction(() => migrate(db)).immediate();
+    db.transaction(() => {
+      migrate(db);
+      startWindows(db, now);
+    }).immediate();
 
     return db;
   } catch (cause) {

@@ -76,10 +76,10 @@ Reads, exact retry behavior and owner forget remain available, including for sto
 
 A request is remembered for 24 hours from when it was saved, or from when its approved change was applied. In that time an identical retry gets the first answer and is applied once, also after a Daemon restart. The tools tell agents the 24 hours. It covers any Harness timeout and reconnect, and a computer asleep overnight; a retry without a `requestId` is matched for five minutes only (`../mcp/tools/idempotency.ts`).
 
-- Every write first deletes the rows past their window, in its own transaction. A refused write rolls that back with the rest, and the next one does it again. Nothing wakes an idle Daemon, so old rows can stay until the next write; they never count against it.
+- Before every write, the rows past their window are deleted in a transaction of their own, which stands also when the write is refused. Nothing wakes an idle Daemon, so old rows can stay until the next write; they never count against it.
 - A retry after the window is a new request. A late revise or forget still can't apply twice, because its `expectedRevision` is gone. A late create saves the lesson again under a new ID.
 - An abandoned Approval reservation goes too, and with it its Turn's slot. The change it held can't be applied afterwards.
-- Times are the Host's clock. A row from before v4, or one dated in the future because the clock was set back, starts its window at the next write. A clock that jumps forward ends windows early.
+- Times are the Host's clock. A row from before v4 starts its window when the store is opened. One dated in the future, because the clock was set back, starts it at the next write, refused or not. A clock that jumps forward ends windows early.
 
 Only one unresolved lesson Approval can reserve space per authenticated Agent Session and source Turn. A granted change releases that slot only when its SQLite commit succeeds. Denial, timeout, interruption, or a failed write leaves the slot blocked for that Turn for the retry window, including on reopen; it cannot publish another prompt by starting a new request. A new Turn can request another Approval while capacity remains. This is not a per-Host, cross-session, or elapsed-time prompt rate limit, and successful changes can be reviewed serially in one Turn. The v2 migration adds only the slot digest and a unique index. Existing v1 reservations remain retired by their exact request key but cannot be assigned to a Turn retroactively.
 
