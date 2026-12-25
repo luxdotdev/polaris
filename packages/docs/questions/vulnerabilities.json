@@ -106,6 +106,17 @@
       "where do I see everything the lead threw out"
     ]
   },
+  "pre-existing-vulnerabilities": {
+    "hash": "ffdf4785b81b9150",
+    "questions": [
+      "security bug was there before my change, why does it still count",
+      "who has to confirm that a bug is old",
+      "why won't my loop finish because of old security issues",
+      "does an old bug get a lower severity",
+      "can the same agent confirm its own finding is old",
+      "old findings started counting again after an update"
+    ]
+  },
   "when-a-re-check-counts": {
     "hash": "9dc5f6689d35ec36",
     "questions": [

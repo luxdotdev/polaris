@@ -8,6 +8,7 @@ import {
   ExitCondition,
   type Loop,
   type LoopBasis,
+  type LabelParty,
   type LeadDismissedEntry,
   type LoopCheckProcess,
   LoopReading,
@@ -40,6 +41,8 @@ export interface CountReading extends CountBasis {
     id: VulnerabilityId;
     severity: Severity;
     preExisting: boolean;
+    /** Who agreed with a pre-existing label; null while the record counts. */
+    agreedBy?: LabelParty | null;
   }>;
   readonly remainingTotal: number;
   /** ADR 0146: the Loop's Lead dismissals as a reading carries them (`leadDismissedReading`). */
@@ -53,29 +56,40 @@ export interface CountReading extends CountBasis {
 
 const SEVERITIES: ReadonlyArray<Severity> = ["critical", "high", "medium", "low"];
 
-/** Open Vulnerabilities at or above the source's Severity, with how many at each. */
+/**
+ * Open Vulnerabilities at or above the source's Severity, with how many at each. A pre-existing one
+ * is left out only once a second party agreed with its label (ADR 0129).
+ */
 export const countOpen = (
   vulnerabilities: ReadonlyArray<{
     readonly id?: VulnerabilityId;
     readonly severity: Severity;
     readonly status: string;
     readonly preExisting?: boolean | undefined;
+    readonly agreedBy?: LabelParty | null | undefined;
   }>,
   of: CountSource,
   basis: CountBasis = { head: null }
 ): CountReading => {
   const standing = vulnerabilities.filter((v) => v.status === "open");
 
+  const exempt = (v: (typeof standing)[number]) => v.preExisting === true && v.agreedBy != null;
+
   const counted = (v: (typeof standing)[number]) =>
-    v.preExisting !== true && SEVERITY_RANK[v.severity] <= SEVERITY_RANK[of.severity];
+    !exempt(v) && SEVERITY_RANK[v.severity] <= SEVERITY_RANK[of.severity];
 
   const open = standing.filter(counted);
 
-  const remaining = standing.flatMap((v) =>
-    v.id !== undefined && (v.preExisting === true || v.severity === "low")
-      ? [{ id: v.id, severity: v.severity, preExisting: v.preExisting === true }]
-      : []
-  );
+  // The labels nobody agreed with come first: they count, so a cut list must not drop them.
+  const remaining = standing
+    .flatMap(({ id, severity, preExisting, agreedBy = null }): CountReading["remaining"] => {
+      if (id === undefined) return [];
+
+      if (preExisting === true) return [{ id, severity, preExisting, agreedBy }];
+
+      return severity === "low" ? [{ id, severity, preExisting: false }] : [];
+    })
+    .toSorted((a, b) => Number(b.agreedBy === null) - Number(a.agreedBy === null));
 
   return {
     ...basis,

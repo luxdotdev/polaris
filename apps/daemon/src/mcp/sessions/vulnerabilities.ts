@@ -6,7 +6,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   type CommandId,
-  type DismissalReason,
   type SessionId,
   VulnerabilityCheckout,
   type VulnerabilityId,
@@ -18,7 +17,7 @@ import {
   type VerifyLeadDismissCall,
 } from "../../engine/leadDismissCall.ts";
 import { resolveVulnerability } from "../../store/vulnerabilities.ts";
-import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
+import type { LeadCommand, VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import type { Vulnerabilities } from "../../vulnerabilities/service.ts";
 
 /** Where the Codex Security plugin keeps its scans; an agent may import from there. */
@@ -47,17 +46,13 @@ export const sessionVulnerabilityTools = (
     return yield* vulnerabilities.seenIn(sessionId, workspaceId, checkout);
   }),
   /**
-   * ADR 0146: the calling session dismisses as its Constellation's Lead. The commit binds the
+   * ADR 0146: the calling session decides as its Constellation's Lead. The commit binds the
    * session to its Lead seats (`asLead`); answers the record as stored after it.
    */
-  dismissAsLead: Effect.fnUntraced(function* (
+  decideAsLead: Effect.fnUntraced(function* (
     sessionId: SessionId,
     commandId: CommandId,
-    dismissal: {
-      readonly vulnerabilityId: VulnerabilityId;
-      readonly reason: DismissalReason;
-      readonly note: string;
-    },
+    command: LeadCommand,
     call: LeadDismissCall
   ) {
     yield* verifyLeadDismissCall(sessionId, call);
@@ -67,14 +62,10 @@ export const sessionVulnerabilityTools = (
       workspaceId,
       caller,
       commandId,
-      command: VulnerabilityCommand.Dismiss({
-        vulnerabilityId: dismissal.vulnerabilityId,
-        reason: dismissal.reason,
-        note: dismissal.note,
-      }),
+      command,
     });
 
-    return resolveVulnerability(book, dismissal.vulnerabilityId) ?? null;
+    return resolveVulnerability(book, command.vulnerabilityId) ?? null;
   }),
   /**
    * ADR 0146: a fix or a dismissal proposal on `home`, a record of another book. Decided and

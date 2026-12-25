@@ -18,6 +18,7 @@ import {
   DomainEvent,
   ExitCondition,
   HostId,
+  LabelAgreement,
   LeadActor,
   LeadDismissal,
   Loop,
@@ -457,7 +458,7 @@ test("Loops list with open counts excluding pre-existing and leadDismissed count
         yield* record(WT_SESSION, "Lead dismissed flaw", "src/b.ts");
         yield* finish(WT_SESSION);
 
-        // V-3: open and pre-existing, so in the library but outside the Loop's open count.
+        // V-3: open and labelled pre-existing, in the library.
         const found = (yield* EventStore.use((store) => store.model)).vulnerabilities!.get(HOME)!;
 
         yield* commit(
@@ -466,6 +467,33 @@ test("Loops list with open counts excluding pre-existing and leadDismissed count
               id: v(3),
               title: "Pre-existing flaw",
               preExisting: true,
+            }),
+          })
+        );
+
+        const rpc = yield* rpcClient;
+        const booksUnagreed = yield* rpc["vulnerabilities.books"]({ workspaceId: HOME });
+
+        // The label leaves the open count once this Constellation's Lead agrees with it (ADR 0129).
+        yield* commit(
+          DomainEvent.cases.VulnerabilityUpdated.make({
+            workspaceId: HOME,
+            vulnerabilityId: v(3),
+            sessionId: FINDER,
+            pairing: null,
+            evidence: null,
+            suggestedFix: null,
+            fix: null,
+            links: [],
+            labelAgreement: new LabelAgreement({
+              lead: new LeadActor({
+                constellationId: cId,
+                sessionId: FINDER,
+                harness: "claude",
+                model: null,
+              }),
+              note: "Older than this work",
+              at: AT,
             }),
           })
         );
@@ -494,7 +522,6 @@ test("Loops list with open counts excluding pre-existing and leadDismissed count
           })
         );
 
-        const rpc = yield* rpcClient;
         const books = yield* rpc["vulnerabilities.books"]({ workspaceId: HOME });
 
         const loopList = yield* rpc["vulnerabilities.list"]({
@@ -514,11 +541,13 @@ test("Loops list with open counts excluding pre-existing and leadDismissed count
 
         const booksAfterReopen = yield* rpc["vulnerabilities.books"]({ workspaceId: HOME });
 
-        return { books, loopList, booksAfterReopen };
+        return { booksUnagreed, books, loopList, booksAfterReopen };
       })
     ).pipe(Effect.provide(served()))
   );
 
+  // V-1, V-2 and the labelled V-3 nobody agreed with.
+  expect(result.booksUnagreed.loops[0]?.open.high).toBe(3);
   expect(result.books.loops).toHaveLength(1);
   expect(result.books.loops[0]).toMatchObject({
     constellationId: cId,

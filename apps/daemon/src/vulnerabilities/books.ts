@@ -36,6 +36,7 @@ import {
   resolveVulnerability,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
+import { labelAgreement } from "./labelAgreement.ts";
 import {
   bookKeyOfScope,
   bookKeyString,
@@ -357,7 +358,8 @@ const summarizeLoops = (
     for (const loop of graph.loops) {
       const book = loopLibrary(model, graph, loop.taskId, all);
       const records = listed(book);
-      const counted = records.filter((v) => v.preExisting !== true);
+      const agreedBy = labelAgreement(model, book, graph, loop.taskId);
+      const counted = records.filter((v) => v.preExisting !== true || agreedBy(v) === null);
 
       const leadDismissed = libraryLeadDismissals(
         [...book.vulnerabilities.values()],

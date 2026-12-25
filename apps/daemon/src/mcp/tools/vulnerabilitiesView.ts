@@ -109,6 +109,7 @@ export const detailFields = (v: Vulnerability) => [
     )
   ),
   ...field("Confirmed fixed by", v.fixedBy),
+  ...field("Lead agrees it is pre-existing", v.labelAgreement?.note ?? null),
   ...field(
     "Dismissed as",
     v.dismissal === null

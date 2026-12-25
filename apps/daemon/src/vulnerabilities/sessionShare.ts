@@ -70,7 +70,7 @@ const addedBy = (attachment: EvidenceAttachment) =>
 const addedParts = (
   record: Vulnerability
 ): ReadonlyArray<readonly [SessionId, VulnerabilityPart]> => {
-  const { evidence, fixes, links, proposedDismissal } = record;
+  const { evidence, fixes, labelAgreement, links, proposedDismissal } = record;
 
   const committedBy = new Map(
     fixes.toReversed().flatMap((fix) => (fix.commit === null ? [] : [[fix.commit, fix.sessionId]]))
@@ -92,6 +92,7 @@ const addedParts = (
     ...(proposedDismissal === null
       ? []
       : [[proposedDismissal.sessionId, proposedDismissal] as const]),
+    ...(labelAgreement == null ? [] : [[labelAgreement.lead.sessionId, labelAgreement] as const]),
   ];
 
   return candidates.flatMap(([by, part]) => (by === undefined ? [] : [[by, part] as const]));

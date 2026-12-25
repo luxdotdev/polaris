@@ -162,8 +162,42 @@ count even if their retained locations are unchanged. The journal checks that th
 read the count is still current when it decides the exit. A newer observation makes it retry. The exit report still lists Open Lows and verified Open pre-existing
 Vulnerabilities, with a total if the list is cut. The label never changes status or Severity.
 
+### A second party agrees (ENG-1806)
+
+The Daemon checks that the reported code is unchanged. Leaving a record out of a Loop's count is
+also a judgement, so it takes two parties: a verified label leaves the count only once a second
+one agrees (`vulnerabilities/labelAgreement.ts`):
+
+- **Another session** found the record in a Round of this Loop in which its recorder found it too.
+  It is not the recorder, nor in its chain of Forks, Subagents and Starters (`sameChain`,
+  ADR 0146); a chain that cannot be followed does not agree. The Rounds come from the Sweeps'
+  stamps. An imported report does not agree, nor does a credit that only came with a merge.
+- **The Constellation's Lead** says so with `vulnerability_dismiss { id, agreePreExisting: true,
+  note }`, under the authority of its dismissals (ADR 0146). It cannot agree with a record that it,
+  or a Subagent or Fork of it, recorded. The agreement holds for that Constellation's Loops only.
+
+Until then the record counts. The agreement is stored on the record (`labelAgreement`), leaves it
+Open, and is voided by a find that clears the label or adds a location, by a merge, and by the
+user reopening the record. When records were merged, each needs its own second party.
+
+A reading stores who agreed for each labelled record (`agreedBy`: `session`, `lead` or null), so
+`status`, the Round and cap notices and the exit report say why each counts or doesn't. The
+records nobody agreed with come first, with how each leaves the count.
+
+**Records labelled before this** load unchanged and keep their label. No event is rewritten: their
+Sweeps' stamps are read by the same rule, so one that a second session found in its recorder's
+Round stays out of the count, and every other one counts from the Loop's next reading. Readings
+already stored keep their count and show the label with no agreement.
+
+A record found by one pair alone while its review runs can cost a Round: the Lead cannot decide on
+it until the Round settles.
+
 ## Considered options
 
+- Let a verified label leave the count without a second party: the judgement would be one
+  session's.
+- A new Lead tool for the agreement: the same authority, refusals and Harness checks as a
+  dismissal, for one more tool in every Lead's catalog.
 - One Workspace-wide book with a label only: would still share unrelated history and a fix or
   dismissal between Worktrees.
 - Publish each record once its Sweep finishes: a faster pair would influence its sibling in the

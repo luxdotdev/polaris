@@ -530,13 +530,13 @@
     ]
   },
   "vulnerability_dismiss": {
-    "hash": "2ca6be602c6d54b6",
+    "hash": "e42f58823d98bdb1",
     "questions": [
       "can the orchestrating agent dismiss a security issue without me",
       "reasons allowed when dismissing a vulnerability",
       "E-LEAD-ONLY when the lead tries to dismiss",
       "why can't the lead dismiss a record from another constellation",
-      "dismiss fails with E-NOTE-REQUIRED",
+      "let the lead confirm a bug was already there without dismissing it",
       "E-START-FIRST on codex session",
       "does a subagent of the lead get to dismiss vulnerabilities",
       "what happens if i reopened it and the lead dismisses again"
