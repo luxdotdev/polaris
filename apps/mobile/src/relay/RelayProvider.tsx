@@ -161,11 +161,11 @@ export const RelayProvider = ({ children }: { readonly children: ReactNode }) =>
       if (!outcome.linked) return outcome;
       const before = new Set(linked.current().map(({ hostId }) => hostId));
 
-      const added = outcome.hosts.flatMap(({ hostId }) => (before.has(hostId) ? [] : [hostId]));
-
+      // Before the link clears its revoked mark: it never starts from what an earlier one left.
+      await homeCache?.forget(
+        outcome.hosts.flatMap(({ hostId }) => (before.has(hostId) ? [] : [hostId]))
+      );
       await linked.add(outcome.hosts, async () => {
-        // First: a new link never starts from what an earlier one left behind.
-        await homeCache?.forget(added);
         await saveLink(secrets, outcome.hosts);
       });
       device.current ??= makeRelayDevice(linkKeys);

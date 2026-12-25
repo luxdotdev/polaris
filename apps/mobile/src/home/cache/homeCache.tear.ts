@@ -8,6 +8,7 @@ import { Match } from "effect";
 import { createLinkedHosts, type LinkedHosts, restoreLinked } from "../../relay/linked.ts";
 import { emptyHostFeed } from "../feed/fold.ts";
 import { type CacheHandle, createHomeCache, type HomeCache, recordName } from "./homeCache.ts";
+import { recordText } from "./record.ts";
 
 interface Host {
   readonly hostId: string;
@@ -158,7 +159,13 @@ const open = (): App => {
     cache: cacheOf(() => app, fileSteps),
     linked: linkedOf(() => app, keychainSteps),
     handles: new Map(),
-    files: new Map(),
+    // What the launch before kept.
+    files: new Map(
+      HOSTS.map((id) => [
+        recordName(id),
+        recordText(id, { name: `${id}:0`, state: emptyHostFeed }, 0) ?? "",
+      ])
+    ),
     fileSteps,
     keychainSteps,
     keychain: HOSTS,
@@ -197,25 +204,21 @@ const unlink = (app: App, hostId: string) => {
   );
 };
 
-const link = (app: App, hostId: string) => {
-  const { cache, keychainSteps: steps } = app;
+const link = async (app: App, hostId: string) => {
+  const { cache, linked, keychainSteps: steps } = app;
 
-  const saved = async () => {
-    // As RelayProvider does.
-    await cache.forget([hostId]);
-    await step(steps, [], () => {
-      app.keychain = [...app.keychain.filter((id) => id !== hostId), hostId];
-    });
-  };
-
+  // As RelayProvider does.
+  await cache.forget([hostId]);
   app.links.set(hostId, (app.links.get(hostId) ?? 0) + 1);
-  app.linked.add([{ hostId }], saved).then(
-    () => {
-      // As RelayProvider does: one unlinked again while this was saving isn't connected.
-      if (app.linked.current().some((h) => h.hostId === hostId)) connect(app, hostId);
-    },
-    () => undefined
+
+  await linked.add([{ hostId }], () =>
+    step(steps, [], () => {
+      app.keychain = [...app.keychain.filter((id) => id !== hostId), hostId];
+    })
   );
+
+  // One unlinked again while this was saving isn't connected.
+  if (linked.current().some((h) => h.hostId === hostId)) connect(app, hostId);
 };
 
 const finish = (app: App, steps: Step[], refused: boolean) => {
@@ -258,7 +261,7 @@ const run = (app: App, act: Act): void =>
       feed: ({ hostId }) => feed(app, hostId),
       flush: () => void app.cache.flush(),
       unlink: ({ hostId }) => unlink(app, hostId),
-      link: ({ hostId }) => link(app, hostId),
+      link: ({ hostId }) => void link(app, hostId).catch(() => undefined),
       file: ({ refused }) => finish(app, app.fileSteps, refused),
       keychain: ({ refused }) => finish(app, app.keychainSteps, refused),
       relaunch: ({ landed }) => relaunch(app, landed),
@@ -321,7 +324,7 @@ export default test<Act, undefined, { phone: typeof phone }>({
       list.push(choice<Act>({ op: s.linked.includes(hostId) ? "unlink" : "link", hostId }));
 
     if (s.fileSteps > 0) {
-      list.push(choice<Act>({ op: "file", refused: false }, 6));
+      list.push(choice<Act>({ op: "file", refused: false }, 3));
       list.push(choice<Act>({ op: "file", refused: true }));
     }
 
