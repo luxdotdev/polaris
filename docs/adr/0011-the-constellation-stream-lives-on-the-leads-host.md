@@ -127,11 +127,23 @@ commits, and a dirty flag can't tell that commit from another edit.
   hears of the command, without holding it, so an edit in the first moments of a command can
   come before that snapshot. One not finished when the command ends doesn't count.
 - A completion waits at most 400 ms for its tree. A later tree completes the item again.
-- The directory is where the command says it went: its starting directory and each plain `cd`.
-  The state is unknown for a `cd` to a variable or a substitution, a `cd` right after a quote
-  (`sh -c 'cd …'` inside a longer command), `env -C`, `--chdir` or `-S`, and more than 32
-  changes of directory. Known limit: a tool's own directory option (`git -C`, `bun --cwd`,
-  `make -C`) isn't read, so such a check counts as run where the command started.
+- The directory is where the command says it went: its starting directory and each `cd` or `pushd`
+  to a plain path. `engine/commandDirectories.ts` follows the shell's own directory, and a subshell
+  gives it back at its closing bracket. It answers with every directory a check can have run in,
+  or that it doesn't know: a lost place costs a rerun, a wrong one a false Verified.
+  - Followed: subshells, nested, piped or in the background; `cd` with `-L`, `-P`, `-e` and `--`;
+    an absolute `cd` in a branch, loop or `{ … }`, which leaves the directory after it unsure.
+  - Unknown: `popd`; a `cd` in a pipeline or in the background; a relative `cd` in a branch, loop
+    or `{ … }`, after `||`, or after a `cd` that may not have run; `..` after `cd -P`; a `cd` to a
+    variable, substitution or glob, or inside text another command may run (`sh -c 'cd …'`); a
+    function, `case` or here-document beside a `cd`; brackets or quotes that don't pair up;
+    `env -C`, `--chdir` or `-S`; more than 32 changes of directory; a `cd` to what isn't a directory.
+  - Known limits, where a check counts as run where the text says: a tool's own directory option
+    (`git -C`, `bun --cwd`, `make -C`), a script the text sources or evaluates (`. ./env.sh`), a
+    `CDPATH` or shell option from outside the text, and `..` from a start reached by a symlink.
+  - A Lead whose Attempts all run on other Hosts has no checkout here to compare with, so a check
+    outside the integration checkout is one in another directory, not one nobody recorded. A check
+    that started elsewhere and went on into a checkout is unknown.
 - A Claim recorded before this has receipts without `code`. They still read, and an Attempt
   already accepted keeps its evidence. An Accept of such a Claim records them as reported.
 

@@ -22,6 +22,22 @@ export const LINEAR_CASES: ReadonlyArray<readonly [string, string]> = [
   ["env ", "-a "],
   ["env -", "a"],
   ["env ", "\\\n"],
+  ["cd a;", "("],
+  ["cd a;", "( "],
+  ["cd a;", "(true;"],
+  ["cd a;", "(true);"],
+  ["cd a;", "{ "],
+  ["cd a;", "if "],
+  ["cd a;", "$("],
+  ["cd a;", "$(a "],
+  ["cd a;", "${a"],
+  ["cd a;", "a'b'"],
+  ["cd a;", 'a"$b"'],
+  ["cd a;", "\\\n"],
+  ["cd a;", "#\n"],
+  ["cd a;", "1>"],
+  ["cd a;echo ", "cd "],
+  ["cd a;", "A=1 "],
 ];
 
 if (import.meta.main)
