@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { connect, createServer } from "node:net";
+import { Predicate } from "effect";
 import { type NetworkPath, openPath } from "./path.ts";
 
 const stops: Array<() => void> = [];
@@ -86,13 +88,53 @@ test("a path with a message on its way isn't quiet, and becomes so once it was a
   expect(heard).toEqual(["hello"]);
 });
 
-test("a Host that owes an answer has as long to give it as the caller says", async () => {
-  const path = await echoBehind(0, false);
-  const { socket, opened } = dial(path);
+test("bytes sent within one millisecond arrive in the order they were sent", async () => {
+  const count = 20_000;
+  const numbered = Array.from({ length: count }, (_, n) => String(n).padStart(6, "0"));
+
+  // Each number is a write of its own, as fast as the event loop turns.
+  const sender = createServer((socket) => {
+    const waiting = [...numbered];
+
+    const next = () => {
+      const text = waiting.shift();
+
+      if (text === undefined) return;
+      socket.write(text);
+      setImmediate(next);
+    };
+
+    next();
+  });
+
+  await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+  const bound = sender.address();
+
+  if (bound === null || Predicate.isString(bound)) throw new Error("the sender has no port");
+  const path = await openPath(`ws://127.0.0.1:${bound.port}/v1`, 60);
+  const phone = connect(Number(new URL(path.url).port), "127.0.0.1");
+  let heard = "";
+
+  stops.push(
+    path.stop,
+    () => void sender.close(),
+    () => void phone.destroy()
+  );
+  phone.on("data", (bytes) => {
+    heard += bytes.toString();
+  });
+  await until(() => heard.length >= count * 6);
+
+  expect(heard === numbered.join("")).toBe(true);
+});
+
+test("the relay's own answer doesn't end the wait for the Host's", async () => {
+  const path = await echoBehind(0);
+  const { socket, heard, opened } = dial(path);
   await opened;
 
-  socket.send("anyone?");
-  await until(() => !path.quiet(0, 40));
+  socket.send("the relay answers this at once");
+  await until(() => heard.length === 1);
   await until(() => path.quiet(0, 40));
 
   expect(path.quiet(0, 60_000)).toBe(false);

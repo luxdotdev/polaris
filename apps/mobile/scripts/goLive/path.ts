@@ -9,10 +9,7 @@ import { world } from "./clock.ts";
 /** Round trips before a wss connection carries its first byte: TCP, then TLS 1.3. */
 const DIAL_ROUND_TRIPS = 2;
 
-/** Real time without a byte or a timer after which nothing more is coming. */
-const QUIET_MS = 40;
-
-/** The same, with no connection a byte could arrive on. */
+/** Real time without a byte or a timer after which nothing more comes, with no working connection. */
 const UNREACHABLE_MS = 20;
 
 export interface NetworkPath {
@@ -24,8 +21,9 @@ export interface NetworkPath {
   readonly down: () => void;
   readonly up: () => void;
   /**
-   * Nothing is in flight or expected, so only the phone's own timers can change anything. While the
-   * phone spoke last, the Host gets `answerMs` of real time to answer.
+   * Nothing is in flight or expected, so only the phone's own timers can change anything. While a
+   * connection works, the Host gets `answerMs` of real time to answer, whatever came last: the
+   * relay answers a probe itself, long before a Host answers its ping.
    */
   readonly quiet: (lastTimer: number, answerMs: number) => boolean;
   readonly stop: () => void;
@@ -43,10 +41,10 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
   let refusing = false;
   let inFlight = 0;
   let lastByte = 0;
-  let phoneSpokeLast = false;
 
   /** One direction: hands on each step half a round trip later, in order, none before `opensAt`. */
-  const lane = (pipe: Pipe, delay: number, opensAt: number, fromPhone: boolean) => {
+  const lane = (pipe: Pipe, delay: number, opensAt: number) => {
+    const steps: Array<() => void> = [];
     let last = 0;
 
     return (deliver: () => void) => {
@@ -55,13 +53,16 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
 
       last = at;
       inFlight += 1;
+      steps.push(deliver);
 
       const arrive = () => {
+        // Timers round to a millisecond and can swap: whichever fires hands on the oldest step.
+        const oldest = steps.shift();
+
         inFlight -= 1;
         lastByte = world.now();
-        phoneSpokeLast = fromPhone;
 
-        if (!pipe.silent) deliver();
+        if (!pipe.silent) oldest?.();
       };
 
       if (at <= now) arrive();
@@ -82,8 +83,8 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
     const relay = connect({ host: target.hostname, port: Number(target.port) });
     const pipe: Pipe = { phone, relay, silent: false };
     const opensAt = world.now() + DIAL_ROUND_TRIPS * roundTrip;
-    const up = lane(pipe, roundTrip / 2, opensAt, true);
-    const downward = lane(pipe, roundTrip / 2, opensAt, false);
+    const up = lane(pipe, roundTrip / 2, opensAt);
+    const downward = lane(pipe, roundTrip / 2, opensAt);
 
     pipes.add(pipe);
     phone.setNoDelay(true);
@@ -108,12 +109,6 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
 
   const reachable = () => [...pipes].some((pipe) => !pipe.silent);
 
-  const patience = (answerMs: number) => {
-    if (!reachable()) return UNREACHABLE_MS;
-
-    return phoneSpokeLast ? answerMs : QUIET_MS;
-  };
-
   return {
     url: `ws://127.0.0.1:${bound.port}${target.pathname}`,
     blackHole: () => {
@@ -133,7 +128,8 @@ export const openPath = async (relayUrl: string, roundTrip: number): Promise<Net
       refusing = false;
     },
     quiet: (lastTimer, answerMs) =>
-      inFlight === 0 && world.now() - Math.max(lastByte, lastTimer) >= patience(answerMs),
+      inFlight === 0 &&
+      world.now() - Math.max(lastByte, lastTimer) >= (reachable() ? answerMs : UNREACHABLE_MS),
     stop: () => {
       for (const { phone, relay } of pipes) {
         phone.destroy();

@@ -45,8 +45,8 @@ const STUCK_MS = 30 * MINUTE;
 /** Real time a Host gets for an answer the measurement waits for, however busy this machine is. */
 const OWED_MS = 2_000;
 
-/** Between samples the phone speaks last with acknowledgements, which nobody answers. */
-const ACKNOWLEDGED_MS = 120;
+/** Between samples nothing is measured, and only the ping loop's answers may be due. */
+const BETWEEN_MS = 120;
 
 /** Lets time pass until `done`, skipping waits that only the phone's own timers can end. */
 const until = async (
@@ -72,7 +72,7 @@ const until = async (
 const pass = (bench: Bench, ms: number) => {
   const at = bench.clock.now() + ms;
 
-  return until(bench, () => bench.clock.now() >= at, ACKNOWLEDGED_MS, at);
+  return until(bench, () => bench.clock.now() >= at, BETWEEN_MS, at);
 };
 
 /** Opens the app with `open` and waits until every Host is Connected with its Snapshot. */
