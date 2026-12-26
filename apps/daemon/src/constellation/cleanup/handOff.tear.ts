@@ -2,7 +2,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  readdirSync,
+  mkdtempSync,
   realpathSync,
   rmSync,
   statSync,
@@ -412,16 +412,14 @@ const effectOf = (app: App, action: Act): Effect.Effect<unknown, unknown> => {
 const daemon = host<App, Act, Reply, Seen>({
   async open(ctx) {
     const scheduler = new EffectStepScheduler();
-    const tree = join(realpathSync.native(ctx.dataDir), "trees", "tree");
-
-    // A trial may be given an earlier one's directory, whose placements would come back.
-    for (const name of readdirSync(ctx.dataDir))
-      rmSync(join(ctx.dataDir, name), { recursive: true, force: true });
+    // A trial may be given an earlier one's directory, whose databases may still be open.
+    const dir = mkdtempSync(join(realpathSync.native(ctx.dataDir), "trial-"));
+    const tree = join(dir, "trees", "tree");
     mkdirSync(tree, { recursive: true });
 
     const app: App = {
       scheduler,
-      dir: ctx.dataDir,
+      dir,
       tree,
       gits: new Set(),
       seen: { intruders: 0, unmarked: 0, missed: 0, lost: 0, longestWait: 0 },

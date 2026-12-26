@@ -196,7 +196,10 @@ test(
   HEAVY_GIT_MS
 );
 
-test.each(['my"app', "my\\app", "v\u00e9lo"])(
+/** Windows allows neither a quote nor a backslash in a folder's name. */
+const FOLDERS = process.platform === "win32" ? ["v\u00e9lo"] : ['my"app', "my\\app", "v\u00e9lo"];
+
+test.each(FOLDERS)(
   "a removed Workspace's session wrote in a checkout whose folder is named %s",
   async (name) => {
     const { checkout, mine, theirs } = await pair(true, name);
