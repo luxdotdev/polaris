@@ -284,6 +284,30 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("path segments before an at sign", (n) => `${repeated("a/")(n)}@//b`),
   linearCase("quoted PINs", repeated('pin="1234" ')),
   linearCase("Tailscale keys before a slash", repeated("tskey-auth-a1b2c3d4e5f6a1b2/")),
+  linearCase("quoted values in a query", (n) => `https://h/?${repeated("a='b'&")(n)}`),
+  linearCase("quoted values in a path", (n) => `https://h/${repeated("U(a='b')/")(n)}`),
+  linearCase("quoted values in many URLs", repeated("https://h/?a='b'&c=d ")),
+  linearCase("a quoted value left open in many URLs", repeated("https://h/?a='b&")),
+  linearCase("quoted URLs in a query", (n) => `https://h/?${repeated("a='https://b:c@h/'&")(n)}`),
+  linearCase("URLs inside a path", repeated("https://b:c@h/")),
+  linearCase(
+    "encoded URLs inside a path",
+    (n) => `https://h/${repeated("https%3A%2F%2Fb%3Ac%40h/")(n)}`
+  ),
+  linearCase("at signs in a nested login", (n) => `https://h/?a=https://b:${repeated("c@")(n)}`),
+  linearCase("logins with marks", repeated("bob:1@:!")),
+  linearCase("logins of digits and marks", (n) => `bob:${repeated("1:2@")(n)}`),
+  linearCase("logins before a path", repeated("bob:a1b2c3@h:/")),
+  linearCase("quoted Oracle logins", repeated('connect "a/b c@d ')),
+  linearCase("Oracle targets", repeated("target=a/b@c ")),
+  linearCase("at signs in an Oracle password", (n) => `sqlplus a/${repeated("b@")(n)}`),
+  linearCase("Oracle descriptors", repeated("a/b@(DESCRIPTION=(")),
+  linearCase("Oracle logins at an IPv6 address", repeated("a/b@[::1")),
+  linearCase("random words on the next line", repeated('client secret\n["Ab1')),
+  linearCase("escaped quotes after a name", repeated('client_secret \\\\\\"')),
+  linearCase("spaced key names", repeated("api key: ")),
+  linearCase("Redis prompts", repeated("redis-cli AUTH ")),
+  linearCase("padded tokens in a query", (n) => `https://h/?${"Ab1".repeat(n / 3)}==`),
 ];
 
 /** The cases that hold a URL: `redactUrls` reads one by rules of its own. */
@@ -292,6 +316,7 @@ export const URL_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = REDACT_LINEAR_C
 );
 
 const shellUnits: ReadonlyArray<string> = [
+  '"secret":{\n',
   "<password: ` ",
   "`@hhttps://x:",
   "`TOKEN=https://x:;|",

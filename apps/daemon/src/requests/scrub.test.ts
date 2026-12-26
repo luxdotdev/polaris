@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { attributes } from "../traces/redact.ts";
 import { masker } from "./record.ts";
+import { scrubPathAndQuery } from "./scrub.ts";
 
 // Split and built at runtime so that secret scanners don't flag the fixtures.
 const value = ["Zx9Qk7Lm2V", "p4Rt8WsY3nB"].join("");
@@ -115,4 +116,16 @@ test.each([
   ["url.path", "/a/b@c/d"],
 ])("the attribute %s without a credential stays as it is: %s", (key, text) => {
   expect(attribute(key, text)).toEqual({ [key]: text });
+});
+
+test.each([
+  ["/a/bob%3Ahunter2%40db.internal/x", "/a/[redacted]/x"],
+  ["/a/bob%253Ahunter2%2540db.internal/x", "/a/[redacted]/x"],
+  ["/a/50%-bob%253Ahunter2%2540db.internal/x", "/a/[redacted]/x"],
+  ["/a/bob%3Ahunter2%40db.internal%/x", "/a/[redacted]/x"],
+  ["/a/%ff-bob%3Ahunter2%40db.internal/x", "/a/[redacted]/x"],
+  ["/a/50%/b%ff", "/a/50%/b%ff"],
+  ["/a/100%2525/b%2520c", "/a/100%2525/b%2520c"],
+])("a path's segment is read through its percent-encoding: %s", (path, expected) => {
+  expect(scrubPathAndQuery(path)).toBe(expected);
 });

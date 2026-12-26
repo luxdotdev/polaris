@@ -133,7 +133,7 @@ const vendorTokens = [
 const jwt = String.raw`(?<![A-Za-z0-9])eyJ[\w-]{0,4096}\.[\w-]+\.[\w-]+`;
 
 // An org token can contain `=` inside its payload, before the separator and secret.
-export const sentryOrgToken = /sntrys_[A-Za-z0-9+/]{16,}={0,2}_[A-Za-z0-9+/]{43}(?![\w+/-])/y;
+export const sentryOrgToken = /sntrys_[A-Za-z0-9+/]{16,}={0,2}_[A-Za-z0-9+/]{43}(?![\w+-])/y;
 
 const newerTokens = [
   "apify_api_[A-Za-z0-9_-]{20,}",
@@ -143,10 +143,10 @@ const newerTokens = [
   "glsa_[A-Za-z0-9]{32}_[a-f0-9]{8}",
   "glc_[A-Za-z0-9_-]{20,}",
   "xai-[A-Za-z0-9_]{80}",
-  "tskey-(?<!-tskey-)(?:[A-Za-z0-9-]{16,256}--TL[A-Za-z0-9+/]{16,}-[A-Za-z0-9+/]{43}(?![+/])|[A-Za-z0-9-]{16,}(?!\\+))",
+  "tskey-(?<!-tskey-)(?:[A-Za-z0-9-]{16,256}--TL[A-Za-z0-9+/]{16,}-[A-Za-z0-9+/]{43}(?!\\+)|[A-Za-z0-9-]{16,}(?!\\+))",
   sentryOrgToken.source,
   "tvly-[A-Za-z0-9_-]{20,}",
-  "FlyV1 fm2_[A-Za-z0-9_+/-]{32,}={0,2}(?![+/=])",
+  "FlyV1 fm2_[A-Za-z0-9_+/-]{32,}={0,2}(?![+=])",
   String.raw`1//(?<![./-]1//)[A-Za-z0-9_-]{40,509}(?!/)`,
   "ntn_[A-Za-z0-9_-]{32,}",
   String.raw`r8_(?=[\w-]{0,36}\d)[\w-]{37}`,

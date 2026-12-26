@@ -25,6 +25,7 @@ import {
   type Range,
   separatorSource,
   spaces,
+  scanApart,
   stopAt,
   stopFor,
   valueEnd,
@@ -205,8 +206,11 @@ const location = /\d+(?::\d+)?\)?(?![\w:?&#=])/y;
 // `API Key:` and `AWS Secret Access Key [None]:` name a credential across capitalised words.
 const titleWords = /(?:[A-Z][\w-]*[^\S\r\n]){1,3}$/;
 
+const keyKind = /\b(?:api|access|secret|private|auth)[^\S\r\n]$/;
+
 const sensitiveName = (text: string, name: string, before: number): boolean =>
   sensitive(name) ||
+  (name === "key" && keyKind.test(text.slice(Math.max(0, before - 16), before))) ||
   sensitive(`${titleWords.exec(text.slice(Math.max(0, before - 64), before))?.[0] ?? ""}${name}`);
 
 const valueGap = /(?:[^\S\r\n]|%(?:25){0,8}20)*/y;
@@ -335,7 +339,7 @@ const fieldEnd = (text: string, start: number, mapping: number): number | undefi
 
   if (!isBracketValue(text, start)) return endOf(bareField, text, start);
   const window = text.slice(start, start + MAX_BRACKET);
-  const close = bracketEnd(window, 0);
+  const close = scanApart(() => bracketEnd(window, 0));
 
   return close < window.length ? start + close : undefined;
 };

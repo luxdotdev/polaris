@@ -8,8 +8,8 @@ const RUN_BOUNDARY = /([\s"<>]+)/;
 
 const PERCENT_ESCAPE = /%[0-9A-Fa-f]{2}/;
 
-/** Percent escapes become bytes; literal text stays its own UTF-8 bytes. */
-const percentDecoded = (run: string) =>
+/** Percent escapes become bytes; literal text, a stray `%` too, stays its own UTF-8 bytes. */
+export const percentDecoded = (run: string) =>
   Buffer.concat(
     run
       .split(/(%[0-9A-Fa-f]{2})/)
