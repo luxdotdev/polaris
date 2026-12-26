@@ -690,10 +690,11 @@ export const netrcCredential = (text: string, match: RegExpExecArray, offset: nu
   return credential(text, start, valueEnd(text, start, "word"));
 };
 
-/** Redis's command, alone on its line or after its prompt. */
+/** Redis's command, alone on its line, after its prompt or after `redis-cli`. */
 export const redisAuth = /\bAUTH(?=[^\S\r\n]+\S)/;
 
-const redisPrompt = /(?:^|[\r\n])[^\S\r\n]{0,64}(?:[\w.:[\]-]{1,128}>[^\S\r\n]{0,16})?$/;
+const redisPrompt =
+  /(?:^|[\r\n])[^\S\r\n]{0,64}(?:[\w.:[\]-]{1,128}>[^\S\r\n]{0,16})?$|\bredis-cli\b[^\r\n;|&]{0,128}[^\S\r\n]$/;
 
 const redisWord =
   /[^\S\r\n]+(?=[^\s\d]{0,256}\d)(?=[^\sA-Za-z]{0,256}[A-Za-z])[^\s:()[\]{}]{6,256}[^\S\r\n]*(?![^\r\n])/y;
@@ -830,7 +831,7 @@ export const tupleCredential = (text: string, label: string, index: number, offs
  * asked for here, so prose costs no call.
  */
 export const named = new RegExp(
-  String.raw`(?<![\w.$/-])(?<named>[\w.-]{2,128})(?![\w.-])(?=[\s：])(?=${spacedGap.source}["'\x60]?(?=[A-Za-z_-]{0,255}\d)[\w-]{12})`
+  String.raw`(?<![\w.$/-])(?<named>[\w.-]{2,128})(?![\w.-])(?=[\s：])(?=${spacedGap.source}(?:\\{0,8}["'\x60])?(?=[A-Za-z_-]{0,255}\d)[\w-]{12})`
 );
 
 // `server.key` and `prod.token` are files. A session's id, a passed test and an `auth` module are records.

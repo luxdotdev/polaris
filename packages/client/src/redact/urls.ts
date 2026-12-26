@@ -1,7 +1,7 @@
-import { querySecret, sensitive, vendorToken } from "./keys.ts";
+import { paddedToken, querySecret, sensitive, vendorToken } from "./keys.ts";
 import { isPlainLogin, serviceScheme } from "./commands.ts";
 import { isWeakName, nameField, weakCredential } from "./pairs.ts";
-import { marker } from "./scan.ts";
+import { closeOf, endOf, marker, openLength, type Span, valueEnd } from "./scan.ts";
 
 // A quote or angle bracket belongs to a password only before more of it: `"https://h:80","a@b"` has none.
 const loginQuote = String.raw`\\{0,8}["'<>](?:(?<=:\\{0,8}.)(?=\w)|(?<!:\\{0,8}.)(?![\s,:;}\])>"'<\\]|$))`;
@@ -53,9 +53,12 @@ const entityValue = new RegExp(
 // list when that has a login, at an escape or an encoded quote, but not at an encoded `&` or `=` (V-253).
 
 // Plain runs are one character class: a group repeated per character overflowed the regex stack (ENG-1516).
-export const urlToken = new RegExp(
-  String.raw`${urlStart}(?:[^\s<>"'\\;,|)]+|(?<=&(?:amp|#0{0,4}38|#x0{0,4}26));|(?<!&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]));(?![\w.%-]+=|${nextLogin})|[,|)](?![\w.%-]+=|${nextLogin})|\\{1,8}(?=u00(?:26|3d))|${loginBackslash})+`
-);
+const urlRest = String.raw`(?:[^\s<>"'\\;,|)]+|(?<=&(?:amp|#0{0,4}38|#x0{0,4}26));|(?<!&(?:quot|apos|#0{0,4}3[49]|#x0{0,4}2[27]));(?![\w.%-]+=|${nextLogin})|[,|)](?![\w.%-]+=|${nextLogin})|\\{1,8}(?=u00(?:26|3d))|${loginBackslash})+`;
+
+export const urlToken = new RegExp(`${urlStart}${urlRest}`);
+
+// What follows a quoted value in a URL.
+const urlTail = new RegExp(String.raw`(?:(?=[)&?#;,])${urlRest})?`, "iy");
 
 // A run of backslashes is tried once, from its start.
 const encodedAmpersand = String.raw`&(?:amp|#0{0,4}38|#x0{0,4}26);|(?<!\\)\\+u0026`;
@@ -181,15 +184,20 @@ const nestedSecret = (decoded: string): boolean => {
 
   if (!decoded.includes("=")) return false;
 
-  for (const { 1: key = "" } of decoded.matchAll(nestedKey)) {
-    if (querySecret(key) || querySecret(key.slice(key.lastIndexOf(",") + 1))) return true;
+  for (const { 0: pair, 1: key = "", index } of decoded.matchAll(nestedKey)) {
+    const name = key.slice(key.lastIndexOf(",") + 1);
+
+    if (querySecret(key) || querySecret(name)) return true;
+
+    if (isWeakName(name) && weakCredential(name, decoded, index + pair.length)) return true;
   }
 
   return false;
 };
 
 // A token-shaped value, or a nested URL or query carrying a credential, is secret under any key.
-const secretValue = (value: string): boolean => layers(value).some(nestedSecret);
+const secretValue = (value: string): boolean =>
+  vendorToken.test(value) || layers(value).some(nestedSecret);
 
 // Drivers split userinfo on the last `@`, so a password may hold `/`, `?` or `#`. After a colon, up to
 // five digits and a `/` are a port: `host:8080/@scope` can't be told from a password `8080/`.
@@ -204,7 +212,7 @@ const scrubFirstLogin = (url: string): string => {
 };
 
 // `https://proxy/https://bob:x@host/`: a login of a URL in the path.
-const pathLogin = /:\/\/(?:[^\s/?#@]*|[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s?#@]{1,1024})@/g;
+const pathLogin = /:\/\/(?:[^\s/?#]*|[^\s/?#@:]{0,256}:(?!\d{0,5}(?:[/?#]|$))[^\s?#]{1,1024})@/g;
 
 const pathSlashLogin = new RegExp(slashLogin.source, "gi");
 
@@ -298,8 +306,20 @@ const scrubPath = (url: string): string => {
   return safe === path ? url : url.slice(0, pathStart) + safe + url.slice(end);
 };
 
+const holdsPadded = /sntrys_|AT[ACS]TT3/;
+
+// A token whose own `=` would read as a pair's.
+const startsPadded = (plain: string): boolean => endOf(paddedToken, plain, 0) > 0;
+
 // One pair with its leading separator of `lead` characters.
 const scrubPair = (pair: string, lead: number): string => {
+  if (
+    holdsPadded.test(pair) &&
+    [pair.slice(lead), ...layers(pair.slice(lead))].some(startsPadded)
+  ) {
+    return pair.slice(0, lead) + marker;
+  }
+
   const equals = pairEquals.exec(pair);
 
   // A bare `#sk-…` or `?sk-…`: the vendor's token alone, or an encoded one with all around it.
@@ -394,27 +414,100 @@ const listItems = (url: string): ReadonlyArray<string> => {
 
 export const scrubUrl = (url: string): string => listItems(url).map(scrubOne).join("");
 
+/** What `scrubUrl` hid, by what it kept: the text between two markers is found again in the URL, unless that is unclear. */
+export const hiddenIn = (url: string, safeUrl: string): ReadonlyArray<Span> | undefined => {
+  const hidden: Span[] = [];
+  const kept = safeUrl.split(marker);
+  let at = kept[0]?.length ?? 0;
+
+  for (let index = 1; index < kept.length; index++) {
+    const part = kept[index] ?? "";
+    const last = index === kept.length - 1;
+    const next = last ? url.length - part.length : url.indexOf(part, at);
+
+    if (next < at) return;
+    hidden.push({ start: at, end: next });
+    at = next + part.length;
+  }
+
+  return hidden;
+};
+
 const endsInEquals = new RegExp(`(?:${segmentEquals.source}|${encodedEquals})$`, "i");
 
 // What may follow the quote that closes a string or an attribute, or a glued shell word.
 const closesQuote = /^(?:$|[\s+),;:\]}<>.\\])/;
 
-/** Whether a URL ends in `password=`, before a quote that opens its value; `next` is what follows the quote. */
-export const opensQuotedValue = (url: string, next: string): boolean =>
-  !closesQuote.test(next) && endsInEquals.test(url) && scrubUrl(`${url}0`).endsWith(marker);
+// Stands for the URL that the text after a quoted value was cut from: its path, or its query after a `&`.
+const baseFor = (rest: string): string => (rest.startsWith("&") ? "https://x/?" : "https://x/");
+
+const weakWord = /^[\w-]{4,256}$/;
+
+// Whether a URL up to its last `=` names a credential, for a value that may need its own shape (V-529).
+const namesQuoted = (url: string, value: string): boolean =>
+  scrubUrl(url + (weakWord.test(value) ? value : "0")).endsWith(marker);
+
+// The quoted value at `at` after a URL that ends in `=`: where it ends, and whether it is secret.
+const quotedAt = (text: string, at: number, url: string) => {
+  const open = openLength(text, at);
+
+  if (open === 0 || !endsInEquals.test(url) || closesQuote.test(text.charAt(at + open))) return;
+  const close = closeOf(text, at, false);
+  const value = close > at ? text.slice(at + open, close - open) : "";
+
+  if (namesQuoted(url, value)) return { end: valueEnd(text, at, "word"), secret: true };
+
+  return close > at ? { end: close, secret: secretValue(value) } : undefined;
+};
+
+/**
+ * What to hide after a URL that ends before a quoted value, `Users(name='x')?token=y`: that value, and
+ * any in the rest of the URL. `once` reads the first value only.
+ */
+export const quotedRest = (text: string, from: number, url: string, once: boolean) => {
+  const hidden: Span[] = [];
+  let before = url;
+  let end = from;
+
+  for (let next = quotedAt(text, end, before); next !== undefined;) {
+    if (next.secret) hidden.push({ start: end, end: next.end });
+    const start = next.end;
+
+    end = endOf(urlTail, text, start);
+
+    if (once) break;
+    const rest = text.slice(start, end);
+    const base = baseFor(rest);
+
+    before = base + rest;
+
+    for (const span of hiddenIn(before, scrubUrl(before)) ?? [
+      { start: base.length, end: before.length },
+    ]) {
+      if (span.end > span.start) {
+        hidden.push({
+          start: start + span.start - base.length,
+          end: start + span.end - base.length,
+        });
+      }
+    }
+
+    next = quotedAt(text, end, before);
+  }
+
+  return { hidden, end };
+};
 
 /** `?password=[redacted]` without its marker: the value stands in quotes after it. */
 export const withoutEmptyValue = (safe: string): string =>
   safe.endsWith(marker) ? safe.slice(0, -marker.length) : safe;
 
-const BASE = "https://x/";
+const withoutQuotes = (quoted: string): string =>
+  quoted.slice(1, quoted.length > 1 && quoted.at(-1) === quoted[0] ? -1 : undefined);
 
 // A quoted value under any other name: a secret by itself, or text that may hold a URL.
-const scrubOther = (quoted: string): string => {
-  const inner = quoted.slice(1, quoted.at(-1) === quoted[0] ? -1 : undefined);
-
-  return secretValue(inner) ? marker : redactUrls(quoted);
-};
+const scrubOther = (quoted: string): string =>
+  secretValue(withoutQuotes(quoted)) ? marker : redactUrls(quoted);
 
 // The rest holds quoted values and what is between them: a value goes whole when its name is secret.
 const scrubQuoted = (_: string, url: string, rest: string): string => {
@@ -427,13 +520,16 @@ const scrubQuoted = (_: string, url: string, rest: string): string => {
   let before = url;
 
   for (let index = 1; index < parts.length; index += 2) {
-    const secret = scrubUrl(`${before}0`).endsWith(marker);
+    const quoted = parts[index] ?? "";
+    const secret = namesQuoted(before, withoutQuotes(quoted));
     const after = parts[index + 1] ?? "";
 
     if (secret) safe.push(withoutEmptyValue(safe.pop() ?? ""), marker);
-    else safe.push(scrubOther(parts[index] ?? ""));
-    before = BASE + after;
-    safe.push(scrubUrl(before).replace(entityValue, "").slice(BASE.length));
+    else safe.push(scrubOther(quoted));
+    const base = baseFor(after);
+
+    before = base + after;
+    safe.push(scrubUrl(before).replace(entityValue, "").slice(base.length));
   }
 
   // The login of a URL inside a quoted value may hold the quote that seemed to close it.

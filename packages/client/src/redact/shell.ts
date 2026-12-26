@@ -1,6 +1,17 @@
 /** Shell text as scripts of commands and words: where a value ends and what in it runs (V-547). */
 import * as names from "./keys.ts";
-import { backtickEnd, endOf, pieces, type Span, unescapedIn } from "./scan.ts";
+import {
+  backtickEnd,
+  data,
+  endOf,
+  loginWord,
+  mayBeCode,
+  pastCode,
+  pieces,
+  type Range,
+  type Span,
+  unescapedIn,
+} from "./scan.ts";
 
 /** `$(…)`, `` `…` `` or `<(…)`, with the script inside it. */
 export type Substitution = Span & { readonly script: Script; readonly backtick: boolean };
@@ -460,13 +471,9 @@ type View = {
   readonly quoted: Map<number, View | undefined>;
 };
 
-/** What a rule hides. `word` ends with its shell word; `key` is where the name that it stands under starts. */
-export type Hidden = Span & {
-  readonly word: boolean;
-  readonly key?: number;
-  /** A part of a URL: the last one may go on past the URL, up to a `&` or `#`. */
-  readonly url?: "last" | "inside";
-};
+/** What a rule hides. `word` ends with its shell word; `key` is where its name starts; `login` is a password. */
+export type Hidden = Span &
+  Pick<Range, "login" | "url"> & { readonly word: boolean; readonly key?: number };
 
 type Mapping = Pick<View, "depth" | "toOuter" | "toInner">;
 
@@ -824,13 +831,12 @@ const isEmpty = (view: View, place: Place, hidden: Hidden): boolean => {
 };
 
 const inQuotes = (inner: View, quote: Quote, hidden: Hidden): ReadonlyArray<Span> | undefined => {
-  const { start, end, word, key } = hidden;
+  const { start, end, key, ...rest } = hidden;
 
   const within: Hidden = {
+    ...rest,
     start: inner.toInner(start),
     end: inner.toInner(Math.min(end, quote.to)),
-    word,
-    ...(hidden.url !== undefined && { url: hidden.url }),
     ...(key !== undefined && key >= quote.from && { key: inner.toInner(key) }),
   };
 
@@ -915,13 +921,6 @@ const afterQuote = (view: View, hidden: Hidden, { end }: Quote, word: Word) => {
   return visibleIn(view, { ...hidden, ...rest }) ?? [rest];
 };
 
-// A quote in the code ended the range early: the value goes on after the code.
-const pastCode = (view: View, hidden: Hidden, after: number, end: number): Span => {
-  const part = hidden.url === "last" ? view.text.slice(after, end).search(/[&#]/) : -1;
-
-  return { start: hidden.start, end: part < 0 ? end : after + part };
-};
-
 /** What of a hidden range is a value, where some of it is code; undefined when all of it is. */
 const visibleIn = (view: View, hidden: Hidden): ReadonlyArray<Span> | undefined => {
   const { start } = hidden;
@@ -931,6 +930,9 @@ const visibleIn = (view: View, hidden: Hidden): ReadonlyArray<Span> | undefined 
 
   if (isEmpty(view, place, hidden)) return [];
   const { word, command } = place;
+  const login = view.strict && view.depth > 0 ? loginWord(view.text, hidden, word?.end) : undefined;
+
+  if (login !== undefined) return login;
   const quote = around(word, start);
 
   if (word !== undefined && quote?.to === start && isTool(view, command)) {
@@ -952,18 +954,10 @@ const visibleIn = (view: View, hidden: Hidden): ReadonlyArray<Span> | undefined 
     return pieces(view.text, span, inside);
   }
 
-  const rest = pastCode(view, hidden, after, quote?.to ?? word.end);
+  const rest = pastCode(view.text, hidden, after, quote?.to ?? word.end);
 
   return pieces(view.text, rest, codeInside(view, place, rest));
 };
-
-// JSON and markup are data, whatever words they hold.
-const data = /^\s*(?:\{\s*["'}]|\[\s*[{["'\d]|<[\w!?/])/;
-
-// What may be code, or a quote or an escape that the range cut open.
-const mayBeCode = (value: string): boolean =>
-  /[\s;&|<>()$`]|\\$/.test(value) ||
-  (/^["']/.test(value) && (value.length === 1 || value.at(-1) !== value[0]));
 
 type Line = Span & { readonly view: View | undefined };
 
