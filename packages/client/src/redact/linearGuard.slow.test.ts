@@ -1,12 +1,8 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { redactCommand, redactText, redactUrls, redactWith, tokensWith } from "./index.ts";
-import {
-  expectLinear,
-  REDACT_LINEAR_CASES,
-  SHELL_LINEAR_CASES,
-  URL_LINEAR_CASES,
-} from "./linear.testing.ts";
+import { expectLinear } from "./linear.testing.ts";
+import { GUARD_RUNS } from "./linearGuard.runner.testing.ts";
 import { key } from "./pairs.ts";
 import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
 
@@ -14,8 +10,15 @@ import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.tes
 // a few seconds at most while a quadratic regex takes minutes and hits the hang guard.
 const HANG_GUARD_MS = 60_000;
 
-// All the inputs take 20 s on a Mac Studio, and a few times that on a busy CI runner.
 const ALL_CASES_MS = 600_000;
+
+// The watchdog kills a run that is silent for 300 s; all the inputs in one test took 240 s in CI.
+const PART_SIZE = 30;
+
+const parts = Array.from({ length: Math.ceil(GUARD_RUNS.length / PART_SIZE) }, (_, part) => ({
+  from: part * PART_SIZE,
+  to: Math.min((part + 1) * PART_SIZE, GUARD_RUNS.length),
+}));
 
 const runner = fileURLToPath(new URL("./linearGuard.runner.testing.ts", import.meta.url));
 
@@ -43,10 +46,10 @@ const readLines = async (
   if (rest !== "") onLine(rest);
 };
 
-test(
-  "redactText completes every quadratic-risk shape without hitting the hang guard (V-241)",
-  async () => {
-    const child = Bun.spawn([process.execPath, runner], {
+test.each(parts)(
+  "the redactor completes quadratic-risk shapes $from to $to without hitting the hang guard (V-241)",
+  async ({ from, to }) => {
+    const child = Bun.spawn([process.execPath, runner, String(from), String(to)], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -69,11 +72,9 @@ test(
 
     expect(
       exitCode,
-      `redactText hung or failed on "${currentCase}" (exit=${exitCode}, signal=${child.signalCode}, stderr=${stderr})`
+      `the redactor hung or failed on "${currentCase}" (exit=${exitCode}, signal=${child.signalCode}, stderr=${stderr})`
     ).toBe(0);
-    expect(completed).toBe(
-      REDACT_LINEAR_CASES.length + 2 * SHELL_LINEAR_CASES.length + URL_LINEAR_CASES.length
-    );
+    expect(completed).toBe(to - from);
   },
   ALL_CASES_MS
 );
