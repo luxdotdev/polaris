@@ -32,6 +32,7 @@ const ELECTRON = `
   const nativeTheme = Object.assign(new EventEmitter(), { shouldUseDarkColors: true });
   const ipc = { handle: new Map(), on: new Map() };
   mock.module("electron", () => ({
+    BaseWindow: class {},
     app: { focus() {} },
     BrowserWindow, Menu: {}, nativeTheme, dialog: {}, net: {}, session: {},
     screen: { getAllDisplays: () => [area], getPrimaryDisplay: () => area },

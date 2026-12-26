@@ -36,6 +36,8 @@ class FakeDebuggee implements CdpDebuggee {
   private readonly detachListeners = new Set<DetachListener>();
   private readonly messageListeners = new Set<MessageListener>();
   failAttach = false;
+  /** The tab's screenshot, for the test to settle. */
+  readonly shot = Promise.withResolvers<CdpJson>();
 
   attach(): void {
     if (this.failAttach) throw new Error("Debugger is already attached");
@@ -56,6 +58,8 @@ class FakeDebuggee implements CdpDebuggee {
 
     if (method === "Runtime.evaluate" && params !== undefined && "hang" in Object(params))
       return new Promise(() => undefined);
+
+    if (method === "Page.captureScreenshot") return this.shot.promise;
 
     if (method === "Runtime.evaluate") return Promise.resolve({ result: { value: 42 } });
 
@@ -138,6 +142,7 @@ const fakeTabs = () => {
   const debuggees = new Map<string, FakeDebuggee>();
   const listeners = new Map<SessionId, Set<(event: BrowserTabEvent) => void>>();
   const driving = new Map<string, boolean>();
+  const drawing = new Set<string>();
   const opened: Array<OpenTabInput> = [];
   const closed: Array<string> = [];
   const gates: Array<() => void> = [];
@@ -174,6 +179,11 @@ const fakeTabs = () => {
       Array.from(tabs.values()).filter((t) => t.sessionId === sessionId),
     hasTabs: (_host, sessionId) => Array.from(tabs.values()).some((t) => t.sessionId === sessionId),
     debuggeeOf: (tabId) => debuggees.get(tabId) ?? null,
+    keepDrawing: (tabId) => {
+      drawing.add(tabId);
+
+      return () => void drawing.delete(tabId);
+    },
     openTab: async (input) => {
       opened.push(input);
 
@@ -215,7 +225,7 @@ const fakeTabs = () => {
     return () => gates.splice(0).forEach((release) => release());
   };
 
-  return { port, add, debuggee, publish, driving, opened, closed, tabs, holdOpening };
+  return { port, add, debuggee, publish, driving, drawing, opened, closed, tabs, holdOpening };
 };
 
 const SessionResult = Schema.Struct({ sessionId: Schema.String });
@@ -228,7 +238,11 @@ const sessionOf = (message: CdpMessage) =>
 const targetOf = (message: CdpMessage) =>
   Schema.decodeUnknownSync(TargetResult)(message.result).targetId;
 
-const facadeOn = (world: ReturnType<typeof fakeTabs>, sessionId = mine) => {
+const facadeOn = (
+  world: ReturnType<typeof fakeTabs>,
+  sessionId = mine,
+  captureTimeoutMs = 60_000
+) => {
   const sent: Array<CdpMessage> = [];
   const overflows: Array<string> = [];
 
@@ -239,6 +253,7 @@ const facadeOn = (world: ReturnType<typeof fakeTabs>, sessionId = mine) => {
     send: (message) => sent.push(message),
     versions: { chrome: "140.0.0.0", v8: "14.0", userAgent: "Polaris Test" },
     overflow: (reason) => overflows.push(reason),
+    captureTimeoutMs,
   });
 
   const call = async (
@@ -798,4 +813,57 @@ test("a tab that finishes opening after the facade closed is never attached, and
   expect(world.closed).toEqual(["tab-1"]);
   expect(world.driving.get("tab-1")).toBeUndefined();
   expect(sent.some((m) => m.id === 2)).toBe(false);
+});
+
+/** An agent attached to a tab, whose screenshot is under way. */
+const screenshotUnderWay = async (captureTimeoutMs?: number) => {
+  const world = fakeTabs();
+  const { tabId } = world.add(mine, "http://localhost:3000/");
+  const agent = facadeOn(world, mine, captureTimeoutMs);
+
+  const session = sessionOf(
+    await agent.call(1, "Target.attachToTarget", { targetId: tabId, flatten: true })
+  );
+
+  agent.facade.receive({ id: 2, method: "Page.captureScreenshot", sessionId: session });
+  const reply = () => agent.sent.find((message) => message.id === 2);
+
+  return { ...agent, world, tabId, debuggee: world.debuggee(tabId), reply };
+};
+
+test("a tab draws for its screenshot, and only until it is taken", async () => {
+  const { world, tabId, debuggee, reply } = await screenshotUnderWay();
+
+  expect([...world.drawing]).toEqual([tabId]);
+  debuggee.shot.resolve({ data: "png" });
+  await Bun.sleep(0);
+  expect(reply()?.result).toEqual({ data: "png" });
+  expect([...world.drawing]).toEqual([]);
+});
+
+test("a screenshot past its timeout fails and ends the page's script, and the tab draws until Chromium settles it", async () => {
+  const { world, tabId, debuggee, reply } = await screenshotUnderWay(1);
+
+  while (reply() === undefined) await Bun.sleep(1);
+  expect(reply()?.error?.message).toContain("no screenshot");
+  expect(debuggee.commands.map(({ method }) => method)).toContain("Runtime.terminateExecution");
+  expect([...world.drawing]).toEqual([tabId]);
+
+  debuggee.shot.resolve({ data: "late" });
+  await Bun.sleep(0);
+  expect([...world.drawing]).toEqual([]);
+});
+
+test("an agent that leaves mid-screenshot leaves the tab drawing and attached until it settles", async () => {
+  const { facade, world, tabId, debuggee } = await screenshotUnderWay();
+
+  facade.close();
+  expect(world.driving.get(tabId)).toBe(false);
+  expect(debuggee.attached).toBe(true);
+  expect([...world.drawing]).toEqual([tabId]);
+
+  debuggee.shot.resolve({ data: "late" });
+  await Bun.sleep(0);
+  expect(debuggee.attached).toBe(false);
+  expect([...world.drawing]).toEqual([]);
 });

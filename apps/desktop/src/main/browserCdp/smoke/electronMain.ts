@@ -133,6 +133,8 @@ const tabs: CdpTabs = {
   sessionTabs: (_host, sessionId) => sessionTabs(sessionId),
   hasTabs: (_host, sessionId) => sessionTabs(sessionId).length > 0,
   debuggeeOf: (tabId) => held.get(tabId)?.view.webContents.debugger ?? null,
+  // Its tabs are always laid out in a window that draws.
+  keepDrawing: () => () => undefined,
   openTab: (input) => open(input.sessionId, input.url, input.openedBy),
   closeTab: async ({ tabId }) => {
     const entry = held.get(tabId);
