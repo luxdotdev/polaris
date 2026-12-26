@@ -23,6 +23,14 @@ interface WorktreeRecord {
   branch: string | null;
   bare: boolean;
   lockReason: string | null;
+  prunable: boolean;
+}
+
+/** One entry of git's registry, with git's own word on whether it is stale. */
+export interface RegisteredWorktree {
+  readonly info: WorktreeInfo;
+  /** Git finds no worktree at its path and it isn't locked; an unmounted volume reads the same. */
+  readonly prunable: boolean;
 }
 
 /** One `key value` field of a worktree record. */
@@ -31,6 +39,7 @@ const applyField = (record: WorktreeRecord, key: string, value: string) => {
   else if (key === "branch") record.branch = value.replace(/^refs\/heads\//, "");
   else if (key === "bare") record.bare = true;
   else if (key === "locked") record.lockReason = value;
+  else if (key === "prunable") record.prunable = true;
 };
 
 const toInfo = (record: WorktreeRecord, isMain: boolean): WorktreeInfo => {
@@ -47,13 +56,14 @@ const toInfo = (record: WorktreeRecord, isMain: boolean): WorktreeInfo => {
 };
 
 /** Parses `git worktree list --porcelain -z`. The first record is the main worktree. */
-export const parseWorktreeList = (output: string): Array<WorktreeInfo> => {
-  const worktrees: Array<WorktreeInfo> = [];
+export const parseRegistry = (output: string): Array<RegisteredWorktree> => {
+  const worktrees: Array<RegisteredWorktree> = [];
   let current: WorktreeRecord | null = null;
 
   const flush = () => {
     if (current !== null && !current.bare) {
-      worktrees.push(toInfo(current, worktrees.length === 0));
+      const info = toInfo(current, worktrees.length === 0);
+      worktrees.push({ info, prunable: current.prunable });
     } else if (current?.bare) {
       // A bare main repository has no working tree; keep the "first is main" rule for the rest.
       worktrees.length = 0;
@@ -74,7 +84,14 @@ export const parseWorktreeList = (output: string): Array<WorktreeInfo> => {
 
     if (key === "worktree") {
       flush();
-      current = { path: value, head: "", branch: null, bare: false, lockReason: null };
+      current = {
+        path: value,
+        head: "",
+        branch: null,
+        bare: false,
+        lockReason: null,
+        prunable: false,
+      };
     } else if (current !== null) {
       applyField(current, key, value);
     }
@@ -85,32 +102,55 @@ export const parseWorktreeList = (output: string): Array<WorktreeInfo> => {
   return worktrees;
 };
 
-export const listWorktrees = async (repoPath: string): Promise<Array<WorktreeInfo>> => {
-  const listed = parseWorktreeList(
-    await gitText(repoPath, ["worktree", "list", "--porcelain", "-z"])
-  );
+export const parseWorktreeList = (output: string): Array<WorktreeInfo> =>
+  parseRegistry(output).map((entry) => entry.info);
+
+export const listRegistry = async (repoPath: string): Promise<Array<RegisteredWorktree>> => {
+  const listed = parseRegistry(await gitText(repoPath, ["worktree", "list", "--porcelain", "-z"]));
 
   // The main worktree is always listed: without it, every Worktree would read as removed.
   if (listed.length === 0) throw new GitOutputLost(["worktree list"]);
 
   // Git for Windows prints C:/forward/slashes; the Daemon's paths are native.
   return process.platform === "win32"
-    ? listed.map((w) => Object.assign({}, w, { path: resolve(w.path) }))
+    ? listed.map(({ info, prunable }) => ({
+        info: Object.assign({}, info, { path: resolve(info.path) }),
+        prunable,
+      }))
     : listed;
 };
 
-/** `path` as the filesystem spells it, a missing one under its nearest existing ancestor. */
-export const canonicalPath = (path: string): string => {
-  try {
-    // The native call also expands Windows 8.3 names (RUNNER~1), which git never prints.
-    return realpathSync.native(path);
-  } catch {
-    // A deleted worktree: canonicalize its nearest existing ancestor (macOS /tmp is /private/tmp).
-    const parent = dirname(path);
+export const listWorktrees = async (repoPath: string): Promise<Array<WorktreeInfo>> =>
+  (await listRegistry(repoPath)).map((entry) => entry.info);
 
-    return parent === path ? resolve(path) : join(canonicalPath(parent), basename(path));
-  }
+/** `canonicalPath` that looks each path and ancestor up once; for one pass over many paths. */
+export const pathCanonicalizer = () => {
+  const seen = new Map<string, string>();
+
+  const lookUp = (path: string): string => {
+    try {
+      // The native call also expands Windows 8.3 names (RUNNER~1), which git never prints.
+      return realpathSync.native(path);
+    } catch {
+      // A deleted worktree: canonicalize its nearest existing ancestor (macOS /tmp is /private/tmp).
+      const parent = dirname(path);
+
+      return parent === path ? resolve(path) : join(canonical(parent), basename(path));
+    }
+  };
+
+  const canonical = (path: string): string => {
+    const found = seen.get(path) ?? lookUp(path);
+    seen.set(path, found);
+
+    return found;
+  };
+
+  return canonical;
 };
+
+/** `path` as the filesystem spells it, a missing one under its nearest existing ancestor. */
+export const canonicalPath = (path: string): string => pathCanonicalizer()(path);
 
 export const samePath = (a: string, b: string): boolean => canonicalPath(a) === canonicalPath(b);
 

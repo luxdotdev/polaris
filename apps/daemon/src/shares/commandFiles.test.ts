@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  AgentSession,
   DomainEvent,
   filePatch,
   PersonId,
@@ -15,9 +16,10 @@ import {
   type TurnDetail,
   TurnId,
   TurnItem,
+  WorkspaceId,
 } from "@polaris/protocol";
 import { RelayAddress } from "@polaris/protocol/relay";
-import { Effect, Predicate, Stream } from "effect";
+import { Effect, Predicate, Stream, Struct } from "effect";
 import { Rpc } from "effect/rpc";
 import { session } from "../constellation/delivery/testing.ts";
 import { Engine } from "../engine/Engine.ts";
@@ -249,4 +251,205 @@ test.each([
 
   expect(seen.first).toEqual(listed);
   expect(seen.live).toEqual(listed.length === 0 ? [] : ["live"]);
+});
+
+test("a session whose Workspace was removed since still counts", async () => {
+  const workspaceId = WorkspaceId.make("w-removed");
+  const other = session(THEIRS);
+
+  const seen = await run(
+    Effect.andThen(
+      commit(
+        ...mine,
+        DomainEvent.cases.SessionCreated.make({
+          session: new AgentSession({ ...Struct.omit(other, ["workspaceId"]), workspaceId }),
+        }),
+        started(turn(THEIRS, 0, 21, null)),
+        ended(turn(THEIRS, 0, 21, 22)),
+        DomainEvent.cases.WorkspaceRemoved.make({ workspaceId })
+      ),
+      () => read(teammate(), ran(now, "live"))
+    )
+  );
+
+  expect(seen).toEqual({ first: ["earlier"], live: [], page: ["earlier"] });
+});
+
+/** Another session's Turn, over before this session's latest began, and what it `left` at work. */
+const lone = (cwd: string, left: ReadonlyArray<DomainEvent>) => [
+  DomainEvent.cases.SessionCreated.make({ session: session(THEIRS, "codex", cwd) }),
+  started(turn(THEIRS, 0, 11, null)),
+  ...left,
+  ended(turn(THEIRS, 0, 11, 15)),
+];
+
+const theirTurn = turn(THEIRS, 0, 11, 15);
+
+const theirCommand = (id: string, command: string, subagentId: SubagentId | null) =>
+  DomainEvent.cases.TurnItemCompleted.make({
+    sessionId: THEIRS,
+    turnId: theirTurn.id,
+    subagentId,
+    item: TurnItem.cases.CommandExecution.make({
+      id,
+      startedAt: at(12),
+      command,
+      cwd: "/repo",
+      output: "",
+      exitCode: 0,
+      status: "completed",
+    }),
+  });
+
+const leaving = {
+  subagent: [
+    DomainEvent.cases.SubagentStarted.make({
+      subagent: new Subagent({
+        id: SubagentId.make("their-helper"),
+        sessionId: THEIRS,
+        turnId: theirTurn.id,
+        parentItemId: null,
+        title: "Helper",
+        agent: null,
+        model: null,
+        status: "working",
+        startedAt: at(12),
+        endedAt: null,
+      }),
+    }),
+    theirCommand("wrote", "tee /tmp/plan.md", SubagentId.make("their-helper")),
+  ],
+  background: [theirCommand("left", "(sleep 9; tee /tmp/plan.md) &", null)],
+  nothing: [theirCommand("read", "tee /tmp/plan.md", null)],
+};
+
+const ROOT = session(MINE).cwd;
+
+test.each([
+  ["here", ROOT, "subagent", false],
+  ["here", ROOT, "background", false],
+  ["here", ROOT, "nothing", true],
+  ["in another folder", "/elsewhere", "subagent", false],
+  ["in another folder", "/elsewhere", "background", false],
+  ["in another folder", "/elsewhere", "nothing", true],
+] as const)(
+  "a session started %s (%s) whose Turn ended first and left %s at work",
+  async (_, cwd, left, listed) => {
+    const seen = await run(
+      Effect.andThen(
+        commit(
+          DomainEvent.cases.SessionCreated.make({ session: session(MINE) }),
+          started(turn(MINE, 0, 0, null)),
+          ran(earlier, "earlier"),
+          ended(earlier),
+          ...lone(cwd, leaving[left]),
+          started(now),
+          ran(now, "now")
+        ),
+        () => read(teammate(), ran(now, "live"))
+      )
+    );
+
+    expect(seen).toEqual({
+      first: listed ? ["earlier", "now"] : ["earlier"],
+      live: listed ? ["live"] : [],
+      page: listed ? ["earlier", "now", "live"] : ["earlier"],
+    });
+  }
+);
+
+test("a session started in another folder whose earlier Subagent writes here still counts", async () => {
+  const before = turn(THEIRS, 0, -5, -2);
+  const away = turn(THEIRS, 1, 1, null);
+  const agent = SubagentId.make("their-helper");
+
+  const seen = await run(
+    Effect.andThen(
+      commit(
+        DomainEvent.cases.SessionCreated.make({ session: session(MINE) }),
+        started(turn(MINE, 0, 0, null)),
+        ran(earlier, "earlier"),
+        DomainEvent.cases.SessionCreated.make({ session: session(THEIRS, "codex", "/elsewhere") }),
+        started(turn(THEIRS, 0, -5, null)),
+        DomainEvent.cases.SubagentStarted.make({
+          subagent: new Subagent({
+            id: agent,
+            sessionId: THEIRS,
+            turnId: before.id,
+            parentItemId: null,
+            title: "Helper",
+            agent: null,
+            model: null,
+            status: "working",
+            startedAt: at(-4),
+            endedAt: null,
+          }),
+        }),
+        ended(before),
+        started(away),
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: THEIRS,
+          turnId: before.id,
+          subagentId: agent,
+          item: TurnItem.cases.FileChange.make({
+            id: "wrote",
+            startedAt: at(3),
+            changes: [{ path: "/tmp/plan.md", kind: "add" }],
+            status: "completed",
+          }),
+        })
+      ),
+      () => read(teammate(), ran(earlier, "live"))
+    )
+  );
+
+  expect(seen).toEqual({ first: [], live: [], page: [] });
+});
+
+test("a session started in another folder, known here, whose Turn ended with a Subagent at work still counts", async () => {
+  const before = turn(THEIRS, 0, -5, -2);
+  const away = turn(THEIRS, 1, 1, 3);
+
+  const seen = await run(
+    Effect.andThen(
+      commit(
+        DomainEvent.cases.SessionCreated.make({ session: session(MINE) }),
+        started(turn(MINE, 0, 0, null)),
+        ran(earlier, "earlier"),
+        DomainEvent.cases.SessionCreated.make({ session: session(THEIRS, "codex", "/elsewhere") }),
+        started(turn(THEIRS, 0, -5, null)),
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: THEIRS,
+          turnId: before.id,
+          subagentId: null,
+          item: TurnItem.cases.FileChange.make({
+            id: "wrote",
+            startedAt: at(-4),
+            changes: [{ path: "/tmp/plan.md", kind: "add" }],
+            status: "completed",
+          }),
+        }),
+        ended(before),
+        started(turn(THEIRS, 1, 1, null)),
+        DomainEvent.cases.SubagentStarted.make({
+          subagent: new Subagent({
+            id: SubagentId.make("their-helper"),
+            sessionId: THEIRS,
+            turnId: away.id,
+            parentItemId: null,
+            title: "Helper",
+            agent: null,
+            model: null,
+            status: "working",
+            startedAt: at(2),
+            endedAt: null,
+          }),
+        }),
+        ended(away)
+      ),
+      () => read(teammate(), ran(earlier, "live"))
+    )
+  );
+
+  expect(seen).toEqual({ first: [], live: [], page: [] });
 });

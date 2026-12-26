@@ -504,7 +504,7 @@ const visible = [
   // V-253, V-259: ordinary URLs, encoded or not.
   '<a href="https://x.test/?a=1&amp;b=2&amp;page=3">',
   "https://host:8080/@scope/pkg",
-  "https://x.test/password=docs?page=2",
+  "https://x.test/section=docs?page=2",
   "https://bucket.test/dt=2026-01-01/region=eu/part-1",
   "https://x.test/?next=https://host:8080/a@b",
   // V-261: words that only start like a token.

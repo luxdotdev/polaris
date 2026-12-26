@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { attributes } from "../traces/redact.ts";
 import { masker } from "./record.ts";
+import { scrubPathAndQuery } from "./scrub.ts";
 
 // Split and built at runtime so that secret scanners don't flag the fixtures.
 const value = ["Zx9Qk7Lm2V", "p4Rt8WsY3nB"].join("");
@@ -51,4 +52,80 @@ test("V-260: an Oracle login with a blank is hidden whole in an argv attribute",
   expect(attributes([{ key: "argv", value: { arrayValue: { values: argv } } }])).toEqual({
     argv: "sqlplus 'scott/[redacted]@db'",
   });
+});
+
+const attribute = (key: string, stringValue: string) =>
+  attributes([{ key, value: { stringValue } }]);
+
+const named: ReadonlyArray<readonly [name: string, hidden: string, shown: string]> = [
+  ["pin", "1234", "12"],
+  ["seed", value, "42"],
+  ["user_salt", value, "none"],
+  ["sas", value, "airline"],
+  ["bearer", value, "string"],
+];
+
+test.each(named)(
+  "V-529: %s is judged with its name in attributes and bodies",
+  (name, hidden, shown) => {
+    expect(attribute(name, hidden)).toEqual({ [name]: "[redacted]" });
+    expect(attribute(`user.${name}`, hidden)).toEqual({ [`user.${name}`]: "[redacted]" });
+    expect(attribute(name, shown)).toEqual({ [name]: shown });
+
+    // Beside a field that is scrubbed anyway, and without one.
+    for (const rest of [{}, { token: "abc" }]) {
+      const scrubbed = "token" in rest ? { token: "[redacted]" } : {};
+
+      const body = (field: string) =>
+        masker([]).body(JSON.stringify({ a: { [name]: field }, ...rest }));
+
+      expect(body(hidden)).toBe(JSON.stringify({ a: { [name]: "[redacted]" }, ...scrubbed }));
+      expect(body(shown)).toBe(JSON.stringify({ a: { [name]: shown }, ...scrubbed }));
+    }
+  }
+);
+
+test("V-529: a PIN that is a number is hidden too", () => {
+  expect(attributes([{ key: "pin", value: { intValue: "1234" } }])).toEqual({ pin: "[redacted]" });
+  expect(masker([]).body('{"pin":1234,"count":1234,"token":"abc"}')).toBe(
+    '{"pin":"[redacted]","count":1234,"token":"[redacted]"}'
+  );
+  expect(masker([]).body("pin=1234&page=2")).toBe("pin=[redacted]&page=2");
+});
+
+test.each([
+  [
+    "url.query",
+    "next=https%3A%2F%2Fbob%3Ahunter2%40db.internal%2F&page=2",
+    "next=[redacted]&page=2",
+  ],
+  ["url.query", "?variables=%7B%22password%22%3A%22hunter2%22%7D", "?variables=[redacted]"],
+  ["http.request.url.query", "code=hunter2&password='a b'", "code=[redacted]&password=[redacted]"],
+  ["http.target", "/cb?next=https%3A%2F%2Ftok%40h%2F", "/cb?next=[redacted]"],
+  ["url.path", "/reset/token%3Dhunter", "/reset/token%3D[redacted]"],
+  ["url.fragment", "id_token=hunter2&state=1", "id_token=[redacted]&state=1"],
+])("V-259: the attribute %s goes through a whole URL's rules: %s", (key, text, expected) => {
+  expect(attribute(key, text)).toEqual({ [key]: expected });
+});
+
+test.each([
+  ["url.query", "page=2&next=/docs/a%20b"],
+  ["url.query", ""],
+  ["http.target", "/v1/users?page=2"],
+  ["http.route", "/users/:id/token"],
+  ["url.path", "/a/b@c/d"],
+])("the attribute %s without a credential stays as it is: %s", (key, text) => {
+  expect(attribute(key, text)).toEqual({ [key]: text });
+});
+
+test.each([
+  ["/a/bob%3Ahunter2%40db.internal/x", "/a/[redacted]/x"],
+  ["/a/bob%253Ahunter2%2540db.internal/x", "/a/[redacted]/x"],
+  ["/a/50%-bob%253Ahunter2%2540db.internal/x", "/a/[redacted]/x"],
+  ["/a/bob%3Ahunter2%40db.internal%/x", "/a/[redacted]/x"],
+  ["/a/%ff-bob%3Ahunter2%40db.internal/x", "/a/[redacted]/x"],
+  ["/a/50%/b%ff", "/a/50%/b%ff"],
+  ["/a/100%2525/b%2520c", "/a/100%2525/b%2520c"],
+])("a path's segment is read through its percent-encoding: %s", (path, expected) => {
+  expect(scrubPathAndQuery(path)).toBe(expected);
 });

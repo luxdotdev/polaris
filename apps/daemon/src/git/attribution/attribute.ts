@@ -11,6 +11,7 @@ import { interruptibleGit } from "../interrupt.ts";
 import type { LineEdit } from "./edits.ts";
 import {
   awayFrom,
+  cutShort,
   mayWrite,
   type PathOf,
   pathsUnder,
@@ -26,8 +27,17 @@ import {
   type Window,
   windowOf,
 } from "./neighbours.ts";
-import { checkedPaths, comparedPaths, ownFilesOnly } from "./ownFiles.ts";
-import { turnsOf } from "./reaching.ts";
+import { othersPaths, ownFilesOnly, ownPaths } from "./ownFiles.ts";
+import {
+  endedBefore,
+  type Left,
+  leftBy,
+  leftSince,
+  type TurnOf,
+  turnsOf,
+  wroteUnder,
+} from "./outliving.ts";
+import { earlierTurns, startedSince } from "./reaching.ts";
 import {
   type ChangedEntry,
   changedEntries,
@@ -114,17 +124,9 @@ const ranAlone = (worked: Worked, all: ReadonlyArray<Worked>, window: Window): b
   );
 };
 
-/** How many Turns before the window are read for a Harness Subagent that outlived them. */
-const EARLIER_TURNS = 3;
-
-const earlierTurns = ({ turns }: SessionTurns, window: Window): ReadonlyArray<Turn> =>
-  turns
-    .filter((turn) => turn.endedAt !== null && Date.parse(turn.endedAt) <= window.from)
-    .slice(-EARLIER_TURNS);
-
 /** What these Turns did, by Turn: their own items, then each of their Harness Subagents'. */
 const itemsOf = Effect.fnUntraced(function* (
-  { store, upTo }: AttributionRequest,
+  { store, upTo, teammate }: AttributionRequest,
   turns: ReadonlyArray<Turn>
 ) {
   const turnIds = turns.map((turn) => turn.id);
@@ -135,10 +137,15 @@ const itemsOf = Effect.fnUntraced(function* (
     turns.map((turn): readonly [TurnId, ReadonlyArray<Worklog>] => [
       turn.id,
       [
-        { items: items.get(turn.id) ?? [], during: windowOf(turn, turn) },
+        {
+          items: items.get(turn.id) ?? [],
+          during: windowOf(turn, turn),
+          cut: teammate && cutShort(turn),
+        },
         ...(subagents.get(turn.id) ?? []).map((detail) => ({
           items: detail.items,
           during: windowOf(detail.subagent, detail.subagent),
+          cut: teammate && cutShort(detail.subagent),
         })),
       ],
     ])
@@ -164,9 +171,9 @@ const thatWrote = (
       away.has(record.session.id) ||
       turn.endedAt === null ||
       (items.get(turn.id)?.some(
-        // A Subagent that outlived the Turn may be writing with nothing recorded yet.
-        ({ during, items: did }) =>
-          during.to === Infinity || did.some((item) => mayWrite(item, window))
+        // An agent that outlived the Turn, or was cut short, may have written with nothing recorded.
+        ({ during, cut, items: did }) =>
+          during.to === Infinity || cut === true || did.some((item) => mayWrite(item, window))
       ) ??
         true)
   );
@@ -243,12 +250,52 @@ interface Gathered {
   readonly away: ReadonlySet<SessionId>;
   /** Harness Subagents' items that started inside the window, though their Turn ended before it. */
   readonly late: ReadonlyArray<Pick<Worked, "record" | "owner">>;
+  readonly left: ReadonlyArray<LeftHere>;
+  /** The whole of what others' ended Turns did, for whether one at work elsewhere wrote here. */
+  readonly before: ReadonlyArray<LeftHere>;
 }
+
+/** What another's ended Turn left at work during the window, for a Teammate's diff. */
+interface LeftHere {
+  readonly owner: SessionId;
+  readonly left: Left;
+}
+
+const leftHere = Effect.fnUntraced(function* (
+  request: AttributionRequest,
+  worked: ReadonlyArray<Worked>
+) {
+  const { nearby, sessions, store, upTo, viewer, window } = request;
+  const me = viewer.session.id;
+
+  if (!request.teammate) return { before: [], left: [] };
+  const others = nearby.filter((record) => ownerOf(sessions, record, me) !== me);
+
+  const earlier = (yield* Effect.forEach(others, (record) =>
+    endedBefore(store, record, window)
+  )).flat();
+
+  const within = worked.filter(({ owner, turn }) => owner !== me && turn.endedAt !== null);
+  const asked: ReadonlyArray<TurnOf> = [...earlier, ...within];
+
+  const before = (yield* leftBy(store, asked, upTo)).map((left): LeftHere => ({
+    owner: ownerOf(sessions, left.record, me),
+    left,
+  }));
+
+  const left = before.flatMap(({ owner, left: whole }): ReadonlyArray<LeftHere> => {
+    const since = leftSince(whole, window.from);
+
+    return since === null ? [] : [{ owner, left: since }];
+  });
+
+  return { before, left };
+});
 
 /** Every session's evidence about `changed`; `editsOf` reads a lone Turn's change to a path. */
 const evidenceOf = (
   request: AttributionRequest,
-  { worked, alone, items, late, away }: Gathered,
+  { worked, alone, items, late, left, before, away }: Gathered,
   changed: ReadonlySet<string>,
   editsOf: EditsOf
 ): Evidence => {
@@ -271,9 +318,12 @@ const evidenceOf = (
     return found;
   };
 
+  const awayOf = ({ session: { id, cwd } }: SessionTurns) =>
+    away.has(id) ? awayFrom(root, spelled, cwd) : null;
+
   const read = (record: SessionTurns, owner: SessionId, logs: ReadonlyArray<Worklog>) => {
-    const { id, cwd } = record.session;
-    const from = away.has(id) ? awayFrom(root, spelled, cwd) : null;
+    const { cwd } = record.session;
+    const from = awayOf(record);
 
     for (const log of logs) writerOf(owner).read(log, { pathOf: pathOf(cwd), window, away: from });
   };
@@ -299,6 +349,28 @@ const evidenceOf = (
     for (const { id } of earlierTurns(record, window))
       read(record, owner, startedIn(items.get(id) ?? [], window));
 
+  const readStill = ({ owner, left: { record, subagents, commands } }: LeftHere) => {
+    const from = awayOf(record);
+    const writer = writerOf(owner);
+    read(record, owner, subagents);
+
+    for (const { item, during } of commands) writer.runsOn(item, during, from);
+  };
+
+  const readBefore = ({ owner, left: earlier }: LeftHere) => {
+    const from = awayOf(earlier.record);
+
+    if (from !== null && wroteUnder(earlier, from, pathOf(earlier.record.session.cwd)))
+      writerOf(owner).wroteBefore();
+  };
+
+  // A Turn that wasn't lone was read whole above, but for what runs on of one at work elsewhere.
+  const whole = new Set(worked.flatMap(({ turn }) => (alone.has(turn.id) ? [] : [turn.id])));
+  left
+    .filter(({ left: { turn, record } }) => !whole.has(turn.id) || away.has(record.session.id))
+    .forEach(readStill);
+  before.forEach(readBefore);
+
   const mine = writerOf(viewer.session.id).build();
   writers.delete(viewer.session.id);
 
@@ -308,9 +380,7 @@ const evidenceOf = (
 /** What an earlier Turn's agents did since the window began: only those that outlived it. */
 const startedIn = (logs: ReadonlyArray<Worklog>, window: Window): ReadonlyArray<Worklog> =>
   logs.flatMap(({ items, during }) => {
-    const since = items.filter(
-      (item) => item.startedAt != null && Date.parse(item.startedAt) >= window.from
-    );
+    const since = startedSince(items, window);
 
     return during.to > window.from || since.length > 0 ? [{ during, items: since }] : [];
   });
@@ -319,6 +389,14 @@ const names = (writer: Writer, changed: ReadonlySet<string>) =>
   writer.unseen.length > 0 ||
   writer.unlistedAfter.length > 0 ||
   [...writer.claims.keys()].some((path) => changed.has(path));
+
+/**
+ * Whether a writer left anything to weigh. A Teammate's diff counts a path that isn't among the
+ * changes too, its text may have been moved, and a Turn still open, its next write isn't recorded.
+ */
+const matters = (writer: Writer, changed: ReadonlySet<string>, teammate: boolean) =>
+  names(writer, changed) ||
+  (teammate && (writer.claims.size > 0 || writer.unsettledFrom < Infinity));
 
 /** Each lone Turn's own change to the contested paths, which say whose lines are whose. */
 const loneEdits = async (
@@ -354,20 +432,18 @@ const decided = async (
   const named = evidenceWith(() => null);
   const contested = contestedPaths(changed, named);
 
-  const compared = request.teammate
-    ? [
-        ...new Set([
-          ...contested,
-          ...comparedPaths(named, entries),
-          ...checkedPaths(named, entries),
-        ]),
-      ]
-    : contested;
+  const read = async (paths: ReadonlyArray<string>) => ({
+    evidence: paths.length === 0 ? named : evidenceWith(await loneEdits(root, alone, paths)),
+    diffs: await editsBetween(root, { before, after }, paths),
+  });
 
-  const editsOf = await loneEdits(root, alone, compared);
-  const diffs = await editsBetween(root, { before, after }, compared);
+  const compared = [...new Set([...contested, ...(request.teammate ? othersPaths(named) : [])])];
+  const first = await read(compared);
+  const own = request.teammate ? ownPaths(first.evidence, entries, first.diffs) : [];
 
-  const evidence = compared.length === 0 ? named : evidenceWith(editsOf);
+  const { evidence, diffs } =
+    own.length === 0 ? first : await read([...new Set([...compared, ...own])]);
+
   const weighed = verdicts(changed, evidence, diffs);
 
   // Before renames are followed, so none follows a file that is left out, and after, for those that did.
@@ -438,7 +514,13 @@ export const attribute = Effect.fn("git.attribute")(function* (request: Attribut
   const { root, viewer, window } = request;
   const me = viewer.session.id;
   const nearbyTurns = yield* workedIn(request);
-  const roots = new Set(nearbyTurns.map(({ record }) => record));
+  const { before, left } = yield* leftHere(request, nearbyTurns);
+
+  const roots = new Set([
+    ...nearbyTurns.map(({ record }) => record),
+    ...left.map((one) => one.left.record),
+  ]);
+
   const away = yield* git(() => elsewhere(root, roots));
   const foreign = ({ record }: Worked) => away.has(record.session.id);
 
@@ -447,10 +529,12 @@ export const attribute = Effect.fn("git.attribute")(function* (request: Attribut
     (worked) => worked.owner !== me && (foreign(worked) || !ranAlone(worked, nearbyTurns, window))
   );
 
-  const late = [...roots].map((record) => ({
-    record,
-    owner: ownerOf(request.sessions, record, me),
-  }));
+  // A Teammate's diff reads others' earlier Turns as `left`.
+  const late = [...roots].flatMap((record) => {
+    const owner = ownerOf(request.sessions, record, me);
+
+    return owner === me || !request.teammate ? [{ record, owner }] : [];
+  });
 
   const theirItems = yield* itemsOf(
     request,
@@ -459,7 +543,7 @@ export const attribute = Effect.fn("git.attribute")(function* (request: Attribut
 
   const wrote = thatWrote(nearbyTurns, theirItems, me, window, away);
 
-  if (wrote.every(({ owner }) => owner === me)) return null;
+  if (left.length === 0 && wrote.every(({ owner }) => owner === me)) return null;
 
   const entries = new Map(
     (yield* git(() => changedEntries(root, request.before, request.after))).map((entry) => [
@@ -470,8 +554,17 @@ export const attribute = Effect.fn("git.attribute")(function* (request: Attribut
 
   const changed = new Set(entries.keys());
 
-  const gather = Effect.fnUntraced(function* (worked: ReadonlyArray<Worked>) {
-    const lone = worked.filter((turn) => !foreign(turn) && ranAlone(turn, worked, window));
+  const gather = Effect.fnUntraced(function* (
+    worked: ReadonlyArray<Worked>,
+    still: ReadonlyArray<LeftHere>
+  ) {
+    const lone = worked.filter(
+      (one) =>
+        !foreign(one) &&
+        ranAlone(one, worked, window) &&
+        !(one.owner === me && still.some((other) => overlaps(one.turn, other.left.during)))
+    );
+
     const alone = yield* git(() => readAlone(root, lone));
 
     const unread = [
@@ -481,22 +574,31 @@ export const attribute = Effect.fn("git.attribute")(function* (request: Attribut
 
     const items = new Map([...theirItems, ...(yield* itemsOf(request, unread))]);
 
-    return { worked, alone, items, late, away } satisfies Gathered;
+    return { worked, alone, items, late, left: still, before, away } satisfies Gathered;
   });
 
-  const first = yield* gather(wrote);
+  const first = yield* gather(wrote, left);
   const evidence = evidenceOf(request, first, changed, () => null);
 
-  // Another repository's session, or a lone Turn that changed nothing here, is no one to share with.
+  // Another repository's session that wrote nothing here, or a lone Turn that didn't, is no one to share with.
+  const counts = (owner: SessionId) =>
+    matters(evidence.others.get(owner) ?? new WriterBuilder().build(), changed, request.teammate);
+
   const near = wrote.filter(
     (worked) =>
       worked.owner === me ||
       (!foreign(worked) && (first.alone.get(worked.turn.id)?.paths.size ?? 1) > 0) ||
-      names(evidence.others.get(worked.owner) ?? new WriterBuilder().build(), changed)
+      counts(worked.owner)
   );
 
-  if (near.every(({ owner }) => owner === me)) return null;
-  const gathered = near.length === wrote.length ? first : yield* gather(near);
+  const still = left.filter(({ owner }) => counts(owner));
+
+  if (still.length === 0 && near.every(({ owner }) => owner === me)) return null;
+
+  const gathered =
+    near.length === wrote.length && still.length === left.length
+      ? first
+      : yield* gather(near, still);
 
   const found = yield* git(() =>
     decided(

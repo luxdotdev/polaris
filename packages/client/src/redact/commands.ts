@@ -1,19 +1,22 @@
-/** Credentials in command lines: flags, `-u user:pass`, short password flags and `net use`. */
+/** Credentials in command lines and logins: flags, short password flags, `net use`, `user:password@host` and Oracle's `user/password@service`. */
 import { sensitive, vendorToken } from "./keys.ts";
 import {
   blockBegin,
+  closeOf,
   credential,
   endOf,
   isQuote,
   lineEnd,
+  nextIndex,
   opaqueCredential,
+  openLength,
   pemEnd,
   quotedEnd,
   type Range,
   recent,
   spacedCredential,
-  type Span,
   spaces,
+  type Span,
   valueEnd,
 } from "./scan.ts";
 
@@ -373,4 +376,310 @@ export const netUseCredential = (text: string, offset: number): Range | undefine
       return credential(text, start, netUseWord.lastIndex);
     at = netUseWord.lastIndex;
   }
+};
+
+/**
+ * Schemes of databases, brokers and mail servers. Their URLs name no file or package with an `@`, so
+ * `bob:12345/x@host` is a login in one; in any other URL those digits are the port (ADR 0157).
+ */
+export const serviceScheme = String.raw`(?:postgres(?:ql)?|mysqlx?|mariadb|mongodb|rediss?|valkeys?|amqps?|mssql|sqlserver|cockroachdb|clickhouse|cassandra|nats|smtps?|submissions?|imaps?|pop3?s?|ldaps?|mqtts?|kafka|stomps?|pulsar|rabbitmq|activemq|nsq|oracle|db2|couchdb|couchbases?|neo4js?|bolt|memcached|influxdb|redshift|snowflake|trino|presto|hive2?|vertica|firebird|sybase|teradata|singlestore|libsql)(?:\+[\w.-]{1,32})?`;
+
+const loginScheme = `(?:mailto|jdbc|odbc|ssh|scp|sftp|ftps?|ftpes|sips?|xmpp|https?|wss?|telnet|rsync|smb|vnc|rdp|${serviceScheme})`;
+
+// A password may hold a `:` or an `@` too; quotes, brackets and commas end what is read past one.
+const passwordRest = String.raw`[^\s/?#"'\x60<>,;|(){}]{1,256}`;
+
+// `//user:pass@host` and scheme-less `user:pass@host`, which `isUserinfo` tells from `to:bob@host`.
+export const userinfo = new RegExp(
+  String.raw`(?:(?<![\w.:/@-])\/\/[^\s/?#@:]{0,256}:|(?:(?<![\w.:/@-])|(?<=:)(?<=\b${loginScheme}:))[\w.-]{1,256}:(?=[^\s@/?#:]{1,256}@[\w[-]|${passwordRest}@[\w[-]))`
+);
+
+const afterScheme = new RegExp(String.raw`\b${loginScheme}:$`, "i");
+
+const isScheme = new RegExp(`^${loginScheme}$`, "i");
+
+// `bob:x@` after a scheme's name: that login is read on its own.
+const nextUser = /[\w.-]{1,256}:/y;
+
+// `[2001:db8::7]` and `[fe80::1%en0]`: a colon after the first group tells it from `[12]` or `[abc]`.
+const ipv6 = String.raw`\[(?=[\da-fA-F]{0,4}:)[\da-fA-F:.]{2,45}(?:%[\w.~-]{1,64})?\]`;
+
+const port = String.raw`@(?:[\w-]+(?:\.[\w-]+)*|${ipv6})(?::\d|:?\/)`;
+
+const userinfoHost = new RegExp(String.raw`[^\s@/?#:]{1,256}${port}`, "y");
+
+const markedHost = new RegExp(`${passwordRest}${port}`, "y");
+
+// `scm:git:git@h/x` and `12:30:45@h:80`: a source or a time, and no user.
+const sourceLabel = /^(?:scm|git|npm|jsr|workspace|patch|link|file|catalog|v?\d[\w.-]*)$/i;
+
+// A command or driver message whose argument is a login at a host.
+const connects =
+  /(?:\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget|connect(?:ed|ing|ion)?)\b[^\r\n;|]*[\s'"(=]|\bmailto:)$/i;
+
+const addressLabel = /^(?:to|from|cc|bcc|by|user|email|mail|mailto|author|contact|login|account)$/i;
+
+// Right after one of these, `user:` is a login too.
+const loginNext =
+  /\b(?:ssh|scp|sftp|rsync|s?ftp|telnet|curl|wget)(?:[^\S\r\n]+-[\w-]+(?:[^\S\r\n]+\w+)?)*[^\S\r\n]+["']?$/;
+
+// Labels of an address, a package or a record, whose `label:word@host` is no login.
+const recordLabel =
+  /^(?:to|from|cc|bcc|by|user|e?mail|mailto|author|contact|login|account|reply-to|sender|recipient|owner|assignee|reviewer|maintainer|sips?|xmpp|acct|name|id|[\w.-]{0,64}[-_.](?:by|id|to|from|email|name)|npm|jsr|workspace|patch|link|file|catalog|git|github|gitlab|image|tag|ref|branch|version|v?\d[\w.-]*)$/i;
+
+const octet = String.raw`(?:25[0-5]|2[0-4]\d|1?\d?\d)`;
+
+const address = String.raw`${octet}(?:\.${octet}){3}(?!\.?[\w@=(-])|\[[\da-fA-F:.]{2,45}\]|${ipv6}`;
+
+const plainHost = String.raw`@(?:${address}|(?!sha\d|latest\b|next\b|canary\b)[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}(?![\w@=(]))`;
+
+// A password and a host: letters and digits, or a symbol, before an address or a name that is no digest
+// or version.
+const loginAhead = new RegExp(
+  String.raw`(?=[^\s@/?#:]{6,256}@)(?=[^\s@\d]{0,256}(?:\d|[!$%^&*~+]))(?=[^\s@A-Za-z]{0,256}[A-Za-z])[^\s@/?#:"'\x60<>,;(){}[\]]{6,256}${plainHost}`,
+  "y"
+);
+
+// The same where the password holds a `:` or an `@`.
+const markedAhead = new RegExp(
+  String.raw`(?=[^\s\d!$%^&*~+]{0,256}[\d!$%^&*~+])(?=[^\sA-Za-z]{0,256}[A-Za-z])[^\s/?#"'\x60<>,;|(){}[\]]{6,256}${plainHost}`,
+  "y"
+);
+
+// A password without a letter: longer than a port, before an address or a name with a dot in it. A `:` or
+// an `@` in it is not counted.
+const digitsAhead = new RegExp(
+  String.raw`(?:[:@]{0,8}[\d!$%^&*~+]){6,256}[:@]{0,8}@(?:${address}|[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){1,8}(?![\w@=(]))`,
+  "y"
+);
+
+// Labels of a number: `ts:1734567890@node.local`.
+const numberLabel =
+  /(?:^|[-_.])(?:at|build|count|date|epoch|job|line|offset|order|pid|port|pr|rev|revision|run|seq|size|time|timestamp|ts|uid|gid)$/i;
+
+/** Whether `label:` starts a `user:password@host` with nothing else to say so (V-260). */
+export const isPlainLogin = (label: string, text: string, offset: number): boolean =>
+  !recordLabel.test(label) &&
+  (endOf(loginAhead, text, offset) > offset ||
+    (!numberLabel.test(label) &&
+      (endOf(digitsAhead, text, offset) > offset || endOf(markedAhead, text, offset) > offset)));
+
+// `a:b@c.d/e`: one character is a placeholder, not a password.
+const placeholder = new RegExp(String.raw`[A-Za-z]@(?:[\w.-]+|${ipv6})\/`, "y");
+
+// `node:20-alpine@sha256:0a1b…`: an image's tag and digest.
+const imageDigest = /[\w.-]{1,128}@sha(?:256|512):[0-9a-f]{8,}/y;
+
+const hostAhead = new RegExp(
+  String.raw`(?:[^\s@/?#:]{1,256}|${passwordRest})@(?=[A-Za-z]|\d{1,3}\.\d{1,3}\.|${ipv6})`,
+  "y"
+);
+
+/** Whether a `userinfo` match is a login: a port or path follows its host, or a command connects to it. */
+export const isUserinfo = (text: string, match: RegExpExecArray, offset: number): boolean => {
+  if (match[0].startsWith("//")) return true;
+  const label = match[0].slice(0, -1);
+
+  if (endOf(imageDigest, text, offset) > offset) return false;
+
+  const next = text.slice(offset, endOf(nextUser, text, offset));
+
+  const nested = next !== "" && (isScheme.test(next.slice(0, -1)) || sensitive(next));
+
+  // `ssh:bob:x@h` is read from `bob`, `url:jdbc:…` from the scheme, and `bob:token:x` is a key's value.
+  if (nested || (next !== "" && (isScheme.test(label) || sourceLabel.test(label)))) return false;
+
+  if (endOf(userinfoHost, text, offset) > offset) {
+    return endOf(placeholder, text, offset) === offset;
+  }
+
+  if (endOf(markedHost, text, offset) > offset) return true;
+
+  if (isPlainLogin(label, text, offset)) return true;
+
+  if (endOf(hostAhead, text, offset) === offset) return false;
+  const before = recent(text, match.index);
+
+  return (addressLabel.test(label) ? loginNext : connects).test(before) || afterScheme.test(before);
+};
+
+const relativePassword = /[^\s@/?#]{1,256}(?=@)/y;
+
+// Up to the last `@` before a host.
+const password = new RegExp(String.raw`(?:${passwordRest}|[^\s@/?#:]{1,256})(?=@[\w[-])`, "y");
+
+export const userinfoCredential = (text: string, match: RegExpExecArray, offset: number) =>
+  credential(
+    text,
+    offset,
+    Math.max(
+      endOf(password, text, offset),
+      match[0].startsWith("//") ? endOf(relativePassword, text, offset) : offset
+    )
+  );
+
+const oracleUser = String.raw`(?:\\{0,7}["'])?[\w$#.-]{1,128}(?:\\{0,7}["'])?\/`;
+
+const oracleWord = String.raw`(?:\\{0,7}"[^"\r\n]{1,256}"|[^\s"'@<>;|&]{1,256}(?:@[^\s"'@/<>;|&]{0,256}(?=@)){0,4})`;
+
+// A TNS descriptor: `(DESCRIPTION=(ADDRESS=…))`.
+const descriptor = String.raw`\(\s{0,8}(?:DESCRIPTION|ADDRESS)(?:_LIST)?\s{0,8}=`;
+
+// A service's name or address, and no version: `connect actions/checkout@v4` names a package.
+const service = String.raw`@(?=\/\/[\w[]|(?!v\d)[A-Za-z]|\d{1,3}(?:\.\d{1,3}){3}|\[|${descriptor})`;
+
+// A service that also tells a login with no word before it.
+const addressed = String.raw`@(?:\/\/[\w[]|(?:[A-Za-z][\w-]{0,63}(?:\.[\w-]{1,63}){0,8}|\d{1,3}(?:\.\d{1,3}){3}|${ipv6}):\d{2,5}\/\w|${descriptor})`;
+
+// In quotes around the whole login its password may hold blanks.
+const wholeQuoted = (ahead: string): string =>
+  ['"', "'"]
+    .map(
+      (quote) =>
+        `(?<=${quote}[\\w$#.-]{1,128}\\/)(?=[^${quote}\\r\\n]{1,256}${ahead}[^${quote}\\r\\n]{0,512}${quote})`
+    )
+    .join("|");
+
+/**
+ * `sqlplus`, whose arguments `oracleCredentials` reads; or a login up to the `/` after its user, in
+ * `jdbc:oracle:thin:scott/tiger@//h`, `CONNECT scott/tiger@db` and `scott/tiger@//h:1521/orcl`. A tool's
+ * name after a blank and `-` is a flag, not a new start: `rman -rman …` was quadratic (V-557).
+ */
+export const oracle = new RegExp(
+  [
+    String.raw`\bjdbc:oracle:\w{1,16}:(?=(?:\\{0,7}["'])?[^\s@/]{1,128}\/(?:\\{0,7}"[^"\r\n]{1,256}"|[^\s@]{1,256})@)${oracleUser}`,
+    String.raw`\bjdbc:oracle:\w{1,16}:${oracleUser}(?:${wholeQuoted("@")})`,
+    String.raw`(?<![^\S\r\n]-)\b(?:sqlplus|sqlldr|expdp|impdp|rman)(?=[^\S\r\n]+[^\s=:])`,
+    String.raw`\bconn(?:ect(?:ed|ing|ion)?)?[^\S\r\n]+(?:(?:to|as|with|using)[^\S\r\n]+)?${oracleUser}(?:(?=${oracleWord}${service})|${wholeQuoted(service)})`,
+    // From the `/`, with the user behind it: tried at a user's start, it was tried at every word.
+    String.raw`(?:\\{0,7}["'])?\/(?:(?=${oracleWord}${addressed})|${wholeQuoted(addressed)})(?<=(?<![\w.$#/@:-])[A-Za-z][\w$#.-]{0,127}(?:\\{0,7}["'])?\/)`,
+  ].join("|")
+);
+
+const oraclePassword = /[^\s"']{1,256}(?=@)|[^\s"'@]{1,256}/y;
+
+const oracleQuote = /\\{0,7}["'](?=(?:(?:userid|target|catalog|auxiliary)=)?[\w$#.-]{1,128}\/$)/i;
+
+// The last `@` and a service; an `@` before other text is part of the password.
+const oracleService = /@[^\s@]*(?:\s{1,16}as\s{1,16}\w{1,16})?$/i;
+
+// `'scott/ti ger@db'`: the password goes on to the last `@` in the quotes, blanks and all (V-260).
+const quotedOracle = (text: string, index: number, offset: number): Range | undefined => {
+  const quote = oracleQuote.exec(text.slice(index, offset));
+
+  if (quote === null) return;
+  const start = index + quote.index;
+  const close = closeOf(text, start, false);
+  const end = close > start ? close - quote[0].length : lineEnd(text, offset);
+  const at = text.slice(offset, end).search(oracleService);
+
+  return credential(text, offset, at < 0 ? end : offset + at);
+};
+
+/** The password after a user's `/`; the login runs from `index` to `offset`. */
+const passwordAt = (text: string, index: number, offset: number): Range | undefined => {
+  if (openLength(text, offset) === 0) {
+    return (
+      quotedOracle(text, index, offset) ??
+      credential(text, offset, endOf(oraclePassword, text, offset))
+    );
+  }
+
+  const close = closeOf(text, offset, false);
+
+  return credential(text, offset, close > offset ? close : lineEnd(text, offset));
+};
+
+// How many words after a tool's name are read, so a line of tools stays linear.
+const MAX_TOOL_WORDS = 64;
+
+const toolLogin = new RegExp(
+  String.raw`(?:(?:\\{0,7}["'])?(?:userid|target|catalog|auxiliary)=)?(?:\\{0,7}["'])?${oracleUser}`,
+  "iy"
+);
+
+// `-s`, `target`, or `dumpfile=out.dmp`.
+const toolOption =
+  /-{1,2}\w{1,16}(?!\S)|(?:target|catalog|auxiliary|nocatalog)(?!\S)|\/(?!\S)|\w{1,64}=/iy;
+
+const optionFlag = /-{1,2}\w{1,16}(?!\S)/y;
+
+const quotedArgument = /\\{0,7}"[^"\r\n]{0,256}"|'[^'\r\n]{0,256}'/y;
+
+const argumentEnd = /[\s;|&]/g;
+
+const toolName = /(?:sqlplus|sqlldr|expdp|impdp|rman)(?!\S)/iy;
+
+// Past an argument: a quoted one to its quote, any other to a blank or the command's end.
+const pastArgument = (text: string, at: number): number => {
+  const quoted = endOf(quotedArgument, text, at);
+
+  return quoted > at ? quoted : nextIndex(argumentEnd, text, at);
+};
+
+// The end of a login's quotes, which may hold `as sysdba` after its service.
+const pastLogin = (text: string, index: number, offset: number, end: number): number => {
+  const quote = oracleQuote.exec(text.slice(index, offset));
+
+  return quote === null ? end : Math.max(end, closeOf(text, index + quote.index, false));
+};
+
+/** The passwords among a tool's arguments: past its options and their values, up to any other word. */
+const toolCredentials = (text: string, offset: number): ReadonlyArray<Range> => {
+  const found: Range[] = [];
+  let flagged = false;
+
+  for (let from = offset, count = 0; count < MAX_TOOL_WORDS; count++) {
+    const at = endOf(spaces, text, from);
+    const login = endOf(toolLogin, text, at);
+
+    if (at === from || endOf(toolName, text, at) > at) break;
+
+    if (login > at) {
+      const range = passwordAt(text, at, login);
+
+      if (range === undefined) break;
+      found.push({ ...range, guessed: true });
+      from = nextIndex(argumentEnd, text, pastLogin(text, at, login, range.end));
+      flagged = false;
+      continue;
+    }
+
+    const option = endOf(toolOption, text, at);
+
+    if (option === at && !flagged) break;
+    flagged = endOf(optionFlag, text, at) > at;
+    from = pastArgument(text, option);
+
+    if (from === at) break;
+  }
+
+  return found;
+};
+
+const quotedUser = /\\{0,7}["'][\w$#.-]{1,128}\/$/;
+
+// The quote before the user of a login that was found from its `/`, when that quote closes after it.
+const loginStart = (text: string, index: number, offset: number): number => {
+  const from = Math.max(0, offset - 137);
+  const quoted = text[index] === "/" ? quotedUser.exec(text.slice(from, offset)) : null;
+
+  if (quoted === null) return index;
+  const start = from + quoted.index;
+
+  return closeOf(text, start, false) > offset ? start : index;
+};
+
+/** The passwords of an `oracle` match, which runs from `index` to `offset`. */
+export const oracleCredentials = (
+  text: string,
+  index: number,
+  offset: number
+): ReadonlyArray<Range> => {
+  if (text[offset - 1] !== "/") return toolCredentials(text, offset);
+  // No tool, `CONNECT` or driver names this login: only what is around its `/` does.
+  const bare = /^(?:\\{0,7}["'])?\/$/.test(text.slice(index, offset));
+  const range = passwordAt(text, loginStart(text, index, offset), offset);
+
+  return range === undefined ? [] : [{ ...range, guessed: true, login: bare }];
 };

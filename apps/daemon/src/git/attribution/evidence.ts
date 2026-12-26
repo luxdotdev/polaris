@@ -3,7 +3,7 @@
  * changed while its shell commands ran (ADR 0117), by path in the repository.
  */
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type ItemFileChange, TurnItem } from "@polaris/protocol";
+import { type ItemFileChange, type Turn, TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
 import { isWithin } from "../../files/fs.ts";
 import { isReadOnlyCommand } from "../../harness/readOnlyCommand.ts";
@@ -58,7 +58,13 @@ export interface Worklog {
   readonly items: ReadonlyArray<TurnItem>;
   /** Epoch ms; Infinity while it still works, when a write may not be recorded yet. */
   readonly during: Window;
+  /** It ended without completing: its last write may be in no item. Read for a Teammate only. */
+  readonly cut?: boolean;
 }
+
+/** Whether a Turn or Harness Subagent ended without completing, or no end of it was recorded. */
+export const cutShort = ({ status, endedAt }: Pick<Turn, "status" | "endedAt">): boolean =>
+  endedAt !== null && status !== "completed";
 
 const startOf = ({ startedAt }: TurnItem) => (startedAt == null ? null : Date.parse(startedAt));
 
@@ -87,6 +93,10 @@ const outlasts = (item: Command) =>
   item.status === "running" ||
   leavesRunning(item.sentCommand ?? item.command);
 
+/** Whether a command's text leaves something running that its Harness, reporting its task, doesn't know. */
+export const outlastsItsTask = (item: Command) =>
+  item.backgroundTaskId == null || leavesRunning(item.sentCommand ?? item.command);
+
 const mayRun = (item: Command) => item.status !== "declined" && !isReadOnlyCommand(item.command);
 
 /**
@@ -108,6 +118,16 @@ const writesUnseen = Match.type<TurnItem>().pipe(
   ),
   Match.orElse(() => null)
 );
+
+/** Whether a command may write once its call, and so its Turn, is over. */
+export const mayRunOn = (item: Command) => writesUnseen(item) === "after";
+
+/** `log` with only the items that may have been at work since `from`. */
+export const workAfter = (log: Worklog, from: number): Worklog => {
+  const spanOf = spanIn(log);
+
+  return { ...log, items: log.items.filter((item) => spanOf(item).to > from) };
+};
 
 /** A checkout, as a session at work outside it may reach it. */
 export interface Away {
@@ -191,9 +211,12 @@ export class WriterBuilder {
   private readonly claims = new Map<string, Array<Claim>>();
   private readonly unlistedAfter: Array<string> = [];
   private readonly unseen: Array<Window> = [];
+  /** When one at work elsewhere may have written, unrecorded, once it is known to write here. */
+  private readonly unseenAway: Array<Window> = [];
   private unsettledFrom = Infinity;
   /** From when one at work elsewhere still runs: it may be writing here once anything of its has. */
   private awayFrom = Infinity;
+  private before = false;
 
   add(path: string, claim: Claim): void {
     const known = this.claims.get(path);
@@ -224,19 +247,37 @@ export class WriterBuilder {
       this.unseen.push({ from, to: how === "after" ? Infinity : to });
     }
 
+    this.ended(log, reading);
+  }
+
+  /** What an agent may have written in no item: its last write once cut short, the next while at work. */
+  private ended(log: Worklog, { window, away }: Reading): void {
+    if (log.cut === true && log.during.to > window.from)
+      (away === null ? this.unseen : this.unseenAway).push(log.during);
+
     if (log.during.to !== Infinity) return;
 
     if (away === null) this.unsettledFrom = Math.min(this.unsettledFrom, log.during.from);
     else this.awayFrom = Math.min(this.awayFrom, log.during.from);
   }
 
+  /** A command that may still run after its Turn, though no snapshot or later item says so. */
+  runsOn(item: Command, during: Window, away: Away | null): void {
+    (away === null || reaches(away, item) ? this.unseen : this.unseenAway).push(during);
+  }
+
+  /** One at work elsewhere is known to have written here, though not since the window began. */
+  wroteBefore(): void {
+    this.before = true;
+  }
+
   build(): Writer {
-    const wroteHere = this.claims.size + this.unseen.length > 0;
+    const wroteHere = this.before || this.claims.size + this.unseen.length > 0;
 
     return {
       claims: this.claims,
       unlistedAfter: this.unlistedAfter,
-      unseen: this.unseen,
+      unseen: wroteHere ? [...this.unseen, ...this.unseenAway] : this.unseen,
       unsettledFrom: wroteHere ? Math.min(this.unsettledFrom, this.awayFrom) : this.unsettledFrom,
     };
   }

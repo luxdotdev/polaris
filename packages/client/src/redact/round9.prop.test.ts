@@ -174,8 +174,7 @@ propTest(
 const value = "Zx9Qk7Lm2Vp4Rt8WsY3nB";
 
 test.each([
-  // V-259: a page's name, and a key that is no credential's.
-  "https://h/reset/token%3Ddocs",
+  // V-259: a key that is no credential's.
   "https://h/page%3D2/tokenizer%3Dfoo1",
   // V-260: times, ports, versions, numbers and addresses.
   "10:30@",

@@ -10,11 +10,14 @@ export interface TurnsUpTo {
   readonly upTo: number;
 }
 
+/** `text` as it reads inside an item's JSON, its quotes and backslashes escaped. */
+export const inJson = (text: string): string => JSON.stringify(text.normalize("NFC")).slice(1, -1);
+
 /** GLOB text matching `text` in an item's JSON; an accent, composed or not, matches anything. */
 const literal = (text: string, foldCase: boolean): string => {
-  const written = JSON.stringify(text.normalize("NFC")).slice(1, -1);
-
-  const glob = written.replaceAll(/[*?[]/g, "[$&]").replaceAll(/[^\p{ASCII}]+/gu, "*");
+  const glob = inJson(text)
+    .replaceAll(/[*?[]/g, "[$&]")
+    .replaceAll(/[^\p{ASCII}]+/gu, "*");
 
   // Only ASCII letters are left, which SQLite's `lower` folds the same.
   return foldCase ? glob.toLowerCase() : glob;
@@ -80,6 +83,21 @@ export const WRITTEN_WHERE = `CASE
   WHEN data GLOB '{"_tag":"FileChange"*' THEN data
   ELSE '' END`;
 
+/** The sequence of each Turn's latest item, a Subagent's too; a Turn with none isn't in it. */
+export const lastItems = (
+  sql: SqlClient,
+  { turnIds, upTo }: TurnsUpTo
+): Effect.Effect<ReadonlyMap<TurnId, number>, ServiceError> =>
+  Effect.gen(function* () {
+    if (turnIds.length === 0) return new Map<TurnId, number>();
+
+    const rows = yield* sql<{ turn_id: string; last: number }>`
+      SELECT turn_id, MAX(sequence) AS last FROM turn_items
+      WHERE turn_id IN ${sql.in(turnIds)} AND sequence <= ${upTo} GROUP BY turn_id`;
+
+    return new Map(rows.map((row) => [TurnId.make(row.turn_id), row.last]));
+  }).pipe(storeRead("read each Turn's latest item", "EventStore.lastItems"));
+
 /** The Turns with an item that may name one of `paths` (`EventStore.turnsNaming`). */
 export const turnsNaming = (
   sql: SqlClient,
@@ -112,3 +130,5 @@ export const turnsNaming = (
 export type TurnsNaming = (
   options: Parameters<typeof turnsNaming>[1]
 ) => ReturnType<typeof turnsNaming>;
+
+export type LastItems = (options: TurnsUpTo) => ReturnType<typeof lastItems>;

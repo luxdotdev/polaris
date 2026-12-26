@@ -1,5 +1,4 @@
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname } from "node:path";
 import type {
   Constellation,
   ConstellationTransferError,
@@ -9,8 +8,9 @@ import type {
 import { Effect } from "effect";
 import { snapshotOf, stateOf } from "../../engine/session.ts";
 import type { ReadModel, SessionRecord } from "../../store/model.ts";
-import { ACTIVE_STATES, insideDirectory } from "../../store/commitFences.ts";
+import { ACTIVE_STATES } from "../../store/commitFences.ts";
 import type { TransferStorage } from "../transfers/storage.ts";
+import { pathResolver } from "./paths.ts";
 
 /** Who else is in a worktree right now, read from one model: a reason to keep it, or null. */
 export interface Occupancy {
@@ -22,7 +22,7 @@ export interface Occupancy {
 export interface OccupancySource {
   /** The model afresh at each use; a path that was missing earlier in the run stays so (V-7). */
   readonly read: Effect.Effect<Occupancy, ConstellationTransferError>;
-  /** As `read`, looking again for every missing path: the last word before a removal. */
+  /** As `read`, seeing every missing path that has appeared: the last word before a removal. */
   readonly readLast: Effect.Effect<Occupancy, ConstellationTransferError>;
   /** Runs `removal` while nothing can start in `worktree` (V-6), with a `readLast` in it. */
   readonly whileRemoving: <A, E, R>(
@@ -33,45 +33,18 @@ export interface OccupancySource {
 
 const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review"]);
 
-/**
- * Resolves paths for one cleanup run (V-7). An existing path is looked up once; a missing one once
- * until `lookAgain`, which the last read before a removal calls, since a session may have made it.
- */
-export const pathResolver = () => {
-  const existing = new Map<string, string>();
-  const missing = new Map<string, string>();
-
-  return {
-    real: (path: string) => {
-      const cached = existing.get(path) ?? missing.get(path);
-
-      if (cached !== undefined) return cached;
-
-      try {
-        const real = realpathSync.native(path);
-        existing.set(path, real);
-
-        return real;
-      } catch {
-        const absolute = resolve(path);
-        missing.set(path, absolute);
-
-        return absolute;
-      }
-    },
-    lookAgain: () => missing.clear(),
-  };
-};
+type AssignmentIndex = Pick<
+  TransferStorage["Service"],
+  "assignedSessions" | "assignmentsForSession"
+>;
 
 /** This Host's mirrors of other owners' graphs (V-8), found through the sessions they assign. */
-export const mirrorsIn = Effect.fnUntraced(function* (
-  model: ReadModel,
-  storage: Pick<TransferStorage["Service"], "assignmentsForSession">
-) {
+const mirrorsIn = Effect.fnUntraced(function* (model: ReadModel, storage: AssignmentIndex) {
   const graphs: Array<Constellation> = [];
 
-  for (const id of model.sessions.keys())
-    for (const { graph } of yield* storage.assignmentsForSession(id)) graphs.push(graph);
+  for (const id of storage.assignedSessions())
+    if (model.sessions.has(id))
+      for (const { graph } of yield* storage.assignmentsForSession(id)) graphs.push(graph);
 
   return graphs;
 });
@@ -94,6 +67,21 @@ const hasBackgroundWork = (record: SessionRecord | undefined) =>
   record !== undefined &&
   stateOf(snapshotOf(record)) === "idle" &&
   (record.session.backgroundTasks.length > 0 || record.session.backgroundReportsPending);
+
+/** The sessions at or under each directory, in the model's order. */
+const sessionsUnder = (sessions: Iterable<{ readonly id: SessionId; readonly cwd: string }>) => {
+  const under = new Map<string, Array<SessionId>>();
+
+  for (const { id, cwd } of sessions)
+    for (let dir = cwd, below = ""; dir !== below; below = dir, dir = dirname(dir)) {
+      const ids = under.get(dir);
+
+      if (ids === undefined) under.set(dir, [id]);
+      else ids.push(id);
+    }
+
+  return under;
+};
 
 /**
  * Occupancy across every Constellation and Agent Session on this Host, by worktree path: a live
@@ -123,20 +111,22 @@ export const occupancyOf = (
           a.hostId === hostId &&
           (LIVE_ATTEMPT.has(a.state) || !["archived", "new"].includes(sessionState(a.sessionId)))
       )
-      .map((attempt) => ({ graph: g, attempt, path: real(attempt.worktree) }))
+      .map((attempt) => ({ graph: g, attempt }))
   );
 
-  const sessions = [...model.sessions.values()].flatMap((record) =>
-    stateOf(snapshotOf(record)) === "archived"
-      ? []
-      : [{ id: record.session.id, cwd: real(record.session.cwd) }]
+  const attemptsAt = Map.groupBy(attempts, (a) => real(a.attempt.worktree));
+
+  const sessionsIn = sessionsUnder(
+    [...model.sessions.values()].flatMap(({ session }) =>
+      session.state === "archived" ? [] : [{ id: session.id, cwd: real(session.cwd) }]
+    )
   );
 
   return {
     hostId,
     occupied: (worktree) => {
       const root = real(worktree);
-      const here = attempts.filter((a) => a.path === root);
+      const here = attemptsAt.get(root) ?? [];
       const live = here.find((a) => LIVE_ATTEMPT.has(a.attempt.state));
 
       if (live !== undefined)
@@ -152,9 +142,59 @@ export const occupancyOf = (
 
       const workers = new Set(here.map((a) => a.attempt.sessionId));
 
-      const other = sessions.find((s) => !workers.has(s.id) && insideDirectory(s.cwd, root));
+      const other = sessionsIn.get(root)?.find((id) => !workers.has(id));
 
-      return other === undefined ? null : `Session ${other.id} works in the worktree`;
+      return other === undefined ? null : `Session ${other} works in the worktree`;
     },
+  };
+};
+
+const sameItems = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>) =>
+  a.length === b.length && a.every((item, i) => item === b[i]);
+
+/**
+ * One run's reads of who is in a worktree. Each reads the model afresh, and indexes it again only
+ * when its sessions, graphs or mirrors changed or a missing path appeared (V-7).
+ */
+export const occupancyReads = (input: {
+  readonly model: Effect.Effect<ReadModel>;
+  readonly storage: AssignmentIndex;
+  readonly hostId: HostId;
+  readonly graph: Constellation;
+}): Pick<OccupancySource, "read" | "readLast"> => {
+  const paths = pathResolver();
+
+  let last:
+    | {
+        readonly model: ReadModel;
+        readonly mirrors: ReadonlyArray<Constellation>;
+        readonly appeared: number;
+        readonly occupancy: Occupancy;
+      }
+    | undefined;
+
+  const read = Effect.gen(function* () {
+    const model = yield* input.model;
+    const mirrors = yield* mirrorsIn(model, input.storage);
+    const appeared = paths.appeared();
+
+    if (
+      last === undefined ||
+      last.model.sessions !== model.sessions ||
+      last.model.constellations !== model.constellations ||
+      last.appeared !== appeared ||
+      !sameItems(last.mirrors, mirrors)
+    ) {
+      const occupancy = occupancyOf(model, input.hostId, input.graph, mirrors, paths.real);
+      last = { model, mirrors, appeared, occupancy };
+    }
+
+    return last.occupancy;
+  });
+
+  return {
+    read,
+    // Read again after the look, which takes time: an Attempt may start meanwhile.
+    readLast: read.pipe(Effect.andThen(Effect.promise(paths.lookAgain)), Effect.andThen(read)),
   };
 };

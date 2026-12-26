@@ -2,17 +2,17 @@
  * What a restart owes the cleanups it cut off (V-5): a git that outlived the last Daemon may still
  * be deleting a worktree, so the worktree is fenced again until that git is gone.
  */
-import { existsSync } from "node:fs";
 import { Context, Effect, type Scope } from "effect";
 import { EXIT_WAIT_MS, KILL_GRACE_MS } from "../../git/interrupt.ts";
-import { canonicalPath, samePath } from "../../git/WorktreeTracker.ts";
+import { canonicalPath, pathCanonicalizer } from "../../git/WorktreeTracker.ts";
 import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../../platform/executable.ts";
 import { killTree } from "../../platform/processes.ts";
 import type { TransferStorage } from "../transfers/storage.ts";
 import { CleanupLimits } from "./deadline.ts";
-import { tryMarkPlacements } from "./marks.ts";
+import { placementMarks } from "./marks.ts";
 import type { OccupancySource } from "./occupancy.ts";
+import { presenceAt } from "./presence.ts";
 
 const POLL_MS = 250;
 
@@ -52,7 +52,7 @@ const running = (worktree: string) =>
 /** Nothing is left to delete, or no git is at it; unknown counts as a git still running. */
 const isGone = (worktree: string) =>
   Effect.map(running(worktree), (pids) =>
-    pids === null ? !existsSync(worktree) : pids.length === 0
+    pids === null ? presenceAt(worktree) === "absent" : pids.length === 0
   );
 
 const goneWithin = Effect.fnUntraced(function* (worktree: string, ms: number) {
@@ -93,28 +93,29 @@ export class LeftoverGit extends Context.Reference<(worktree: string) => Effect.
  * next cleanup. Every fence is up when this returns, with the fibers that lift them.
  */
 export const resumeRemovals = Effect.fnUntraced(function* (
-  storage: Pick<TransferStorage["Service"], "placements" | "put">,
+  storage: Pick<TransferStorage["Service"], "get" | "placements" | "placementsAfter" | "put">,
   hold: OccupancySource["whileRemoving"],
   scope: Scope.Scope
 ) {
   const gone = yield* LeftoverGit;
-  const worktrees: Array<string> = [];
+  const marks = placementMarks(storage);
+  const canonical = pathCanonicalizer();
+  const worktrees = new Map<string, string>();
 
-  for (const { cleaning, removed, prepared } of yield* storage.placements)
-    if (
-      cleaning === "removing" &&
-      !removed &&
-      !worktrees.some((w) => samePath(w, prepared.worktree))
-    )
-      worktrees.push(prepared.worktree);
+  for (const { cleaning, removed, prepared } of yield* storage.placements) {
+    if (cleaning !== "removing" || removed) continue;
+    const path = canonical(prepared.worktree);
 
-  return yield* Effect.forEach(worktrees, (worktree) =>
+    if (!worktrees.has(path)) worktrees.set(path, prepared.worktree);
+  }
+
+  return yield* Effect.forEach([...worktrees.values()], (worktree) =>
     hold(
       worktree,
       gone(worktree).pipe(
         // Cleared first: `pending` never replaces `removing`, which another cleanup may hold.
-        Effect.andThen(tryMarkPlacements(storage, [worktree], null)),
-        Effect.andThen(tryMarkPlacements(storage, [worktree], "pending"))
+        Effect.andThen(marks.tryMark([worktree], null)),
+        Effect.andThen(marks.tryMark([worktree], "pending"))
       )
     ).pipe(Effect.forkIn(scope, { startImmediately: true }))
   );

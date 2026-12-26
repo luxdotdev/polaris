@@ -71,9 +71,14 @@ for them the Daemon decides more strictly than for the owner, on every request m
   is nothing to attribute with, the diff is refused, never answered whole.
 - A file another session also changed is left out, whether or not the edits could be told apart: a
   mark would carry the other's lines, and a proven part has them as context. The rule is
-  `ownFiles.ts`, over the same verdicts. It also leaves out a file this session's command or Turn
-  may have moved the other's text into: one that adds a line the other had put in a file both
-  touched and that is now gone, or any such file when those lines aren't known.
+  `ownFiles.ts`, over the same verdicts. It also leaves out a file the other's text may have been
+  moved into, once that text isn't where the other put it: its file is gone, whoever removed it, or
+  no longer holds a line the other put in it, or the other's change to it is known by name alone.
+  Then a file stays only if this session's evidence accounts for every edit of its diff, and its
+  commands and Turns put none of those lines in it, nor any they took out of a file the other changed
+  by name alone, nor any a command put elsewhere while it changed such a file too: it may have moved
+  the other's text and put its own in its place. When the lines aren't known on either side, or the file is gone and the other's
+  aren't, any file its commands or Turns changed is left out.
 - While another may have written without a record, only files this session's evidence accounts for
   stay: every edit of the file's diff must be one its file tools recorded, or one its commands or lone
   Turns made before the first such moment (V-517). The rest is left out, moves, binaries and mode
@@ -86,9 +91,28 @@ for them the Daemon decides more strictly than for the owner, on every request m
   with an accent composed or not, and with `//` or `/./` in it (`spellingOn`). SQLite first finds the
   Turns whose items may name the root, so the items of the Host's other sessions aren't read. It looks
   for the folder's own name first, which most items fail. The feed's rule below asks the same.
+- What another's ended Turn left at work counts as that session there, whether or not a Turn of its
+  own overlaps, and wherever it started (`outliving.ts`): a Harness Subagent until it ends, and a
+  command that may run on (a background one, or one whose text leaves something running) until its
+  Harness reports that task's end, or for good when it never does. The session's last three earlier
+  Turns are read for them, every one of the window's, and any whose Subagent still works. A Turn of
+  the shared session that such work overlaps didn't run alone.
+- An agent that ended without completing, a Turn or a Harness Subagent that was interrupted or failed,
+  or whose end was never recorded before its Workspace was removed, may have written what no item
+  says (`cutShort`). It counts as writing unrecorded from its start, so in a run of Turns it overlaps,
+  only what this session's evidence accounts for stays; a run that began after it ended is whole.
+- A session whose Workspace was removed since still counts, read back from the event log, which
+  [ADR 0086](0086-removal-purges-projections-the-log-keeps-the-events.md) keeps (`removed.ts`). It
+  only decides what is left out; nothing of it is shown.
+- Once a session that started elsewhere has written here, in a Turn of the window or one of its
+  last three earlier ones, it is weighed as one that started here, even when none of
+  the paths it wrote is among the changes: one may have been moved or removed, and while its Turn
+  is open, or what a Turn left is at work, whether that Turn ended before the window or in it, its
+  next write may not be recorded yet. A command it left running counts then without naming the checkout. One that wrote nothing
+  here changes nothing.
 - What was left out is only counted (`otherChanges.more`). No path, title, line or tree of it is sent.
 - The files a shell command saw change (ADR 0117) are recorded whoever wrote them, so a Teammate's
-  session feed and history leave them out of a command whose Turn overlapped another session's. A
+  session feed and history leave them out of a command whose Turn overlapped another session's, or what one left at work. A
   Subagent's command counts as running until now, since it may outlive its Turn.
 
 The Risk Summary, the walkthrough, `git.show`, Accept's plan and the Remote MCP read the same pair of
@@ -126,9 +150,12 @@ answer names the pair, so Review expands context from the trees it diffed.
   listed there too until it ends.
 - When only names are recorded, another's file-tool edit wins the file. This session's command may
   have changed it too; the file is then in the list, under the other session's title.
-- A Harness Subagent that outlived its Turn is found from the session's last three earlier Turns,
-  and only while the session has a Turn that overlaps. Otherwise its files are taken for the session's
-  that did, in a Teammate's diff and feed too.
+- For the owner, a Harness Subagent that outlived its Turn is found from the session's last three
+  earlier Turns, and only while the session has a Turn that overlaps. Otherwise its files are taken
+  for the session's that did. For a Teammate, one that ended is found from the last three earlier
+  Turns, and so is a command left running.
+- While a command another session left running may still write, a server for one, a Teammate sees
+  only the files this session's file tools account for.
 - An older Client shows everything while Accept commits only the session's part.
 - What a Turn shows can change after it ended, when another session's evidence arrives. A Risk
   Summary's key names the part it covered, so the Review then starts a new one.
@@ -147,8 +174,8 @@ answer names the pair, so Review expands context from the trees it diffed.
   recorded. Until then a Teammate may read that one write as this session's. Counting every running
   Turn on the Host instead would hide this session's command files whenever anyone else works.
 - A script or a tool that detaches by itself (`./start.sh`, `make serve`, `npm run dev:daemon`) isn't
-  seen in its command's text, nor is what a module an inline program loads does, and what outlives its session's
-  Turn is no evidence of that session in a later one.
+  seen in its command's text, nor is what a module an inline program loads does, and for the owner what
+  outlives its session's Turn is no evidence of that session in a later one.
 - What was in the tree before the Turn is its starting point, whoever wrote it. A Teammate sees
   another session's earlier lines as context around this session's edits, and as removed lines where
   this session deleted them.

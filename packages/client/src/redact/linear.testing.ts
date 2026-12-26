@@ -59,6 +59,9 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   // V-255 / V-313 (ENG-1495): each backslash or blank of a run rescanned the rest of the run.
   linearCase("a run of backslashes", repeated("\\")),
   linearCase("backslashes between words", (n) => `x ${"\\".repeat(n)} y`),
+  linearCase("quotes left open in backticks", repeated("`a 'token: x` ")),
+  linearCase("escaped backticks in backticks", (n) => `\`token=${"\\\\\\`".repeat(n / 4)}`),
+  linearCase("backslashes in backticks", (n) => `\`token=${"\\".repeat(n)}\``),
   linearCase("backslashes after a URL", (n) => `https://x/${"\\".repeat(n)}`),
   linearCase("blanks after an unquoted value", (n) => `password=x${" ".repeat(n)}y`),
   linearCase("tabs after a colon value", (n) => `note: password: x${"\t".repeat(n)}y`),
@@ -247,9 +250,73 @@ export const REDACT_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = [
   linearCase("long names before a blank", repeated(`${"a_".repeat(64)} `)),
   linearCase("blanks after a name", (n) => `access_token${" ".repeat(n)}a1`),
   linearCase("long words after a name", repeated(`access_token ${"a-".repeat(127)}\n`)),
+  // ENG-1845: the rules of round10.prop.test.ts.
+  linearCase("quoted values after a URL", repeated("https://h/?token='a' ")),
+  linearCase("quoted URL values that never close", repeated("https://h/?token='a")),
+  linearCase("quoted values in one URL", (n) => `https://h/?${repeated("token='a'&")(n)}`),
+  linearCase(
+    "pairs of a URL before a quote",
+    (n) => `https://h/?${repeated("token=a&")(n)}token='a'`
+  ),
+  linearCase("database logins in a path", (n) => `https://h/${repeated("postgres://b:1/")(n)}`),
+  linearCase("logins in a path", (n) => `https://h/${repeated("://b:c/")(n)}`),
+  linearCase("nested logins without an at sign", (n) => `https://x/?a=${repeated("://b")(n)}`),
+  linearCase("nested database logins", (n) => `https://x/?a=${repeated("imaps://b:1/")(n)}`),
+  linearCase("encoded logins in a path", (n) => `https://x/${repeated("a%3A%2F%2Fb")(n)}`),
+  linearCase("JSON names in a query", (n) => `https://x/?a=${repeated("{%22name%22:%22b%22,")(n)}`),
+  linearCase("escaped JSON keys in a query", (n) => `https://x/?a={${repeated("%5Cu0070")(n)}`),
+  linearCase("backslashes in a query's JSON", (n) => `https://x/?a={${repeated("%5C")(n)}`),
+  linearCase("quoted values with a URL in them", repeated(`https://h/?a='https://h/?b="c" `)),
+  linearCase("commas before encoded pairs", (n) => `https://x/${repeated(",a%3Db")(n)}`),
+  linearCase("schemes without slashes", repeated("ssh:redis:")),
+  linearCase("passwords with colons", (n) => `connect bob:${repeated("a:")(n)}`),
+  linearCase("passwords with at signs", (n) => `connect bob:${repeated("a@")(n)}`),
+  linearCase("logins with several at signs", repeated("ssh bob:a:b@c@d ")),
+  linearCase("Oracle options", (n) => `expdp ${repeated("a=b ")(n)}`),
+  linearCase("Oracle tools with an option", repeated("expdp a=b ")),
+  linearCase("Oracle tools with a login", repeated("sqlplus -R 3 a/b@c ")),
+  linearCase("Oracle flags with a value", (n) => `sqlplus ${repeated("-R 3 ")(n)}`),
+  linearCase("CONNECT logins", repeated("connect a/b@c ")),
+  linearCase("CONNECT without a service", repeated("connect a/b")),
+  linearCase("quoted CONNECT passwords", repeated('connect a/"b ')),
+  linearCase("EZCONNECT logins", repeated("a/b@//c ")),
+  linearCase("path segments", repeated("a/")),
+  linearCase("path segments before an at sign", (n) => `${repeated("a/")(n)}@//b`),
+  linearCase("quoted PINs", repeated('pin="1234" ')),
+  linearCase("Tailscale keys before a slash", repeated("tskey-auth-a1b2c3d4e5f6a1b2/")),
+  linearCase("quoted values in a query", (n) => `https://h/?${repeated("a='b'&")(n)}`),
+  linearCase("quoted values in a path", (n) => `https://h/${repeated("U(a='b')/")(n)}`),
+  linearCase("quoted values in many URLs", repeated("https://h/?a='b'&c=d ")),
+  linearCase("a quoted value left open in many URLs", repeated("https://h/?a='b&")),
+  linearCase("quoted URLs in a query", (n) => `https://h/?${repeated("a='https://b:c@h/'&")(n)}`),
+  linearCase("URLs inside a path", repeated("https://b:c@h/")),
+  linearCase(
+    "encoded URLs inside a path",
+    (n) => `https://h/${repeated("https%3A%2F%2Fb%3Ac%40h/")(n)}`
+  ),
+  linearCase("at signs in a nested login", (n) => `https://h/?a=https://b:${repeated("c@")(n)}`),
+  linearCase("logins with marks", repeated("bob:1@:!")),
+  linearCase("logins of digits and marks", (n) => `bob:${repeated("1:2@")(n)}`),
+  linearCase("logins before a path", repeated("bob:a1b2c3@h:/")),
+  linearCase("quoted Oracle logins", repeated('connect "a/b c@d ')),
+  linearCase("Oracle targets", repeated("target=a/b@c ")),
+  linearCase("at signs in an Oracle password", (n) => `sqlplus a/${repeated("b@")(n)}`),
+  linearCase("Oracle descriptors", repeated("a/b@(DESCRIPTION=(")),
+  linearCase("Oracle logins at an IPv6 address", repeated("a/b@[::1")),
+  linearCase("random words on the next line", repeated('client secret\n["Ab1')),
+  linearCase("escaped quotes after a name", repeated('client_secret \\\\\\"')),
+  linearCase("spaced key names", repeated("api key: ")),
+  linearCase("Redis prompts", repeated("redis-cli AUTH ")),
+  linearCase("padded tokens in a query", (n) => `https://h/?${"Ab1".repeat(n / 3)}==`),
 ];
 
+/** The cases that hold a URL: `redactUrls` reads one by rules of its own. */
+export const URL_LINEAR_CASES: ReadonlyArray<RedactLinearCase> = REDACT_LINEAR_CASES.filter(
+  ({ make }) => make(64).includes("://")
+);
+
 const shellUnits: ReadonlyArray<string> = [
+  '"secret":{\n',
   "<password: ` ",
   "`@hhttps://x:",
   "`TOKEN=https://x:;|",

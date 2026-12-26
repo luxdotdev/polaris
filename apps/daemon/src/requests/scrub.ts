@@ -1,6 +1,7 @@
 /** Shape-based redaction for the Send Log, after known secrets are masked: credentials nobody declared. */
 import { Option, Predicate, Schema } from "effect";
-import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
+import { MAX_PERCENT_LAYERS, percentDecoded } from "./decodedRuns.ts";
+import { redactNamed, redactText, redactUrls, sensitive } from "../traces/redact.ts";
 
 const REDACTED = "[redacted]";
 
@@ -40,6 +41,13 @@ const scrubItem = (child: Json, items: ReadonlyArray<Json>, index: number): Json
   return named && Predicate.isString(child) && child !== "" ? REDACTED : scrubJson(child);
 };
 
+// `{"pin":1234}`, as the redactor reads it in text (V-529).
+const scrubNamed = (key: string, child: Json): Json => {
+  const plain = Predicate.isNumber(child) ? String(child) : child;
+
+  return (Predicate.isString(plain) ? redactNamed(key, plain) : undefined) ?? scrubJson(child);
+};
+
 /** Values under credential keys become the marker; every other string goes through redactText. */
 const scrubJson = (value: Json): Json => {
   if (Predicate.isString(value)) return redactText(value);
@@ -61,7 +69,7 @@ const scrubJson = (value: Json): Json => {
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [
       key,
-      secret(key) && !isEmpty(child) ? REDACTED : scrubJson(child),
+      secret(key) && !isEmpty(child) ? REDACTED : scrubNamed(key, child),
     ])
   );
 };
@@ -80,24 +88,45 @@ export const scrubBody = (body: string): string =>
     Option.getOrElse(() => redactText(body))
   );
 
-const decoded = (segment: string) => {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
+// Whether a text, or a percent-decoding of it, has a credential-shaped part.
+const holdsSecret = (text: string): boolean => {
+  let plain = text;
+
+  for (let layer = 0; layer < MAX_PERCENT_LAYERS; layer++) {
+    const next = percentDecoded(plain);
+
+    if (next === plain) return false;
+    plain = next;
+
+    if (redactText(plain) !== plain) return true;
   }
+
+  return false;
 };
 
 /** A segment with its credential-shaped part redacted, or whole when only its decoding has one. */
 const scrubSegment = (segment: string) => {
   const redacted = redactText(segment);
-  const plain = decoded(redacted);
 
-  return redactText(plain) === plain ? redacted : REDACTED;
+  return holdsSecret(redacted) ? REDACTED : redacted;
+};
+
+/** Stands for the scheme and host that the URL rules need before a path or a query. */
+const BASE = "https://x";
+
+const hasScheme = /^[a-z][a-z\d+.-]*:[/\\]{2}/i;
+
+// A login of a URL in the path spans segments, so the URL rules read it before the path is split.
+const scrubWhole = (url: string): string => {
+  if (hasScheme.test(url)) return redactUrls(url);
+  const lead = /^[/?#]/.test(url) ? BASE : `${BASE}/`;
+
+  return redactUrls(lead + url).slice(lead.length);
 };
 
 /** A URL path (or whole URL) with credential-shaped segments redacted; `/` and `\\` both separate. */
-export const scrubPath = (url: string): string => {
+export const scrubPath = (given: string): string => {
+  const url = scrubWhole(given);
   const end = url.search(/[?#]/);
   const head = end < 0 ? url : url.slice(0, end);
   const origin = /^[a-z][a-z\d+.-]*:[/\\]{2}[^/\\]*/i.exec(head)?.[0] ?? "";
@@ -111,15 +140,11 @@ export const scrubPath = (url: string): string => {
   return `${origin}${path}${end < 0 ? "" : url.slice(end)}`;
 };
 
-/** The URL rules need a scheme; only the query and fragment after this stand-in are scrubbed. */
-const QUERY_BASE = "https://x/";
-
-/** A URL path with credential-shaped segments, and credentials in its query, redacted. */
-export const scrubPathAndQuery = (path: string): string => {
-  const scrubbed = scrubPath(path);
+/** A URL, or its path and query, with credential-shaped segments, and credentials in its query, redacted. */
+export const scrubPathAndQuery = (url: string): string => {
+  const scrubbed = scrubPath(url);
   const at = scrubbed.search(/[?#]/);
 
-  return at < 0
-    ? scrubbed
-    : scrubbed.slice(0, at) + redactUrls(QUERY_BASE + scrubbed.slice(at)).slice(QUERY_BASE.length);
+  // On its own: a quote in the path ends the URL that the rules above read.
+  return at < 0 ? scrubbed : scrubbed.slice(0, at) + scrubWhole(scrubbed.slice(at));
 };

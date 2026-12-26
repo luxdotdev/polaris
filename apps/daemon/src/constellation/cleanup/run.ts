@@ -1,13 +1,18 @@
-import { existsSync } from "node:fs";
 import { type Constellation, type ConstellationTransferError } from "@polaris/protocol";
 import { Effect, Option } from "effect";
-import { listWorktrees, removeRegisteredWorktree } from "../../git/WorktreeTracker.ts";
+import {
+  listWorktrees,
+  pathCanonicalizer,
+  removeRegisteredWorktree,
+} from "../../git/WorktreeTracker.ts";
 import type { PathLocks } from "../pathLocks.ts";
 import type { TransferStorage } from "../transfers/storage.ts";
 import { CleanupLimits, type CleanupTimes, GIT_TIMEOUT, gitWithin } from "./deadline.ts";
+import { type DeviceOf, worktreeDevices } from "./devices.ts";
 import { type CleanupCandidate, inspectCandidate, recheck } from "./inspect.ts";
-import { tryMarkPlacements } from "./marks.ts";
+import { type PlacementMarks, placementMarks } from "./marks.ts";
 import type { OccupancySource } from "./occupancy.ts";
+import { presenceAt } from "./presence.ts";
 import { removeFenced } from "./removal.ts";
 import type { CleanupResult } from "./reports.ts";
 
@@ -32,6 +37,14 @@ interface CleanupGit {
     run: () => Promise<A>
   ) => Effect.Effect<A, ConstellationTransferError>;
   readonly timeouts: () => number;
+}
+
+/** What one run keeps from candidate to candidate. */
+interface CleanupRun {
+  readonly marks: PlacementMarks;
+  readonly registryPath: (path: string) => string;
+  readonly deviceOf: DeviceOf;
+  readonly git: CleanupGit;
 }
 
 const cleanupGit = (limits: CleanupTimes): CleanupGit => {
@@ -84,9 +97,10 @@ const afterFailedRemoval = async (
   return {
     ...kept(candidate, failure),
     removed: true,
-    reason: existsSync(path)
-      ? `Git no longer lists it, but files are left there; delete the directory. ${failure}`
-      : null,
+    reason:
+      presenceAt(path) === "absent"
+        ? null
+        : `Git no longer lists it, but files are left there; delete the directory. ${failure}`,
   };
 };
 
@@ -94,12 +108,21 @@ const afterFailedRemoval = async (
 const cleanOne = Effect.fnUntraced(function* (
   { graph, leadPath, occupancy, mergedRef, onRemoved }: CleanupInput,
   candidate: CleanupCandidate,
-  storage: TransferStorage["Service"],
-  git: CleanupGit
+  { marks, registryPath, deviceOf, git }: CleanupRun
 ) {
   const { checkMs, removeMs } = git.limits;
   const before = yield* occupancy.read;
-  const input = { ...candidate, graph, leadPath, mergedRef, hostId: before.hostId };
+
+  const input = {
+    ...candidate,
+    graph,
+    leadPath,
+    mergedRef,
+    registryPath,
+    deviceOf,
+    hostId: before.hostId,
+  };
+
   const busy = before.occupied(candidate.prepared.worktree);
 
   if (busy !== null) return kept(candidate, busy);
@@ -107,8 +130,7 @@ const cleanOne = Effect.fnUntraced(function* (
   const first = yield* git.within(checkMs, () => inspectCandidate(input));
 
   if (first.kept !== null) {
-    if (first.gone === true)
-      yield* tryMarkPlacements(storage, [candidate.prepared.worktree], "removed");
+    if (first.gone === true) yield* marks.tryMark([candidate.prepared.worktree], "removed");
 
     return kept(candidate, first.kept);
   }
@@ -147,12 +169,12 @@ const cleanOne = Effect.fnUntraced(function* (
     );
 
   return yield* removeFenced({
-    storage,
+    marks,
     occupancy,
     worktree: candidate.prepared.worktree,
     removal,
     onRemoved: onRemoved?.(candidate) ?? Effect.void,
-    occupied: (user) => kept(candidate, user),
+    kept: (reason) => kept(candidate, reason),
   });
 });
 
@@ -163,6 +185,15 @@ export const runCleanup = Effect.fnUntraced(function* (
   locks: PathLocks
 ) {
   const git = cleanupGit(yield* CleanupLimits);
+  const marks = placementMarks(storage);
+
+  const run: CleanupRun = {
+    marks,
+    registryPath: pathCanonicalizer(),
+    deviceOf: worktreeDevices(),
+    git,
+  };
+
   const results: Array<CleanupResult> = [];
 
   const progress = () =>
@@ -174,8 +205,7 @@ export const runCleanup = Effect.fnUntraced(function* (
     yield* progress();
   });
 
-  yield* tryMarkPlacements(
-    storage,
+  yield* marks.tryMark(
     input.candidates.map((c) => c.prepared.worktree),
     "pending"
   );
@@ -187,15 +217,13 @@ export const runCleanup = Effect.fnUntraced(function* (
       continue;
     }
 
-    const cleaned = cleanOne(input, candidate, storage, git).pipe(
+    const cleaned = cleanOne(input, candidate, run).pipe(
       Effect.catchTag("ConstellationTransferError", (error) =>
         Effect.succeed(kept(candidate, `The cleanup check failed: ${error.message}`))
       ),
       // Unmarked under the lock: another cleanup's `removing` mark is never cleared here.
       Effect.tap((result) =>
-        result.removed
-          ? Effect.void
-          : tryMarkPlacements(storage, [candidate.prepared.worktree], null)
+        result.removed ? Effect.void : marks.tryMark([candidate.prepared.worktree], null)
       )
     );
 

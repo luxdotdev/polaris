@@ -2,13 +2,15 @@
  * What a Teammate reads of an attributed diff (ADR 0153): only files no other Agent Session
  * changed. Their Share covers one session, so another's path or line may not reach them. Pure.
  */
-import { addsAny, covers, editSet, type PlacedEdit } from "./edits.ts";
+import { addsAny, covers, editSet, type LineEdit, type PlacedEdit } from "./edits.ts";
 import {
   type Claim,
   claimedByOthers,
   claimsOn,
   type Evidence,
+  isCommand,
   known,
+  meet,
   nameOnly,
   setOf,
   Verdict,
@@ -17,44 +19,64 @@ import {
 /** A changed path, and whether its Turns left a file there. */
 export type Left = ReadonlyMap<string, { readonly status: "added" | "modified" | "deleted" }>;
 
-/** Files both had a hand in that are gone: this session may have moved their text elsewhere. */
-const goneClaims = ({ mine, others }: Evidence, left: Left) => {
-  const paths = new Set([...mine.claims.keys(), ...left.keys()]);
+/** Each changed path's edits; null, or missing, when they couldn't be read. */
+export type Diffs = ReadonlyMap<string, ReadonlyArray<PlacedEdit> | null>;
 
-  for (const writer of others.values()) for (const path of writer.claims.keys()) paths.add(path);
+const isEdit = ({ how }: Claim) => how === "edit";
+
+const claimedPaths = (others: Evidence["others"]) =>
+  new Set([...others.values()].flatMap((writer) => [...writer.claims.keys()]));
+
+const isHere = (left: Left, path: string) => {
+  const now = left.get(path);
+
+  return now !== undefined && now.status !== "deleted";
+};
+
+/** Every claim of others' on a path whose file is gone: anyone may have moved its text elsewhere. */
+const goneClaims = ({ mine, others }: Evidence, left: Left): ReadonlyArray<Claim> => {
+  const paths = new Set([...claimedPaths(others), ...mine.claims.keys(), ...left.keys()]);
 
   return [...paths].flatMap((path) => {
-    const now = left.get(path);
-    const here = now !== undefined && now.status !== "deleted";
+    if (isHere(left, path)) return [];
+    const both = claimsOn(mine, path).length > 0;
 
-    if (here || claimsOn(mine, path).length === 0) return [];
-    const claims = [...others.values()].flatMap((writer) => claimsOn(writer, path));
-
-    return claims.length === 0 ? [] : [{ path, claims }];
+    // One past a cut-short list may be theirs: only where this session was too.
+    return [...others.values()].flatMap((writer) =>
+      both ? claimsOn(writer, path) : (writer.claims.get(path) ?? [])
+    );
   });
 };
+
+/** What others added to files still there that the diff doesn't hold, whoever took it out. */
+const goneLines = ({ others }: Evidence, left: Left, diffs: Diffs): ReadonlyArray<LineEdit> =>
+  [...others.values()].flatMap((writer) =>
+    [...writer.claims].flatMap(([path, claims]) => {
+      if (!isHere(left, path)) return [];
+      const now = new Set((diffs.get(path) ?? []).flatMap((edit) => edit.added));
+
+      const added = known(claims)
+        .flatMap((edit) => edit.added)
+        .filter((line) => !now.has(line));
+
+      return added.length === 0 ? [] : [{ removed: [], added }];
+    })
+  );
+
+/** The files still there that another changed, or may have, by name alone: its text may have left. */
+const namedHere = ({ others }: Evidence, left: Left): ReadonlyArray<string> =>
+  [...left.keys()].filter(
+    (path) =>
+      isHere(left, path) && [...others.values()].some((writer) => nameOnly(claimsOn(writer, path)))
+  );
 
 /** Both have commands that changed more files than they list: a gone one may be in neither list. */
 const bothCutShort = ({ mine, others }: Evidence) =>
   mine.unlistedAfter.length > 0 &&
   [...others.values()].some((writer) => writer.unlistedAfter.length > 0);
 
-const isEdit = ({ how }: Claim) => how === "edit";
-
 /** What its own file tool wrote is this session's; anything else may have been moved there. */
 const mayBeMoved = (mine: ReadonlyArray<Claim>) => mine.length === 0 || !mine.every(isEdit);
-
-/** The paths whose lines `ownFilesOnly` compares: none while nothing both touched is gone. */
-export const comparedPaths = (evidence: Evidence, left: Left): ReadonlyArray<string> => {
-  const gone = goneClaims(evidence, left);
-
-  return gone.length === 0
-    ? []
-    : [
-        ...gone.map(({ path }) => path),
-        ...[...left.keys()].filter((path) => mayBeMoved(claimsOn(evidence.mine, path))),
-      ];
-};
 
 /** From when another may have written with no record of it (yet); Infinity when all is known. */
 const unknownFrom = ({ others }: Evidence): number =>
@@ -66,14 +88,61 @@ const unknownFrom = ({ others }: Evidence): number =>
     ])
   );
 
-/** The paths whose diff `ownFilesOnly` checks line by line: none while every write is known. */
-export const checkedPaths = (evidence: Evidence, left: Left): ReadonlyArray<string> =>
-  unknownFrom(evidence) === Infinity
+/**
+ * What this session's commands changed while they also changed a file that another did, by name
+ * alone: one may have moved the other's text there, and put its own where that was.
+ */
+const besides = ({ mine }: Evidence, taken: ReadonlyArray<Claim>): ReadonlyArray<Claim> => {
+  const commands = taken.filter(isCommand);
+
+  return [...mine.claims.values()]
+    .flat()
+    .filter(
+      (claim) =>
+        isCommand(claim) &&
+        commands.some(({ at }) => at === undefined || claim.at === undefined || meet(at, claim.at))
+    );
+};
+
+/** The text of others' that isn't where they put it, and whether any may be missing. */
+const movedText = (evidence: Evidence, left: Left, diffs: Diffs) => {
+  const gone = goneClaims(evidence, left);
+  const named = namedHere(evidence, left);
+
+  // What this session's commands took out of such a file may be the other's.
+  const taken = named.flatMap((path) =>
+    claimsOn(evidence.mine, path).filter((claim) => !isEdit(claim))
+  );
+
+  const beside = besides(evidence, taken);
+
+  const lines = [
+    ...known(gone),
+    ...known(beside).map(({ added }): LineEdit => ({ removed: [], added })),
+    ...goneLines(evidence, left, diffs),
+    ...known(taken).map(({ removed }): LineEdit => ({ removed: [], added: removed })),
+  ];
+
+  return {
+    lines,
+    any: gone.length + lines.length + named.length > 0,
+    unread: nameOnly(gone) || nameOnly(taken) || nameOnly(beside),
+  };
+};
+
+/** The paths whose lines say whether others' text is still where they put it. */
+export const othersPaths = (evidence: Evidence): ReadonlyArray<string> => [
+  ...claimedPaths(evidence.others),
+];
+
+/**
+ * The paths of this session's whose lines `ownFilesOnly` reads, once `diffs` holds `othersPaths`:
+ * none while every write of others' is known and where they made it.
+ */
+export const ownPaths = (evidence: Evidence, left: Left, diffs: Diffs): ReadonlyArray<string> =>
+  unknownFrom(evidence) === Infinity && !movedText(evidence, left, diffs).any
     ? []
     : [...left.keys()].filter((path) => claimsOn(evidence.mine, path).length > 0);
-
-/** Each changed path's edits; null, or missing, when they couldn't be read. */
-export type Diffs = ReadonlyMap<string, ReadonlyArray<PlacedEdit> | null>;
 
 /**
  * Whether this session's evidence alone accounts for every edit of a file: what its file tools
@@ -84,7 +153,8 @@ const accountedFor = (evidence: Evidence, path: string, diffs: Diffs, unknown: n
 
   const mine = setOf(
     claimsOn(evidence.mine, path).filter(
-      (claim) => isEdit(claim) || (claim.at !== undefined && claim.at.to <= unknown)
+      (claim) =>
+        isEdit(claim) || unknown === Infinity || (claim.at !== undefined && claim.at.to <= unknown)
     )
   );
 
@@ -95,7 +165,8 @@ const accountedFor = (evidence: Evidence, path: string, diffs: Diffs, unknown: n
 /**
  * `found` with every file another session changed too left out, and every file this session's
  * command or Turn may have moved another's text into (`git mv` of a file the other had edited).
- * While another may have written unrecorded, only files this session's evidence accounts for stay.
+ * While another may have written unrecorded, or text of theirs is gone from its file, only files
+ * this session's evidence accounts for stay.
  */
 export const ownFilesOnly = (
   found: ReadonlyMap<string, Verdict>,
@@ -104,15 +175,15 @@ export const ownFilesOnly = (
   diffs: Diffs
 ): ReadonlyMap<string, Verdict> => {
   const unknown = unknownFrom(evidence);
-  const gone = goneClaims(evidence, left).flatMap(({ claims }) => claims);
-  const unread = nameOnly(gone) || bothCutShort(evidence);
-  const theirs = editSet(known(gone));
+  const moved = movedText(evidence, left, diffs);
+  const unread = moved.unread || bothCutShort(evidence);
+  const theirs = editSet(moved.lines);
   const others = Verdict.Others({ by: [...evidence.others.keys()] });
 
   const mayHoldTheirs = (path: string) => {
     const claims = claimsOn(evidence.mine, path);
 
-    if ((gone.length === 0 && !unread) || !mayBeMoved(claims)) return false;
+    if ((!moved.any && !unread) || !mayBeMoved(claims)) return false;
 
     return (
       unread ||
@@ -128,8 +199,9 @@ export const ownFilesOnly = (
       Verdict.$match(verdict, {
         Own: () =>
           claimedByOthers(evidence, path) ||
-          (unknown < Infinity && !accountedFor(evidence, path, diffs, unknown)) ||
-          (left.get(path)?.status !== "deleted" && mayHoldTheirs(path))
+          ((unknown < Infinity || (moved.any && isHere(left, path))) &&
+            !accountedFor(evidence, path, diffs, unknown)) ||
+          (isHere(left, path) && mayHoldTheirs(path))
             ? others
             : verdict,
         OwnEdits: ({ by }) => Verdict.Others({ by }),

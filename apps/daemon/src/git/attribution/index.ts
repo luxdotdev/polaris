@@ -42,10 +42,15 @@ const findTurn = (
   return recent === undefined ? store.readTurn({ sessionId, turnId }) : Effect.succeed(recent);
 };
 
-const reached = (...asked: Parameters<typeof Reaching.reaching>) =>
+const everyone = (
+  store: Store,
+  ...asked: Parameters<typeof Reaching.everyoneDuring> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+) =>
   Effect.flatMap(
     Effect.promise(() => import("./reaching.ts")),
-    ({ reaching }) => reaching(...asked)
+    ({ everyoneDuring }) => everyoneDuring(store, ...asked)
   );
 
 /** The other sessions that may have worked in the checkout during the Turns; null when none did. */
@@ -64,15 +69,18 @@ const othersDuring = Effect.fnUntraced(function* (store: Store, run: TurnRun, te
   if (first === null || last === null) return yield* unknown("turn", run.lastTurnId);
   const startedAt = run.since ?? first.startedAt;
   const window = windowOf({ startedAt, endedAt: first.endedAt }, last);
-  const near = neighbours(model.sessions, model.worktrees, viewer, window);
 
-  const nearby = teammate
-    ? [...near, ...(yield* reached(store, model, viewer, near, window))]
-    : near;
+  const others = teammate
+    ? yield* everyone(store, model, viewer, window)
+    : {
+        store,
+        sessions: model.sessions,
+        nearby: neighbours(model.sessions, model.worktrees, viewer, window),
+      };
 
-  return !sharedDuring(model.sessions, run.sessionId, nearby)
+  return !sharedDuring(others.sessions, run.sessionId, others.nearby)
     ? null
-    : { store, sessions: model.sessions, viewer, nearby, window, upTo: model.sequence, teammate };
+    : { ...others, viewer, window, upTo: model.sequence, teammate };
 });
 
 /**

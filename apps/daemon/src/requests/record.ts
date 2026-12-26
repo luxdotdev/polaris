@@ -12,10 +12,10 @@ import { Option, Schema } from "effect";
 import { byteListRanges, byteListTails, byteText } from "../secrets/byteLists.ts";
 import { heldTail, redactDeep, textForms, type TextRedaction } from "../secrets/redaction.ts";
 import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
-import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
+import { redactNamed, redactText, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
 import { maskDecoded } from "./decodedRuns.ts";
-import { scrubBody, scrubPath, scrubPathAndQuery } from "./scrub.ts";
+import { scrubBody, scrubPathAndQuery } from "./scrub.ts";
 import {
   base64Forms,
   encodedForms,
@@ -100,6 +100,13 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
 
   const text = (value: string) => (live === null ? own(value) : live.text(own(value)));
 
+  const headerValue = (name: string, value: string) => {
+    if (sensitive(name) && value !== "") return MASK;
+    const masked = text(value);
+
+    return redactNamed(name, masked) === undefined ? redactText(masked) : MASK;
+  };
+
   const body = (value: string) => {
     const masked = text(value);
 
@@ -137,12 +144,12 @@ export const masker = (given: ReadonlyArray<string>, live: TextRedaction | null 
   return {
     text,
     truncatedBody,
-    url: (url) => redactUrls(scrubPath(text(url))),
+    url: (url) => scrubPathAndQuery(text(url)),
     path: (path) => scrubPathAndQuery(text(path)),
     headers: (headers) =>
       headers.map(({ name, value }) => ({
         name: redactText(text(name)),
-        value: sensitive(name) && value !== "" ? MASK : redactText(text(value)),
+        value: headerValue(name, value),
       })),
     body,
   };

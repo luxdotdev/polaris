@@ -7,7 +7,8 @@ export const marker = "[redacted]";
  * attribute's value that is only the marker: what follows it is the rest of the tag. `later` marks a
  * value past other fields, which are scanned on their own. `clipped` marks what is left of a value once
  * the code in it was taken out. `guessed` marks a word known by its place alone: other rules still read
- * it, and what they find goes too.
+ * it, and what they find goes too. `url` marks a value in a URL, and whether the URL ends with it.
+ * `login` marks the password of a login that no tool or word before it names.
  */
 export type Span = { readonly start: number; readonly end: number };
 
@@ -20,6 +21,8 @@ export type Range = {
   readonly later?: boolean;
   readonly clipped?: boolean;
   readonly guessed?: boolean;
+  readonly url?: "last" | "inside";
+  readonly login?: boolean;
 };
 
 export type Stop = "assign" | "colon" | "sql" | "word";
@@ -123,6 +126,9 @@ let lineCache = noLine;
 // Where a far-off closing quote is, by where its value starts; -1 when there is none.
 let farQuotes = new Map<number, number>();
 
+// Where a far-off closing bracket is, by where its value starts.
+let farBrackets = new Map<number, number>();
+
 /**
  * Drop what was remembered about a text. Call it once the text is done: `===` on another text of the
  * same length compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
@@ -132,23 +138,28 @@ export const forgetText = () => {
   nextStops.clear();
 
   if (farQuotes.size > 0) farQuotes.clear();
+
+  if (farBrackets.size > 0) farBrackets.clear();
 };
 
 /** Run `scan` over another text, such as a decoded copy, without touching what is remembered of this one. */
 export const scanApart = <A>(scan: () => A): A => {
   const line = lineCache;
   const quotes = farQuotes;
+  const brackets = farBrackets;
   const known = nextStops;
 
   lineCache = noLine;
   nextStops = new Map();
   farQuotes = new Map();
+  farBrackets = new Map();
 
   try {
     return scan();
   } finally {
     lineCache = line;
     farQuotes = quotes;
+    farBrackets = brackets;
     nextStops = known;
   }
 };
@@ -194,7 +205,8 @@ const keySeparatorAhead = new RegExp(`${keyTailSource}${separatorSource}`, "iy")
 const nonKeyCredential = (text: string, start: number, end: number): Range | undefined =>
   endOf(keySeparatorAhead, text, end) > end ? undefined : credential(text, start, end);
 
-const opaqueWord = /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}>]|\.(?:\s|$))/y;
+const opaqueWord =
+  /[A-Za-z0-9][A-Za-z0-9_-]{11,255}(?=$|[\s"'`),;\]}>&]|\\+(?:["'`nrt]|u00)|\.(?:\s|$))/y;
 
 const nonCredential = /^(?:[\da-f-]+$|sha(?:1|256|384|512)-)/i;
 
@@ -202,11 +214,10 @@ const mixed = (word: string) => /[a-z]/.test(word) && /[A-Z]/.test(word) && /\d/
 
 /** A bounded, mixed-case word with digits, excluding hashes, UUIDs and compound paths. */
 export const opaqueCredential = (text: string, start: number): Range | undefined => {
-  const quote = text[start];
-  const from = isQuote(quote) ? start + 1 : start;
+  const from = start + openLength(text, start);
   const end = endOf(opaqueWord, text, from);
 
-  if (end === from || (from !== start && text[end] !== quote)) return;
+  if (end === from || !text.startsWith(text.slice(start, from), end)) return;
   const word = text.slice(from, end);
 
   if (!mixed(word) || nonCredential.test(word)) return;
@@ -214,17 +225,20 @@ export const opaqueCredential = (text: string, start: number): Range | undefined
   return nonKeyCredential(text, from, end);
 };
 
-const pinValue = /\d{4,8}(?=$|[\s),;\]}])/y;
+const pinValue = /\d{4,8}(?=$|[\s"'`),;\]}>&]|\\+(?:["'`nrt]|u00)|\.(?:\s|$))/y;
 
 export const pinCredential = (text: string, start: number): Range | undefined => {
-  const end = endOf(pinValue, text, start);
+  const from = start + openLength(text, start);
+  const end = endOf(pinValue, text, from);
 
-  return end > start ? nonKeyCredential(text, start, end) : opaqueCredential(text, start);
+  return end > from && text.startsWith(text.slice(start, from), end)
+    ? nonKeyCredential(text, from, end)
+    : opaqueCredential(text, start);
 };
 
 // `token is x`, `password -> x`, `token: is x`, `secret (x)`, `passwd [x]` and a value on the next line.
 export const spacedGap =
-  /[^\S\r\n]{0,64}(?:(?:is(?=[\s:]):?|[-=]>|→|：)[^\S\r\n]{0,64}|\r?\n[^\S\r\n]{0,64}(?=[\w"'`-]{12,258}[^\S\r\n]{0,16}(?:[\r\n]|$)))?[(<[]?/y;
+  /[^\S\r\n]{0,64}(?:(?:is(?=[\s:]):?|[-=]>|→|：)[^\S\r\n]{0,64}|\r?\n[^\S\r\n]{0,64}(?=[(<[]?[\w"'`\\-]{12,274}[)>\]]?[^\S\r\n]{0,16}(?:[\r\n]|$)))?[(<[]?/y;
 
 // Whole words and a short version, as in `tokenizerV2Fast`.
 const namedThing = /^[A-Za-z][a-z]{3,}(?:[A-Z][a-z]{2,}|V\d{1,2})+$/;
@@ -481,18 +495,37 @@ const stringEnd = (text: string, at: number): number => {
   return offset;
 };
 
+const rememberBracket = (start: number, end: number) => {
+  if (end - start > 1024) farBrackets.set(start, end);
+};
+
 /** The end of the bracketed value at `start`, quote-aware; an unbalanced one runs to the end. */
 export const bracketEnd = (text: string, start: number): number => {
-  let depth = 0;
+  const known = farBrackets.get(start);
+
+  if (known !== undefined) return known;
+  const open: number[] = [];
 
   for (let at = start; at < text.length; at++) {
     const char = text[at];
 
     if (char === "\\") at++;
     else if (char === '"' || char === "'") at = stringEnd(text, at);
-    else if (opensBracket(char)) depth++;
-    else if (closesBracket(char) && --depth === 0) return at + 1;
+    else if (opensBracket(char)) {
+      const end = farBrackets.get(at);
+
+      if (end === undefined) open.push(at);
+      else at = end - 1;
+    } else if (closesBracket(char)) {
+      const from = open.pop() ?? start;
+
+      rememberBracket(from, at + 1);
+
+      if (open.length === 0) return at + 1;
+    }
   }
+
+  for (const from of open) rememberBracket(from, text.length);
 
   return text.length;
 };
@@ -611,6 +644,17 @@ export const unescapedIn = (whole: string, start: number, stop: number) => {
 
 const quoteMarks = /^\$?["']*|["']*$/g;
 
+/**
+ * What a script says of a login's password with a blank in it, when its first word ends at `wordEnd`:
+ * the password up to that word's last `@`, or nothing. Undefined when the login is one word or in quotes.
+ */
+export const loginWord = (text: string, { start, end, login }: Range, wordEnd = end) => {
+  if (login !== true || wordEnd >= end || !/\s/.test(text.slice(start, end))) return;
+  const at = text.slice(start, wordEnd).lastIndexOf("@");
+
+  return at < 0 ? [] : [{ start, end: start + at }];
+};
+
 /** The hidden text around the code in it, without the quotes that stay on both sides. */
 export const pieces = (
   whole: string,
@@ -630,4 +674,37 @@ export const pieces = (
   }
 
   return found;
+};
+
+/** Where a backtick substitution ends: at its first bare backtick, in a quote inside it or not. */
+export const backtickEnd = (text: string, from: number, end: number): number => {
+  for (let at = text.indexOf("`", from); at >= 0 && at < end; at = text.indexOf("`", at + 1)) {
+    let slashes = at;
+
+    while (slashes > from && text[slashes - 1] === "\\") slashes--;
+
+    if ((at - slashes) % 2 === 0) return at;
+  }
+
+  return end;
+};
+
+// JSON and markup are data, whatever words they hold.
+export const data = /^\s*(?:\{\s*["'}]|\[\s*[{["'\d]|<[\w!?/])/;
+
+// What may be code, or a quote or an escape that the range cut open.
+export const mayBeCode = (value: string): boolean =>
+  /[\s;&|<>()$`]|\\$/.test(value) ||
+  (/^["']/.test(value) && (value.length === 1 || value.at(-1) !== value[0]));
+
+// A quote in the code ended the range early: the value goes on after the code.
+export const pastCode = (
+  text: string,
+  hidden: Pick<Range, "start" | "url">,
+  after: number,
+  end: number
+): Span => {
+  const part = hidden.url === "last" ? text.slice(after, end).search(/[&#]/) : -1;
+
+  return { start: hidden.start, end: part < 0 ? end : after + part };
 };

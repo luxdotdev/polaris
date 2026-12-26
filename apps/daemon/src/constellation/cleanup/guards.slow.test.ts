@@ -1,5 +1,17 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   Attempt,
@@ -18,7 +30,7 @@ import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { posixTest } from "../../platform/testing.ts";
 import { cleanupConstellationWorktrees } from "../transfers/cleanup.ts";
-import { decodePlacement, TransferStorage } from "../transfers/storage.ts";
+import { decodePlacement, encodePlacement, TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees, transferError } from "../worktrees.ts";
 import { leadWorktreePath } from "../leadCheckout.ts";
 import { CleanupReports, cleanupText } from "./reports.ts";
@@ -346,9 +358,266 @@ test("a placement ends once its worktree is gone from disk and from git (V-7)", 
   expect(ended).toBe(true);
 });
 
-test("a placement whose absent worktree git still lists stays (an unmounted volume)", async () => {
+posixTest("Git for Windows records no device")(
+  "a placement ends once its worktree was deleted by hand, and git's registry is left alone (V-7)",
+  async () => {
+    const a = merged("A");
+    rmSync(a.path, { recursive: true });
+
+    const { results, ended } = await cleanAlone(a);
+
+    expect(results.map((r) => r.reason)).toEqual(["The worktree is already absent"]);
+    expect(ended).toBe(true);
+    expect(git(repo, "worktree", "list", "--porcelain")).toContain("prunable");
+    expect(branchExists(repo, a.branch)).toBe(true);
+  }
+);
+
+test.each([
+  {
+    why: "it is locked",
+    absent: ({ path }: ReturnType<typeof merged>) => {
+      git(lead, "worktree", "lock", path);
+      rmSync(path, { recursive: true });
+    },
+  },
+  {
+    why: "its volume, and the mount point with it, is gone",
+    absent: () => renameSync(join(dir, "trees"), join(dir, "unmounted")),
+  },
+  {
+    why: "its volume isn't mounted on the mount point left behind",
+    absent: () => {
+      renameSync(join(dir, "trees"), join(dir, "unmounted"));
+      mkdirSync(join(dir, "trees"));
+      utimesSync(join(dir, "trees"), new Date(0), new Date(0));
+    },
+  },
+  {
+    why: "its branch is checked out elsewhere",
+    absent: ({ path, branch }: ReturnType<typeof merged>) => {
+      rmSync(path, { recursive: true });
+      git(lead, "worktree", "add", "-q", "--force", join(dir, "elsewhere"), branch);
+    },
+  },
+])(
+  "a placement whose absent worktree git still lists stays when $why (V-7)",
+  async ({ absent }) => {
+    const a = merged("A");
+    absent(a);
+
+    const { results, ended } = await cleanAlone(a);
+
+    expect(results.map((r) => r.reason)).toEqual(["The worktree is already absent"]);
+    expect(ended).toBe(false);
+  }
+);
+
+test("a run looks each placement and registered worktree up once, however many it cleans (V-7)", async () => {
+  // Git lists the others first, so a search for any of the cleaned ones passes them.
+  const others = ["0", "1"].map(merged);
+  const cleaned = ["A", "B", "C"].map(merged);
+  const looked = spyOn(realpathSync, "native");
+
+  try {
+    const results = await run(
+      Effect.gen(function* () {
+        for (const t of cleaned) yield* place(CID, prepared(repo, t.path, t.branch), t.id);
+
+        for (const t of others)
+          yield* place(ConstellationId.make("c2"), prepared(repo, t.path, t.branch), t.id);
+
+        return yield* cleanupConstellationWorktrees(graphOf("final", cleaned), lead, HOST);
+      })
+    );
+
+    expect(results.map((r) => r.removed)).toEqual([true, true, true]);
+
+    for (const { path } of others)
+      expect(looked.mock.calls.filter(([p]) => p === path).length).toBeLessThanOrEqual(1);
+  } finally {
+    looked.mockRestore();
+  }
+});
+
+type Storage = TransferStorage["Service"];
+
+/** `run` with a TransferStorage that `wrap` changes. */
+const runWith = <A, E>(
+  wrap: (storage: Storage) => Partial<Storage>,
+  effect: Effect.Effect<
+    A,
+    E,
+    ConstellationWorktrees | TransferStorage | EventStore | CleanupReports
+  >
+) => {
+  const wrapped = Layer.effect(
+    TransferStorage,
+    Effect.map(TransferStorage, (storage) => ({ ...storage, ...wrap(storage) }))
+  ).pipe(Layer.provide(TransferStorage.layer(join(dir, "transfers.sqlite"))));
+
+  return Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        Layer.mergeAll(ConstellationWorktrees.layer, CleanupReports.layer).pipe(
+          Layer.provideMerge(wrapped),
+          Layer.provideMerge(EventStore.layerSqlite(join(dir, "state.sqlite")))
+        )
+      )
+    )
+  );
+};
+
+/** Cleans A, then B, with `meanwhile` run once A is being removed; gives B's writes too. */
+const cleanWith = async (
+  meanwhile: (storage: Storage, b: ReturnType<typeof merged>) => Effect.Effect<unknown, unknown>
+) => {
+  const [a, b] = [merged("A"), merged("B")];
+  const marks: Array<string> = [];
+
+  /** Runs ahead of each placement write. */
+  const before = (storage: Storage, id: string, value: string) => {
+    const { cleaning, removed } = decodePlacement(value);
+
+    if (id === "A" && cleaning === "removing") return Effect.orDie(meanwhile(storage, b));
+
+    if (id !== "A")
+      marks.push(
+        `${id} ${removed ? "removed" : cleaning} ${existsSync(b.path) ? "before" : "after"}`
+      );
+
+    return Effect.void;
+  };
+
+  const [results, placements] = await runWith(
+    (storage) => ({
+      put: (table, id, value) =>
+        Effect.andThen(before(storage, id, value), storage.put(table, id, value)),
+    }),
+    Effect.gen(function* () {
+      for (const t of [a, b]) yield* place(CID, prepared(repo, t.path, t.branch), t.id);
+      marks.length = 0;
+      const cleaned = yield* cleanupConstellationWorktrees(graphOf("final", [a, b]), lead, HOST);
+
+      return [cleaned, yield* (yield* TransferStorage).placements] as const;
+    })
+  );
+
+  return { b, marks, result: results[1]!, open: placements.filter((p) => !p.removed).length };
+};
+
+const placeAgain = (storage: Storage, b: ReturnType<typeof merged>) =>
+  place(CID, prepared(repo, b.path, b.branch), "B2").pipe(
+    Effect.provideService(TransferStorage, storage)
+  );
+
+/** Another cleanup removed B's placement, whose worktree was then made again. */
+const endPlacement = (storage: Storage) =>
+  Effect.flatMap(storage.get("placements", "B"), (stored) =>
+    storage.put("placements", "B", encodePlacement({ ...decodePlacement(stored!), removed: true }))
+  );
+
+test("a placement made while a cleanup runs is marked with the others at its path (ENG-1845)", async () => {
+  const { b, marks, result, open } = await cleanWith(placeAgain);
+
+  expect(result.removed).toBe(true);
+  expect(existsSync(b.path)).toBe(false);
+  expect(marks).toContain("B2 removing before");
+  expect(open).toBe(0);
+});
+
+test("a worktree made again after its placement ended is removed only behind the new one's mark (ENG-1845)", async () => {
+  const { marks, result, open } = await cleanWith((storage, b) =>
+    Effect.andThen(endPlacement(storage), placeAgain(storage, b))
+  );
+
+  expect(result.removed).toBe(true);
+  expect(marks).toContain("B2 removing before");
+  expect(open).toBe(0);
+});
+
+test("a worktree with no open placement to mark is kept (ENG-1845)", async () => {
+  const { b, result } = await cleanWith(endPlacement);
+
+  expect(result).toMatchObject({ removed: false, reason: "No open placement records it any more" });
+  expect(existsSync(b.path)).toBe(true);
+});
+
+posixTest("chmod decides who may search a directory")(
+  "a worktree whose parent directory can't be searched is not taken for gone (ENG-1845)",
+  async () => {
+    const a = merged("A");
+    const trees = join(dir, "trees");
+    chmodSync(trees, 0o000);
+
+    try {
+      const { results, ended } = await cleanAlone(a);
+
+      expect(ended).toBe(false);
+      expect(results.map((r) => r.reason)).toEqual(["The worktree can't be read right now"]);
+    } finally {
+      chmodSync(trees, 0o755);
+    }
+
+    expect(existsSync(a.path)).toBe(true);
+  }
+);
+
+/** Records in `path`'s index that its files are on another volume, as git does when they are. */
+const onAnotherVolume = (path: string) => {
+  const index = join(git(path, "rev-parse", "--absolute-git-dir"), "index");
+  const bytes = readFileSync(index);
+  bytes.writeUInt32BE((statSync(path).dev >>> 0) + 1, 28);
+  writeFileSync(index, bytes);
+};
+
+test("a bare mount point something wrote into is not taken for a deletion (ENG-1845)", async () => {
   const a = merged("A");
-  rmSync(a.path, { recursive: true });
+  onAnotherVolume(a.path);
+  renameSync(join(dir, "trees"), join(dir, "unmounted"));
+  mkdirSync(join(dir, "trees"));
+  writeFileSync(join(dir, "trees", ".DS_Store"), "x");
 
   expect((await cleanAlone(a)).ended).toBe(false);
+});
+
+test("a run reads each placement as often for three candidates as for one (V-7)", async () => {
+  const others = 40;
+
+  const readFor = async (ids: ReadonlyArray<string>) => {
+    const cleaned = ids.map(merged);
+    const read = { lists: 0, rows: 0 };
+
+    const results = await runWith(
+      (storage) => ({
+        placements: Effect.tap(storage.placements, () => Effect.sync(() => read.lists++)),
+        placementsAfter: (row) =>
+          Effect.tap(storage.placementsAfter(row), (rows) =>
+            Effect.sync(() => (read.rows += rows.length))
+          ),
+      }),
+      Effect.gen(function* () {
+        for (const t of cleaned) yield* place(CID, prepared(repo, t.path, t.branch), t.id);
+
+        return yield* cleanupConstellationWorktrees(graphOf("final", cleaned), lead, HOST);
+      })
+    );
+
+    expect(results.map((r) => r.removed)).toEqual(ids.map(() => true));
+
+    return read;
+  };
+
+  await run(
+    Effect.gen(function* () {
+      for (let i = 0; i < others; i++) {
+        const path = join(dir, "other", `${i}`);
+        yield* place(ConstellationId.make("c2"), prepared(repo, path, `other/${i}`), `other-${i}`);
+      }
+    })
+  );
+
+  // Every placement is listed for the candidates and indexed for the marks, once each.
+  expect(await readFor(["A"])).toEqual({ lists: 1, rows: others + 1 });
+  expect(await readFor(["B", "C", "D"])).toEqual({ lists: 1, rows: others + 4 });
 });

@@ -1,5 +1,5 @@
 ---
-status: proposed (ENG-1806, ENG-1835)
+status: proposed (ENG-1806, ENG-1835, ENG-1845)
 ---
 
 # The redactor's rules promise a form, not every secret
@@ -20,25 +20,46 @@ then, so without a written scope every such case looked like an open flaw.
 **The redactor hides a credential that the text itself identifies**, by one of these:
 
 - **a name**: a key, flag, header, column, element or call that names a credential, with its value. In
-  a URL's path the `=` may be percent-encoded up to nine times, as in `/token%253Dx/`;
+  a URL's path the `=` may be percent-encoded up to nine times, as in `/token%253Dx/`, and in an
+  `https:` URL a short word after it counts too. In a query or a path the value may stand in quotes
+  (`?password='x'`, `/Users(password='x')`), also after another quoted value of the same URL. A
+  query's value may be encoded JSON, also `{"name":"password","value":"x"}` or with a key written with
+  `\u0070`. `key` is such a name after `api`, `access`, `secret`, `private` or `auth` and a blank
+  (`api key: x`);
+- **a name that also means something else, with a value of its own shape**: `pin` with 4 to 8 digits, and
+  `seed`, `salt`, `sas` and `bearer` with a random-looking word, after `:` or `=`, in quotes or not, in
+  text and in a URL. A sentence's full stop may follow the value. A trace attribute and a field of a Send
+  Log's body are judged by the same names;
 - **a vendor's shape**: a documented prefix and a body of the vendor's length or, for a prefix that
-  could start an ordinary name, a body with digits and both cases;
+  could start an ordinary name, a body with digits and both cases. It counts before a `/`, and alone in
+  a URL's path, query or fragment, with its `=` padding;
 - **a grammar**: a login in a URL or before a host, or an argument whose place makes it a password
-  (`htpasswd -b`, `rclone config`, `net use`, Redis's `AUTH`, netrc). In quotes, an Oracle login's
-  password goes on to the last `@` before its service, blanks included;
+  (`htpasswd -b`, `rclone config`, `net use`, netrc, and Redis's `AUTH` alone on its line, after its
+  prompt or after `redis-cli`, with a word of at least 6 characters, a letter and a digit among them). A
+  URL inside another one's query or path counts, as it is or percent-encoded once or twice, also with a
+  user alone or an empty password. Its login ends at the last `@` before its host;
+- **an Oracle login**, `user/password@service`: after `sqlplus`, `sqlldr`, `expdp`, `impdp` and `rman`, past
+  their options and other arguments, and for each of `target` and `catalog`; after `CONNECT` or a
+  driver's "connecting as"; in a JDBC URL; and alone before `@//host`, `@host:port/service` or a
+  `(DESCRIPTION=…)`. The host may be an IPv6 address in brackets. In quotes, around the password or the
+  whole login (`"user/password@service as sysdba"`), the password goes on to the last `@` before its
+  service, blanks included;
 - **a random-looking word right after a credential's name**: 12 to 256 letters, digits, `-` and `_`,
-  with a digit and both cases, alone or in quotes or brackets. Between the two stands a blank, `is`,
+  with a digit and both cases, alone or in quotes, escaped or not, or in brackets. Between the two stands a blank, `is`,
   an arrow or a line break. The name is any that hides its value before `=` (`refresh_token`,
   `db_password`, `clientSecret`, `ENV GITHUB_TOKEN`), but for those listed below.
 
 A login without a scheme, `name:password@host`, is one of these when:
 
-- a port or a path follows the host, or a command that connects stands before it, also when the host is
-  an IPv6 address in brackets, with or without a zone (`[fe80::1%en0]`); or
+- a port or a path (`host/x`, `host:/x`) follows the host, or a command that connects or a scheme without its slashes
+  (`ssh:bob:x@host`, `jdbc:postgresql:bob:x@host`) stands before it, also when the host is an IPv6
+  address in brackets, with or without a zone (`[fe80::1%en0]`); or
 - the password has at least 6 characters, with a letter and a digit or one of `!$%^&*~+`, and the host
   is a name, an IPv4 address or an IPv6 address in brackets; or
 - the password has at least 6 digits or those symbols and no letter, and the host is an address or a
   name with a dot in it.
+
+Its password may hold a `:` or an `@`: it ends at the last `@` before a host.
 
 A form in this list that is left visible is a bug. It is fixed with a test that fails without the
 rule. The redactor stays linear in the text, and fails closed (ADR 0094).
@@ -69,7 +90,12 @@ rule. The redactor stays linear in the text, and fails closed (ADR 0094).
   query it is read.
 - **Digits and a slash after a host** are a port and a path, as the URL standard reads them. Database,
   broker and mail URLs name no path with an `@`, so there they are a login, which ends at the last `@` before a `?` or `#`.
-- **A vendor's prefix with another body**, or with a file's extension after it, is a name.
+- **A vendor's prefix with another body**, or with a file's extension after it, is a name. `1//`, which
+  starts Google's refresh tokens, is part of a path when a `/` stands right before it or after the token.
+- **What a shell would run** stays visible in a command that someone approves: a word on the line after
+  a name, or in round brackets, is a command there. Other text hides it. In the script
+  of `sh -c`, `eval` or `node -e`, and in the words that `ssh` passes on, a login that no tool or
+  `CONNECT` names holds no blank.
 - **Text made to get past it.** The redactor protects against accidents, in text as tools and people
   write it.
 

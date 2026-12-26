@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { redactCommand, redactText, redactUrls, redactWith, tokensWith } from "./index.ts";
-import { expectLinear, REDACT_LINEAR_CASES, SHELL_LINEAR_CASES } from "./linear.testing.ts";
+import {
+  expectLinear,
+  REDACT_LINEAR_CASES,
+  SHELL_LINEAR_CASES,
+  URL_LINEAR_CASES,
+} from "./linear.testing.ts";
 import { key } from "./pairs.ts";
 import { type RuleInput, ruleInputs, ruleText, ruleWords } from "./ruleWords.testing.ts";
 
@@ -66,7 +71,9 @@ test(
       exitCode,
       `redactText hung or failed on "${currentCase}" (exit=${exitCode}, signal=${child.signalCode}, stderr=${stderr})`
     ).toBe(0);
-    expect(completed).toBe(REDACT_LINEAR_CASES.length + 2 * SHELL_LINEAR_CASES.length);
+    expect(completed).toBe(
+      REDACT_LINEAR_CASES.length + 2 * SHELL_LINEAR_CASES.length + URL_LINEAR_CASES.length
+    );
   },
   ALL_CASES_MS
 );

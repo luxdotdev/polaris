@@ -1,5 +1,6 @@
 import { MASK } from "./format/variables.ts";
 import { masker } from "./record.ts";
+import { scrubPathAndQuery } from "./scrub.ts";
 
 export const RECORD_LINEAR_CASES = [
   {
@@ -18,6 +19,15 @@ export const RECORD_LINEAR_CASES = [
       const out = masker(["hunter2"]).body(line);
 
       if (out !== line) throw new Error("decoded long line changed unexpectedly");
+    },
+  },
+  {
+    label: "encoded-path",
+    run: () => {
+      const segment = "https%253A%252F%252Fbob%253Aa1b2c3%2540h/";
+      const out = scrubPathAndQuery(`/${segment.repeat(20_000)}?${"a='b'&".repeat(50_000)}`);
+
+      if (out.includes("a1b2c3")) throw new Error("an encoded login was not scrubbed");
     },
   },
 ] as const;

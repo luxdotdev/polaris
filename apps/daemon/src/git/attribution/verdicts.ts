@@ -63,7 +63,7 @@ export const claimsOn = (writer: Writer, path: string): ReadonlyArray<Claim> =>
 
 export const known = (claims: ReadonlyArray<Claim>) => claims.flatMap((claim) => claim.edits ?? []);
 
-const isCommand = (claim: Claim) => claim.how === "command";
+export const isCommand = (claim: Claim) => claim.how === "command";
 
 export const setOf = (claims: ReadonlyArray<Claim>): EditSet =>
   editSet(known(claims.filter((claim) => !isCommand(claim))), known(claims.filter(isCommand)));
@@ -156,7 +156,8 @@ const divide = (edits: ReadonlyArray<PlacedEdit>, weighed: Weighed): Verdict => 
   return own.length === 0 ? Verdict.Others({ by }) : Verdict.OwnEdits({ edits: own, by });
 };
 
-const meet = (a: Window, b: Window) => a.from < b.to && a.to > b.from;
+/** Whether two windows overlap. */
+export const meet = (a: Window, b: Window) => a.from < b.to && a.to > b.from;
 
 /** When a writer may have written with no record of where, or none yet: its command still runs. */
 const unknownIn = ({ unseen, unsettledFrom }: Writer): ReadonlyArray<Window> =>

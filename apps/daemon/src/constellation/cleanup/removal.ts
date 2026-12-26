@@ -1,7 +1,6 @@
 import { type ConstellationTransferError } from "@polaris/protocol";
 import { Effect } from "effect";
-import type { TransferStorage } from "../transfers/storage.ts";
-import { markPlacements, tryMarkPlacements } from "./marks.ts";
+import type { PlacementMarks } from "./marks.ts";
 import type { OccupancySource } from "./occupancy.ts";
 import type { CleanupResult } from "./reports.ts";
 
@@ -10,33 +9,35 @@ import type { CleanupResult } from "./reports.ts";
  * starts there. The mark is on disk before git runs, so a restart puts the fence up again.
  */
 export const removeFenced = (input: {
-  readonly storage: Pick<TransferStorage["Service"], "placements" | "put">;
+  readonly marks: PlacementMarks;
   readonly occupancy: OccupancySource;
   readonly worktree: string;
   readonly removal: Effect.Effect<CleanupResult>;
   readonly onRemoved: Effect.Effect<void>;
-  /** The result when `user` turned out to be in it. */
-  readonly occupied: (user: string) => CleanupResult;
+  /** The result when it stays, with the reason. */
+  readonly kept: (reason: string) => CleanupResult;
 }): Effect.Effect<CleanupResult, ConstellationTransferError> => {
-  const { storage, occupancy, worktree, removal, onRemoved, occupied } = input;
+  const { marks, occupancy, worktree, removal, onRemoved, kept } = input;
 
   const finished = removal.pipe(
     Effect.tap((result) =>
-      result.removed
-        ? Effect.andThen(tryMarkPlacements(storage, [worktree], "removed"), onRemoved)
-        : Effect.void
+      result.removed ? Effect.andThen(marks.tryMark([worktree], "removed"), onRemoved) : Effect.void
     ),
     Effect.uninterruptible
   );
 
   return occupancy.whileRemoving(
     worktree,
-    Effect.flatMap(occupancy.readLast, (last) => {
-      const user = last.occupied(worktree);
+    Effect.gen(function* () {
+      const user = (yield* occupancy.readLast).occupied(worktree);
 
-      return user === null
-        ? Effect.andThen(markPlacements(storage, [worktree], "removing"), finished)
-        : Effect.succeed(occupied(user));
+      if (user !== null) return kept(user);
+
+      // Without a mark a restart would put up no fence, so git may not run.
+      if ((yield* marks.mark([worktree], "removing")) === 0)
+        return kept("No open placement records it any more");
+
+      return yield* finished;
     })
   );
 };
