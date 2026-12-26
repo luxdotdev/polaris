@@ -6,10 +6,11 @@
  */
 import type { WorkspaceId } from "@polaris/protocol";
 import { type BrowserWindow, session, type WebContents, WebContentsView } from "electron";
-import type { BrowserTab, BrowserTabId } from "../../shared/browserContract.ts";
+import type { BrowserBounds, BrowserTab, BrowserTabId } from "../../shared/browserContract.ts";
 import { SETUP_FAILED_PAGE, setupFailedPage, tabLoads } from "./loads.ts";
 import { tabRouting } from "./routing.ts";
 import { allowedFrameUrl, allowedUrl, isHostAddress } from "./navigation.ts";
+import { captureStage, UNSHOWN_BOUNDS } from "./stage.ts";
 import { distrustInSession } from "../tls/distrust.ts";
 import { cancelPickIn, pickIn } from "./pick/index.ts";
 import type { TabChange, ViewHome, ViewHost } from "./registry.ts";
@@ -79,10 +80,30 @@ const follow = (tabId: BrowserTabId, contents: WebContents, deps: ViewsDeps) => 
   });
 };
 
+/** Calls `changed` whenever the window starts or stops drawing; the returned call ends it. */
+const followVisibility = (win: BrowserWindow | null, changed: () => void) => {
+  if (win === null || win.isDestroyed()) return () => undefined;
+  win.on("show", changed);
+  win.on("restore", changed);
+  win.on("hide", changed);
+  win.on("minimize", changed);
+
+  return () => {
+    win.off("show", changed);
+    win.off("restore", changed);
+    win.off("hide", changed);
+    win.off("minimize", changed);
+  };
+};
+
 export const electronViews = (deps: ViewsDeps) => {
   const views = new Map<BrowserTabId, WebContentsView>();
   /** The window each view is attached to, so a view is only ever in one. */
   const attached = new Map<BrowserTabId, BrowserWindow>();
+  /** The window each tab belongs to, and its bounds there while it is laid out. */
+  const homes = new Map<BrowserTabId, ViewHome>();
+  const laidOut = new Map<BrowserTabId, BrowserBounds>();
+  const stage = captureStage();
   /** Tabs in pick mode, and how to end it. */
   const picking = new Map<BrowserTabId, () => void>();
   const places = new Map<BrowserTabId, { hostKey: string; workspaceId: WorkspaceId }>();
@@ -122,6 +143,35 @@ export const electronViews = (deps: ViewsDeps) => {
     // Adding a view its window already holds raises it above the others.
     win.contentView.addChildView(view);
     attached.set(tabId, win);
+  };
+
+  const covers = (bounds: BrowserBounds | undefined) =>
+    bounds !== undefined && bounds.width > 0 && bounds.height > 0;
+
+  /** Laid out in a window that draws: a minimized or hidden one doesn't. */
+  const onScreen = (tabId: BrowserTabId) => {
+    const win = deps.window(homes.get(tabId) ?? null);
+
+    if (!covers(laidOut.get(tabId)) || win === null || win.isDestroyed()) return false;
+
+    return win.isVisible() && !win.isMinimized();
+  };
+
+  /** Puts the view where it belongs now: on the stage while captured off screen, else at home. */
+  const settle = (tabId: BrowserTabId, view: WebContentsView) => {
+    if (stage.capturing(tabId) && !onScreen(tabId)) {
+      if (stage.raised(tabId)) return;
+      detach(tabId, view);
+      stage.raise(tabId, view);
+
+      return;
+    }
+
+    if (stage.lower(tabId)) attach(tabId, view, homes.get(tabId) ?? null);
+    const bounds = laidOut.get(tabId);
+
+    if (bounds !== undefined) view.setBounds(bounds);
+    view.setVisible(covers(bounds));
   };
 
   const withView = (tabId: BrowserTabId, use: (view: WebContentsView) => void) => {
@@ -217,6 +267,24 @@ export const electronViews = (deps: ViewsDeps) => {
     }
   };
 
+  /** Keeps the tab drawing for a capture, wherever its window goes, until released. */
+  const keepDrawing = (tabId: BrowserTabId) => {
+    const again = () => withView(tabId, (view) => settle(tabId, view));
+    const end = stage.begin(tabId);
+    const unfollow = followVisibility(deps.window(homes.get(tabId) ?? null), again);
+    let released = false;
+
+    again();
+
+    return () => {
+      if (released) return;
+      released = true;
+      unfollow();
+      end();
+      again();
+    };
+  };
+
   const host: ViewHost = {
     create: (tab: BrowserTab, place, home) => {
       const partition = partitionOf(place.hostKey, place.workspaceId);
@@ -233,7 +301,9 @@ export const electronViews = (deps: ViewsDeps) => {
       });
 
       view.setVisible(false);
+      view.setBounds(UNSHOWN_BOUNDS);
       views.set(tab.tabId, view);
+      homes.set(tab.tabId, home);
       follow(tab.tabId, view.webContents, deps);
       attach(tab.tabId, view, home);
       places.set(tab.tabId, place);
@@ -270,23 +340,24 @@ export const electronViews = (deps: ViewsDeps) => {
     move: (tabId, home) =>
       withView(tabId, (view) => {
         // Hidden until its new window lays it out, or it would flash at the old one's bounds.
+        homes.set(tabId, home);
+        laidOut.delete(tabId);
+
+        if (stage.raised(tabId)) return;
         view.setVisible(false);
         attach(tabId, view, home);
+        settle(tabId, view);
       }),
     show: (tabs) => {
       for (const [tabId, view] of views) {
         const bounds = tabs.get(tabId);
 
         if (bounds === undefined) {
-          view.setVisible(false);
+          laidOut.delete(tabId);
           endPick(tabId);
-          continue;
-        }
+        } else laidOut.set(tabId, bounds);
 
-        withView(tabId, () => {
-          view.setBounds(bounds);
-          view.setVisible(bounds.width > 0 && bounds.height > 0);
-        });
+        withView(tabId, () => settle(tabId, view));
       }
     },
     destroy: (tabId) => {
@@ -294,11 +365,14 @@ export const electronViews = (deps: ViewsDeps) => {
 
       withView(tabId, (view) => {
         view.setVisible(false);
+        stage.lower(tabId);
         detach(tabId, view);
         view.webContents.close();
       });
       views.delete(tabId);
       attached.delete(tabId);
+      homes.delete(tabId);
+      laidOut.delete(tabId);
       places.delete(tabId);
       loads.forget(tabId);
       routing.forget(tabId);
@@ -308,6 +382,7 @@ export const electronViews = (deps: ViewsDeps) => {
   return {
     host,
     retireHost,
+    keepDrawing,
     /** Which tabs are routed: the CDP facade sees only those (`browserCdp/gate.ts`). */
     routing: routing.view,
     /** The tab's page, for CDP (ENG-617); null until its partition is routed. */

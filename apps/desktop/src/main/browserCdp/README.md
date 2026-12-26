@@ -27,8 +27,14 @@ Bounds: at most 256 commands await a tab's answer per facade, and at most 1024 m
 
 One `DebuggerHub` per `webContents` (`hub.ts`): facades share an attachment; the last one detaches. On every attach the hub sends `Emulation.setFocusEmulationEnabled`, because Chromium drops synthetic input on a tab that isn't focused, and the session's Browser is often not on screen. Opening DevTools detaches `webContents.debugger`; the hub reattaches while a facade still holds the tab, and ends the sessions with `Target.detachedFromTarget` if it can't. A tab shows the agent-driving indicator (`setAgentDriving`) once the agent sends it a command that acts on it, not for attaching or the setup every attached tab gets (`driving.ts`); agent-browser auto-attaches to the person's new tabs too. Main shows it only while the session is mid-Turn and clears it when the Turn ends (`browser.working`), so Pick unlocks then.
 
+A screenshot (`Page.captureScreenshot`, `capture.ts`) waits for the tab to draw a frame, which a hidden tab, or one in a minimized or hidden window, never does. Chromium can't cancel the wait, and keeps the display awake until it ends, even with the debugger detached (ENG-1851). So:
+
+- While a capture is under way, a tab off screen draws in a window that is never shown (`keepDrawing`, `../browser/stage.ts`), and goes home when the capture settles or the tab is laid out on screen.
+- After 20 s the agent gets an error, and `Runtime.terminateExecution` ends a script that keeps the page from drawing. The page itself stays.
+- The tab keeps drawing, and its debugger stays attached, until Chromium settles the capture, even when the agent has left. A page showing a dialog settles once the dialog is answered or the tab closes.
+
 The relay opens each stream with `Polaris.hello { tabs }`, the tabs it remembers; a facade over a session with no tabs reopens their URLs (`openedBy User`), so a Desktop App taking the Browser over shows the same pages. The facade reports `Polaris.tabs` after every change. Neither reaches the agent.
 
 ## Tests
 
-`facade.test.ts` covers filtering, refusals, routing and the hub with a fake debugger. `apps/daemon/src/browser/smoke.slow.test.ts` runs the real agent-browser through the real relay, the real `BrowserHosting` and real byte streams to a real `WebContentsView` in Electron (`smoke/electronMain.ts`, a stand-in Desktop App that connects to the Daemon with `@polaris/client` and runs `serveBrowserHost` as the app does).
+`facade.test.ts` covers filtering, refusals, routing and the hub with a fake debugger. `../browser/stage.slow.test.ts` takes screenshots of tabs off screen in real Electron, through the real views and facade, and on macOS checks that none leaves the display held awake. `apps/daemon/src/browser/smoke.slow.test.ts` runs the real agent-browser through the real relay, the real `BrowserHosting` and real byte streams to a real `WebContentsView` in Electron (`smoke/electronMain.ts`, a stand-in Desktop App that connects to the Daemon with `@polaris/client` and runs `serveBrowserHost` as the app does).

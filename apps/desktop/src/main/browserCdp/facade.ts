@@ -11,6 +11,7 @@ import {
   BrowserTabId,
   BrowserTabOpener,
 } from "../../shared/browserContract.ts";
+import { capture, CAPTURE_METHOD, CAPTURE_TIMEOUT_MS } from "./capture.ts";
 import { drives } from "./driving.ts";
 import { hubOf } from "./hub.ts";
 import type { CdpTabs } from "./ports.ts";
@@ -36,6 +37,8 @@ export interface CdpFacadeInput {
   readonly versions: CdpVersions;
   /** The agent overran a bound; the facade has closed itself and the stream should end. */
   readonly overflow?: (reason: string) => void;
+  /** How long a screenshot may take; `CAPTURE_TIMEOUT_MS` unless a test shortens it. */
+  readonly captureTimeoutMs?: number;
 }
 
 export interface CdpFacade {
@@ -465,8 +468,18 @@ export const cdpFacade = (input: CdpFacadeInput): CdpFacade => {
       if (Option.isSome(handle)) handles.delete(handle.value.handle);
     }
 
+    const nested = route.nested ?? undefined;
+
     return void run(command, () =>
-      route.hub.send(command.method, command.params ?? {}, route.nested ?? undefined)
+      command.method === CAPTURE_METHOD
+        ? capture({
+            hub: route.hub,
+            params: command.params ?? {},
+            nested,
+            keepDrawing: () => tabs.keepDrawing(route.tabId),
+            timeoutMs: input.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS,
+          })
+        : route.hub.send(command.method, command.params ?? {}, nested)
     );
   };
 

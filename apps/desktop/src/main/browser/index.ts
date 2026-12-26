@@ -166,6 +166,7 @@ export const createBrowsers = (input: BrowsersInput) => {
   return {
     ...created,
     contentsOf: views.contentsOf,
+    keepDrawing: views.keepDrawing,
     routing: views.routing,
     retireHost: (hostKey: string) => {
       created.bringBackWhere((at) => at.hostKey === hostKey);

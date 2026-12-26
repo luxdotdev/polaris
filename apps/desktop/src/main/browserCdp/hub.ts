@@ -16,6 +16,8 @@ export interface DebuggerHub {
   /** Attaches when first used; the returned release detaches after the last. */
   readonly acquire: (subscriber: HubSubscriber) => () => void;
   readonly send: (method: string, params?: CdpJson, sessionId?: string) => Promise<CdpJson>;
+  /** Keeps the debugger attached past the last subscriber, until the returned release. */
+  readonly hold: () => () => void;
   /** Subscribers now; the tab's "agent driving" indicator follows it. */
   readonly size: () => number;
 }
@@ -37,6 +39,11 @@ const attach = (debuggee: CdpDebuggee) => {
 
 const makeHub = (debuggee: CdpDebuggee): DebuggerHub => {
   const subscribers = new Set<HubSubscriber>();
+  let holds = 0;
+
+  const detachUnused = () => {
+    if (subscribers.size === 0 && holds === 0 && debuggee.isAttached()) debuggee.detach();
+  };
 
   const onMessage: MessageListener = (_event, method, params, sessionId) => {
     for (const subscriber of subscribers) subscriber.message(method, params, sessionId);
@@ -76,8 +83,18 @@ const makeHub = (debuggee: CdpDebuggee): DebuggerHub => {
         if (subscribers.size > 0) return;
         debuggee.off("message", onMessage);
         debuggee.off("detach", onDetach);
+        detachUnused();
+      };
+    },
+    hold: () => {
+      let released = false;
+      holds += 1;
 
-        if (debuggee.isAttached()) debuggee.detach();
+      return () => {
+        if (released) return;
+        released = true;
+        holds -= 1;
+        detachUnused();
       };
     },
     send: (method, params, sessionId) => debuggee.sendCommand(method, params, sessionId),

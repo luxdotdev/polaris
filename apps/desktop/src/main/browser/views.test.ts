@@ -17,7 +17,7 @@ const here = (path: string) => JSON.stringify(new URL(path, import.meta.url).pat
  * Runs `electronViews` in a child Bun with `electron` mocked, through `scenario`. The page records
  * every `loadURL`; `setups` holds each partition setup, in order, for the scenario to settle.
  */
-const throughViews = (scenario: string) => {
+const throughViews = async (scenario: string) => {
   const source = `
     import { mock } from "bun:test";
     const loaded = [];
@@ -33,14 +33,26 @@ const throughViews = (scenario: string) => {
         }, { get: (target, key) => target[key] ?? (() => {}) });
         setVisible(on) { this.visible = on; }
         setBounds(bounds) { this.bounds = bounds; }
+        getBounds() { return this.bounds; }
+      },
+      BaseWindow: class {
+        constructor() { Object.assign(this, windowOf()); windows.stage = this; }
+        destroy() { delete windows.stage; }
       },
     }));
     const { electronViews } = await import(${here("./views.ts")});
     /** Windows as Electron keeps them: a view sits in each it was added to, until removed. */
     const windowOf = () => {
       const children = new Set();
+      const listeners = new Set();
       return {
         children,
+        minimized: false,
+        isVisible: () => true,
+        isMinimized() { return this.minimized; },
+        on: (_event, listener) => void listeners.add(listener),
+        off: (_event, listener) => void listeners.delete(listener),
+        minimize(on) { this.minimized = on; for (const listener of listeners) listener(); },
         isDestroyed: () => false,
         contentView: {
           addChildView: (view) => void children.add(view),
@@ -66,22 +78,28 @@ const throughViews = (scenario: string) => {
     await tick();
     const routed = views.routing.isRouted("tab-1");
     const contents = views.contentsOf("tab-1") !== null;
-    const [view] = [...windows.main.children, ...windows.popout.children];
+    const [view] = Object.values(windows).flatMap((win) => [...win.children]);
     const where = Object.keys(windows).filter((name) => windows[name].children.size > 0);
     console.log(JSON.stringify({ where, visible: view?.visible ?? false, loaded: loaded.map((url) => url.startsWith("data:") ? "failure page" : url), routed, contents }));
   `;
 
-  const child = Bun.spawnSync([process.execPath, "-e", source], {
+  const child = Bun.spawn([process.execPath, "-e", source], {
     cwd: new URL(".", import.meta.url).pathname,
     stdout: "pipe",
     stderr: "pipe",
   });
 
-  expect({ exitCode: child.exitCode, stderr: child.stderr.toString() }).toMatchObject({
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+
+  expect({ exitCode, stderr }).toMatchObject({
     exitCode: 0,
   });
 
-  return Schema.decodeUnknownSync(Outcome)(child.stdout.toString().trim().split("\n").at(-1));
+  return Schema.decodeUnknownSync(Outcome)(stdout.trim().split("\n").at(-1));
 };
 
 describe("a Host removed while a tab sets up, then added again", () => {
@@ -93,7 +111,7 @@ describe("a Host removed while a tab sets up, then added again", () => {
     await tick();
   `;
 
-  test.each([
+  test.concurrent.each([
     [
       "before",
       `setups[0].reject(new Error("rpi was removed")); await tick(); setups[1]?.resolve();`,
@@ -104,8 +122,8 @@ describe("a Host removed while a tab sets up, then added again", () => {
     ],
   ])(
     "the stale setup failing %s the new one succeeds leaves the new load in place and the tab routed",
-    (_, settle) => {
-      const outcome = throughViews(`${removedAndAdded} ${settle}`);
+    async (_, settle) => {
+      const outcome = await throughViews(`${removedAndAdded} ${settle}`);
 
       expect(outcome).toMatchObject({
         loaded: ["failure page", "http://localhost:3000/"],
@@ -126,21 +144,88 @@ describe("a tab moved to another window", () => {
     views.host.show(area);
   `;
 
-  test("its page is in that window alone, hidden until laid out there, and never loads again", () => {
-    expect(throughViews(`${opened} views.host.move("tab-1", "popout");`)).toMatchObject({
+  test.concurrent("its page is in that window alone, hidden until laid out there, and never loads again", async () => {
+    expect(await throughViews(`${opened} views.host.move("tab-1", "popout");`)).toMatchObject({
       where: ["popout"],
       visible: false,
       loaded: ["http://localhost:3000/"],
     });
 
     expect(
-      throughViews(`${opened} views.host.move("tab-1", "popout"); views.host.show(area);`)
+      await throughViews(`${opened} views.host.move("tab-1", "popout"); views.host.show(area);`)
     ).toMatchObject({ where: ["popout"], visible: true });
   });
 
-  test("closed there, no window keeps it", () => {
+  test.concurrent("closed there, no window keeps it", async () => {
     const closed = `${opened} views.host.move("tab-1", "popout"); views.host.destroy("tab-1");`;
 
-    expect(throughViews(closed).where).toEqual([]);
+    expect((await throughViews(closed)).where).toEqual([]);
+  });
+});
+
+describe("a tab kept drawing for a capture", () => {
+  const opened = `
+    views.host.create({ tabId: "tab-1", url: "http://localhost:3000/" }, { hostKey: "mac", workspaceId: "w" }, null);
+    const area = new Map([["tab-1", { x: 0, y: 0, width: 800, height: 600 }]]);
+  `;
+
+  test.concurrent.each([
+    ["hidden, draws on the stage", `views.keepDrawing("tab-1");`, "stage", true],
+    [
+      "on screen, stays in its window",
+      `views.host.show(area); views.keepDrawing("tab-1");`,
+      "main",
+      true,
+    ],
+    [
+      "hidden midway, goes to the stage",
+      `views.host.show(area); views.keepDrawing("tab-1"); views.host.show(new Map());`,
+      "stage",
+      true,
+    ],
+    [
+      "shown midway, comes back at once",
+      `views.keepDrawing("tab-1"); views.host.show(area);`,
+      "main",
+      true,
+    ],
+    [
+      "in a window minimized midway, goes to the stage",
+      `views.host.show(area); views.keepDrawing("tab-1"); windows.main.minimize(true);`,
+      "stage",
+      true,
+    ],
+    [
+      "in a window restored midway, comes back",
+      `views.host.show(area); windows.main.minimize(true); views.keepDrawing("tab-1"); windows.main.minimize(false);`,
+      "main",
+      true,
+    ],
+    [
+      "moved midway, goes home to its new window",
+      `const end = views.keepDrawing("tab-1"); views.host.move("tab-1", "popout"); end();`,
+      "popout",
+      false,
+    ],
+    [
+      "released, is hidden at home again",
+      `const end = views.keepDrawing("tab-1"); end();`,
+      "main",
+      false,
+    ],
+    [
+      "captured twice, stays until the last ends",
+      `const end = views.keepDrawing("tab-1"); views.keepDrawing("tab-1"); end(); end();`,
+      "stage",
+      true,
+    ],
+  ])("%s", async (_, steps, where, visible) => {
+    expect(await throughViews(`${opened} ${steps}`)).toMatchObject({ where: [where], visible });
+  });
+
+  test.concurrent("closed midway, no window keeps it", async () => {
+    const closed = `${opened} const end = views.keepDrawing("tab-1"); views.host.destroy("tab-1"); end();`;
+
+    expect((await throughViews(closed)).where).toEqual([]);
   });
 });

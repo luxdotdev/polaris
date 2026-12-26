@@ -56,6 +56,8 @@ export interface CdpTabs {
   readonly hasTabs: (hostKey: string, sessionId: SessionId) => boolean;
   /** The tab's debugger, or null once the tab is gone. */
   readonly debuggeeOf: (tabId: BrowserTabId) => CdpDebuggee | null;
+  /** Keeps the tab drawing, out of sight when it isn't on screen, until the returned release. */
+  readonly keepDrawing: (tabId: BrowserTabId) => () => void;
   /** Opens a tab in the session's Browser, in the background when it is not on screen. */
   readonly openTab: (input: OpenTabInput) => Promise<BrowserTab>;
   readonly closeTab: (tab: TabRef) => Promise<void>;

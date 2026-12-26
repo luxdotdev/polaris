@@ -86,6 +86,7 @@ const world = () => {
     sessionTabs: () => [...tabs.values()],
     hasTabs: () => tabs.size > 0,
     debuggeeOf: (tabId) => debuggees.get(tabId) ?? null,
+    keepDrawing: () => () => undefined,
     openTab: async ({ url }) => {
       const created = add(url);
 
