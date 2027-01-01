@@ -191,7 +191,8 @@ here, which signs the tokens with the statements' keys.
   64 KiB and gives up after 5 s. It must name `client_name` and `redirect_uris`; `client_uri` and `logo_uri` are
   shown on the consent page. Clients are public (`token_endpoint_auth_method: "none"`) and use
   PKCE S256. There is no dynamic client registration and no pre-registered client.
-- **The resource.** A request must name `resource` (RFC 8707), and it must be one the server
+- **The resource.** A request must name `resource` (RFC 8707), or it is refused with `invalid_target`
+  before sign-in and consent: a code bound to no resource could be redeemed for any. It must be one the server
   was configured with (`MCP_RESOURCES`; Polaris Cloud: `https://mcp.polaris.lux.dev/mcp`).
   Tokens are issued for that resource only: no token for the Account Server's own API is ever
   issued to an OAuth client, and a session token is never one.

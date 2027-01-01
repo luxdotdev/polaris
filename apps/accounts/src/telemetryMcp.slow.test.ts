@@ -176,7 +176,9 @@ test("a client registered before the telemetry endpoint existed can connect once
 });
 
 test("one request can't ask for agent sessions and telemetry together", async () => {
-  const landed = await browserFor(person(604, "mixer")).follow(
+  const browser = browserFor(person(604, "mixer"));
+
+  const landed = await browser.follow(
     authorization("v".repeat(43), `${REMOTE_AGENT_SCOPE} ${TELEMETRY_SCOPE}`, [
       TELEMETRY,
       gateway.resource,
@@ -184,6 +186,36 @@ test("one request can't ask for agent sessions and telemetry together", async ()
   );
 
   expect(await landed.response.text()).not.toContain('<button name="action" value="accept">');
+
+  const posted = await browser.submit(
+    new URL(landed.url).pathname + new URL(landed.url).search,
+    "action=accept"
+  );
+
+  expect(new URL(posted.url).searchParams.get("code")).toBeNull();
+});
+
+test("an authorization that names no resource gets no code, even for a client already let in", async () => {
+  const browser = browserFor(person(606, "vague"));
+  const both = `${REMOTE_AGENT_SCOPE} ${TELEMETRY_SCOPE}`;
+  await connect(browser, both, TELEMETRY);
+
+  for (const resources of [[], [""]]) {
+    const landed = await browser.follow(authorization("v".repeat(43), both, resources));
+
+    expect(landed.response.status).toBe(400);
+    expect(await landed.response.json()).toMatchObject({ error: "invalid_target" });
+  }
+
+  const form = new URL(authorization("v".repeat(43), both, [])).searchParams;
+
+  // A resource in the URL of a POST isn't the one the server would bind.
+  const posted = await browser.submit(
+    `/api/auth/oauth2/authorize?resource=${encodeURIComponent(TELEMETRY)}`,
+    form.toString()
+  );
+
+  expect(posted.response.status).toBe(400);
 });
 
 test("a Host can't get a registration token for the telemetry endpoint", async () => {

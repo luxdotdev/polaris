@@ -34,11 +34,18 @@ const startAgain = () =>
     400
   );
 
+/** Whether one consent page can describe the request: gateways, or the Telemetry MCP by itself. */
+const describable = (config: AccountsConfig, resources: readonly string[]) =>
+  resources.length === 1 ||
+  (resources.length > 1 && !resources.some((resource) => resource === config.telemetryMcpResource));
+
 const AnsweredConsent = Schema.Struct({ url: Schema.String });
 
 /** Records the person's answer through Better Auth, which sends the browser back to the client. */
 const answerConsent = async (config: AccountsConfig, auth: Auth, request: Request, url: URL) => {
   if (request.headers.get("origin") !== config.origin) return notAllowed();
+
+  if (!describable(config, url.searchParams.getAll("resource"))) return startAgain();
   const action = new URLSearchParams(await request.text()).get("action");
 
   const answered = await auth.handler(
@@ -175,10 +182,8 @@ const consentPage = async (
   if (session === null || client === undefined) return startAgain();
 
   const resources = query.getAll("resource");
-  const telemetry = resources.some((resource) => resource === config.telemetryMcpResource);
 
-  // One page describes one kind of access.
-  if (telemetry && resources.length > 1) return startAgain();
+  if (!describable(config, resources)) return startAgain();
 
   return html(
     "Connect a remote agent",
@@ -187,7 +192,7 @@ const consentPage = async (
       redirectUri: query.get("redirect_uri"),
       login: session.user.login,
       gateways: gatewaysOf(resources, config.mcpResources),
-      telemetry,
+      telemetry: resources.some((resource) => resource === config.telemetryMcpResource),
       renews: asksOffline(query.get("scope")),
     })
   );

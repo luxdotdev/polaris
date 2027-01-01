@@ -1,7 +1,12 @@
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
 import type { BetterAuthPlugin } from "better-auth";
-import { createAuthEndpoint, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import {
+  APIError,
+  createAuthEndpoint,
+  createAuthMiddleware,
+  getSessionFromCtx,
+} from "better-auth/api";
 import { type JwtOptions, signJWT } from "better-auth/plugins/jwt";
 import { TELEMETRY_SCOPE } from "@polaris/protocol";
 import { Option, Schema } from "effect";
@@ -31,6 +36,13 @@ export const OAUTH_CONSENT_PATH = "/oauth/consent";
 const OFFLINE_SCOPE = "offline_access";
 
 const RegistrationRequest = Schema.Struct({ personId: Schema.String, resource: Schema.String });
+
+/** An authorization that names what it is for; an empty or missing `resource` doesn't decode. */
+const NamesResource = Schema.Struct({
+  resource: Schema.Union([Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)]),
+});
+
+const namesResource = Schema.is(NamesResource);
 
 /** `/revoke-session`'s body: the token of the session to end. */
 const RevokeSessionBody = Schema.Struct({ token: Schema.String });
@@ -107,6 +119,20 @@ export const remoteAgentAccounts = (db: Database, jwtOptions: JwtOptions) =>
     },
     hooks: {
       before: [
+        {
+          // A code bound to no resource could be redeemed for one the person never saw.
+          matcher: (ctx) => ctx.path === "/oauth2/authorize",
+          handler: createAuthMiddleware(async (ctx) => {
+            // The provider re-enters here after sign-in or consent, its parameters then in the query.
+            const posted = ctx.method === "POST" && !("authorizeSettings" in ctx);
+
+            if (!namesResource(posted ? ctx.body : ctx.query))
+              throw new APIError("BAD_REQUEST", {
+                error: "invalid_target",
+                error_description: "resource is required: name the MCP endpoint to connect to",
+              });
+          }),
+        },
         {
           matcher: (ctx) => SIGN_OUT_PATHS.has(ctx.path ?? ""),
           handler: createAuthMiddleware(async (ctx) => {
