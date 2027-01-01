@@ -4,12 +4,13 @@ A read-only MCP endpoint for Product Telemetry admins. It answers with the numbe
 dashboards show.
 
 **This README is the contract.** The site, the Account Server and any Executor app code against it;
-change it here first. Status: agreed, not built.
+change it here first. The code is in `_lib/`: `access.ts` the checks, `input.ts` the inputs,
+`views.ts` the answers, `report.ts` their text.
 
 ## Endpoint
 
 `POST https://polaris.lux.dev/api/telemetry/mcp`: stateless JSON Streamable HTTP, one request per
-POST, no session id, no SSE. `GET` and `DELETE` answer `405`. Bodies are at most 64 KiB.
+POST, no session id, no SSE. `GET` and `DELETE` answer `405` once the checks below pass. Bodies are at most 64 KiB.
 
 The **resource identifier** is that URL. It is the `aud` of every token.
 
@@ -29,7 +30,7 @@ Checks run in this order, and all of them on every request:
 
 | Case | Answer |
 |---|---|
-| The allowlist is empty or the issuer isn't set | `404`, for the metadata too |
+| The dashboards' own gate isn't configured (`apps/site/README.md`) | `404`, for the metadata too |
 | No token | `401`, `WWW-Authenticate: Bearer scope="telemetry offline_access", resource_metadata="…"` |
 | Wrong signature, `iss`, `aud` or `typ`, or expired | `401` with `error="invalid_token"` |
 | No `telemetry` scope | `403` with `error="insufficient_scope"` |
@@ -111,7 +112,7 @@ with `origin: "seed"` it says there are none.
 | `E-TELEMETRY-INPUT` | An unknown input or value | Names each bad field and its allowed values |
 | `E-TELEMETRY-BREAKDOWN` | `by`, `measure` or `sessionStart` doesn't fit the view | Names what this view takes |
 | `E-TELEMETRY-SOURCE` | Axiom isn't configured or didn't answer | Try again in a minute; if it repeats, tell the user |
-| `E-TELEMETRY-RATE` | Over the rate | Wait 20 s and call again |
+| `E-TELEMETRY-RATE` | Over the rate | Wait a minute and call again |
 
 ## Done when
 
@@ -119,4 +120,4 @@ with `origin: "seed"` it says there are none.
 - A gateway token is refused here, a telemetry token is refused by the Gateway, and a valid token for a
   person off the allowlist is refused.
 - A client that first connected to the Gateway can then connect here.
-- Connected in Executor, its answers match the live dashboard for the same filters.
+- Still to do once deployed: connected in Executor, its answers match the live dashboard for the same filters.

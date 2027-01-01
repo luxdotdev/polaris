@@ -33,7 +33,8 @@ import {
   createFixtureQuerySource,
 } from "@polaris/telemetry/query";
 import type { AdminEnv } from "../../../../lib/telemetry/adminSession";
-import { cacheAggregate } from "./aggregateCache";
+import { cacheAggregate, dashboardWindowEnd } from "./aggregateCache";
+import { toQueryFilter, type DashboardFilters } from "./filters";
 
 export interface Sources {
   readonly kind: "axiom" | "fixtures";
@@ -165,3 +166,14 @@ export function sourcesFromEnv(env: AdminEnv, fetcher: TelemetryFetcher): Source
 
   return cachedFixtures;
 }
+
+/** The query a dashboard runs: live sources share one five-minute window, so their cache is hit. */
+export const dashboardQuery = (
+  filters: DashboardFilters,
+  sources: Sources | null,
+  now = Date.now()
+): TelemetryQueryFilter => {
+  const query = toQueryFilter(filters);
+
+  return sources?.kind === "axiom" ? { ...query, endTime: dashboardWindowEnd(now) } : query;
+};

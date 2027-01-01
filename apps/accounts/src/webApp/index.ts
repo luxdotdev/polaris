@@ -1,6 +1,7 @@
+import { REMOTE_AGENT_SCOPE, TELEMETRY_SCOPE } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import type { Auth } from "../auth/index.ts";
-import type { AccountsConfig } from "../config.ts";
+import { type AccountsConfig, issuesMcpTokens } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import type { PollTiming } from "../server/pollClock.ts";
 import { account, endSignIns } from "./account.ts";
@@ -21,7 +22,7 @@ const metadata = "/.well-known/oauth-authorization-server";
 const configuration = ({ config }: WebContext) => {
   const issuer = config.origin;
   const oauth = issuer + base;
-  const remote = config.mcpResources.length > 0;
+  const remote = issuesMcpTokens(config);
 
   return Response.json({
     issuer,
@@ -40,7 +41,11 @@ const configuration = ({ config }: WebContext) => {
     id_token_signing_alg_values_supported: ["EdDSA"],
     subject_types_supported: ["public"],
     acr_values_supported: [PASSKEY_ACR],
-    scopes_supported: remote ? [...scopes, "agent"] : scopes,
+    scopes_supported: [
+      ...scopes,
+      ...(config.mcpResources.length > 0 ? [REMOTE_AGENT_SCOPE] : []),
+      ...(config.telemetryMcpResource === undefined ? [] : [TELEMETRY_SCOPE]),
+    ],
     claims_supported: [
       "sub",
       "name",
@@ -74,7 +79,7 @@ const logout = async (ctx: WebContext, req: Request, url: URL) => {
 /** Remote Agents keep their own provider and resource policy. Never offer their public clients a Web App grant. */
 const oidc = async (ctx: WebContext, req: Request, url: URL) => {
   const path = url.pathname;
-  const remote = ctx.config.mcpResources.length > 0;
+  const remote = issuesMcpTokens(ctx.config);
 
   if (
     req.method === "GET" &&

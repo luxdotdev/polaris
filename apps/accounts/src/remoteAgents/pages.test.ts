@@ -8,6 +8,7 @@ const view: ConsentView = {
   redirectUri: "https://callback.example.dev/oauth/done?state=1",
   login: "sample-user",
   gateways: ["gateway.example.dev"],
+  telemetry: false,
   renews: true,
 };
 
@@ -24,6 +25,16 @@ describe("the consent page", () => {
     expect(page).toContain(
       "Its access token lasts 15 minutes, and the agent can renew it without asking you again."
     );
+  });
+
+  test("for Product Telemetry, says it only reads the dashboards and names no gateway or agent sessions", () => {
+    const page = consentBody({ ...view, telemetry: true });
+
+    expect(page).toContain("It can read Polaris's Product Telemetry dashboards");
+    expect(page).toContain("It can't change anything or reach your hosts.");
+    expect(page).not.toContain("gateway");
+    expect(page).not.toContain("agent sessions");
+    expect(page).not.toContain("Agent sessions");
   });
 
   test("says Disconnect ends renewal and the current token, not the agent sessions", () => {
@@ -110,6 +121,7 @@ describe("the consent page", () => {
       redirectUri: null,
       login: HOSTILE,
       gateways: [HOSTILE, `${HOSTILE}2`],
+      telemetry: false,
       renews: true,
     });
 

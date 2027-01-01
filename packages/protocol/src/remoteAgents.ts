@@ -27,6 +27,9 @@ export const GATEWAY_MCP_PATH = "/mcp";
 /** The OAuth scope a Remote Agent's access token must hold. */
 export const REMOTE_AGENT_SCOPE = "agent";
 
+/** The scope an access token needs at the site's Telemetry MCP, and only there (ADR 0171). */
+export const TELEMETRY_SCOPE = "telemetry";
+
 /** The scope of the short token a Desktop App manages the Host registry with; never admitted by a Host. */
 export const GATEWAY_REGISTRATION_SCOPE = "hosts";
 

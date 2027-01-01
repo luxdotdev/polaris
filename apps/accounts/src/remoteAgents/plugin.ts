@@ -3,6 +3,7 @@ import { mcp } from "@better-auth/mcp";
 import type { BetterAuthPlugin } from "better-auth";
 import { createAuthEndpoint, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { type JwtOptions, signJWT } from "better-auth/plugins/jwt";
+import { TELEMETRY_SCOPE } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
@@ -26,6 +27,8 @@ export const REGISTRATION_SCOPE = "hosts";
 export const OAUTH_SIGN_IN_PATH = "/oauth/sign-in";
 
 export const OAUTH_CONSENT_PATH = "/oauth/consent";
+
+const OFFLINE_SCOPE = "offline_access";
 
 const RegistrationRequest = Schema.Struct({ personId: Schema.String, resource: Schema.String });
 
@@ -132,23 +135,42 @@ export const remoteAgentAccounts = (db: Database, jwtOptions: JwtOptions) =>
     },
   }) satisfies BetterAuthPlugin;
 
+/** Each resource tokens may be issued for, and the only scopes a token for it can hold. */
+const mcpResourcesOf = (config: AccountsConfig) => [
+  ...config.mcpResources.map((identifier) => ({
+    identifier,
+    allowedScopes: [REMOTE_AGENT_SCOPE, OFFLINE_SCOPE],
+  })),
+  ...(config.telemetryMcpResource === undefined
+    ? []
+    : [
+        {
+          identifier: config.telemetryMcpResource,
+          allowedScopes: [TELEMETRY_SCOPE, OFFLINE_SCOPE],
+        },
+      ]),
+];
+
 /**
  * MCP OAuth for Remote Agents (README, MCP OAuth): `mcp()` bound to the configured gateway
  * resources, CIMD-only clients through `cimd()`, and the `client_name` claim. None when off.
  */
 export const mcpPlugins = (config: AccountsConfig, db: Database, fetchMetadata: MetadataFetch) => {
-  const [resource, ...more] = config.mcpResources;
+  const resources = mcpResourcesOf(config);
+  const [first] = resources;
 
-  if (resource === undefined) return [];
+  if (first === undefined) return [];
 
   return [
     mcp({
       loginPage: OAUTH_SIGN_IN_PATH,
       consentPage: OAUTH_CONSENT_PATH,
-      resource,
-      resources: more,
-      clientRegistrationDefaultResources: more,
-      scopes: [REMOTE_AGENT_SCOPE, "offline_access"],
+      resource: first.identifier,
+      resources,
+      // Rows seeded before a resource had scope limits get them too.
+      resourceSeedMode: "merge",
+      clientRegistrationDefaultResources: resources.map(({ identifier }) => identifier),
+      scopes: [...new Set(resources.flatMap(({ allowedScopes }) => allowedScopes))],
       grantTypes: ["authorization_code", "refresh_token"],
       accessTokenExpiresIn: ACCESS_TOKEN_TTL_S,
       refreshTokenExpiresIn: REFRESH_TOKEN_TTL_S,

@@ -238,6 +238,23 @@ here, which signs the tokens with the statements' keys.
   `azp` and `aud` = the issuer; a Host refuses it as an access token, and refuses an access
   token as a statement (no `cnf`).
 
+#### The Telemetry MCP
+
+`TELEMETRY_MCP_RESOURCE` adds one resource that is not a gateway: the site's read-only
+[Telemetry MCP](../site/app/api/telemetry/mcp/README.md)
+([ADR 0171](../../docs/adr/0171-admins-query-product-telemetry-over-mcp-with-a-token-of-its-own.md)).
+It uses the same clients, sign-in, token shape and lifetimes, and differs in this:
+
+- **Scope.** Its tokens hold `telemetry`, never `agent`, and a gateway's never hold `telemetry`. Each
+  resource's row limits its scopes; starting the server updates rows that already exist.
+  `scopes_supported` names `telemetry` while it is set.
+- **Consent.** The page says the app can read Polaris's Product Telemetry dashboards, and can't
+  change anything or reach your hosts. A request naming it beside another resource is refused.
+- **Access.** Anyone with an Account can get a token; the site then checks its own allowlist.
+- **No registration token.** `POST /v1/remote-agents/registration` refuses it (`InvalidResource`).
+- **One connection per client.** A client that connects to a gateway and here is one Remote Agent, and
+  removing it ends both.
+
 #### The registration token
 
 A Desktop App registers Hosts with a gateway. It must not hand the gateway its session token,
@@ -562,7 +579,8 @@ also require `Origin` equal to the issuer. `GET /account/sign-in` starts GitHub 
 | `TELEMETRY_ADMIN_REDIRECT_URI` | no | Set to `https://polaris.lux.dev/telemetry/sign-in/callback` to allow this exact HTTPS callback for the site's telemetry admin sign-in. Unset refuses the HTTPS callback. |
 | `WEB_APP_ORIGINS` | no | Comma-separated Web App origins (HTTPS or HTTP on loopback), e.g. `https://app.polaris.lux.dev`. No path or trailing slash. Unset turns the Web App contract off (404). |
 | `WEB_APP_CLIENT_SECRET` | with `WEB_APP_ORIGINS` | The `polaris-web-app` client's secret, held by the Web App's route handlers. Generate separately from `BETTER_AUTH_SECRET`. |
-| `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`: `https://` (or `http://` on loopback), no query or fragment. Unset turns MCP OAuth, its pages and the Remote Agents API off (404). |
+| `MCP_RESOURCES` | no | Comma-separated gateway resources tokens may be issued for, e.g. `https://mcp.polaris.lux.dev/mcp`: `https://` (or `http://` on loopback), no query or fragment. Unset turns MCP OAuth, its pages and the Remote Agents API off (404), unless `TELEMETRY_MCP_RESOURCE` is set. |
+| `TELEMETRY_MCP_RESOURCE` | no | The site's Telemetry MCP, `https://polaris.lux.dev/api/telemetry/mcp`; the same URL rules, and not one of `MCP_RESOURCES`. Unset issues no telemetry tokens. |
 
 ### A GitHub OAuth app
 

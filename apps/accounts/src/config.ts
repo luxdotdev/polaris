@@ -15,6 +15,8 @@ export interface AccountsConfig {
    * empty turns MCP OAuth and the Remote Agents API off.
    */
   readonly mcpResources: ReadonlyArray<string>;
+  /** The site's Telemetry MCP (`TELEMETRY_MCP_RESOURCE`, ADR 0171): never a gateway, so never in `mcpResources`. */
+  readonly telemetryMcpResource?: string | undefined;
   readonly webApp?: WebAppConfig | undefined;
   readonly telemetryRedirect?: string | undefined;
   readonly telemetryLoopback?: boolean;
@@ -55,6 +57,11 @@ export class InvalidMcpResource extends Schema.TaggedError<InvalidMcpResource>()
   { resource: Schema.String, message: Schema.String }
 ) {}
 
+/** Whether this server issues OAuth tokens to MCP clients at all. */
+export const issuesMcpTokens = (
+  config: Pick<AccountsConfig, "mcpResources" | "telemetryMcpResource">
+) => config.mcpResources.length > 0 || config.telemetryMcpResource !== undefined;
+
 const mcpResources = Effect.gen(function* () {
   const resources = listOf(yield* Config.String("MCP_RESOURCES").pipe(Config.withDefault("")));
   const bad = resources.find((resource) => !isGatewayResource(resource));
@@ -66,6 +73,23 @@ const mcpResources = Effect.gen(function* () {
     });
 
   return resources;
+});
+
+const telemetryMcpResource = Effect.fn("telemetryMcpResource")(function* (
+  gateways: ReadonlyArray<string>
+) {
+  const raw = yield* Config.String("TELEMETRY_MCP_RESOURCE").pipe(Config.withDefault(""));
+  const resource = raw.trim();
+
+  if (resource === "") return undefined;
+
+  if (!isGatewayResource(resource) || gateways.includes(resource))
+    return yield* new InvalidMcpResource({
+      resource,
+      message: `TELEMETRY_MCP_RESOURCE: ${resource} must be an https:// URL with no query or fragment, and not one of MCP_RESOURCES.`,
+    });
+
+  return resource;
 });
 
 export interface WebAppConfig {
@@ -101,6 +125,7 @@ const TelemetryRedirect = Schema.String.check(
 
 export const readConfig = Effect.gen(function* () {
   const origin = yield* Config.String("BETTER_AUTH_URL");
+  const gateways = yield* mcpResources;
 
   return {
     origin: new URL(origin).origin,
@@ -118,7 +143,8 @@ export const readConfig = Effect.gen(function* () {
     },
     port: yield* Config.Port("PORT").pipe(Config.withDefault(3000)),
     trustedOrigins: listOf(yield* Config.String("TRUSTED_ORIGINS").pipe(Config.withDefault(""))),
-    mcpResources: yield* mcpResources,
+    mcpResources: gateways,
+    telemetryMcpResource: yield* telemetryMcpResource(gateways),
     webApp: yield* webApp,
     telemetryRedirect: yield* Config.schema(TelemetryRedirect, "TELEMETRY_ADMIN_REDIRECT_URI").pipe(
       Config.withDefault("")

@@ -192,7 +192,8 @@ curl -s https://auth.polaris.lux.dev/.well-known/oauth-authorization-server | jq
 # {"issuer":"https://auth.polaris.lux.dev","client_id_metadata_document_supported":true,"scopes_supported":["agent","offline_access"]}
 ```
 
-Unset `MCP_RESOURCES` turns MCP OAuth, its pages and the Remote Agents API off (404).
+Unset `MCP_RESOURCES` turns MCP OAuth, its pages and the Remote Agents API off (404), unless
+`TELEMETRY_MCP_RESOURCE` is set.
 
 ## 5. DNS: going live
 
