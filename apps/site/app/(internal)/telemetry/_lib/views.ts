@@ -6,6 +6,7 @@ import {
   SESSION_START_KINDS,
   FEATURE_KEYS,
   HISTOGRAM_SPECS,
+  ONBOARDING_MILESTONES,
   mergeHistograms,
   type FeatureKey,
   type HistogramName,
@@ -290,29 +291,36 @@ export async function adoptionView(
 export interface FunnelStep {
   readonly milestone: OnboardingMilestone;
   readonly hosts: number;
-  /** Of the step before; 1 for the first step. */
-  readonly fromPrevious: number;
-  /** Of installs. */
-  readonly fromStart: number;
+  /** Of the step before; 1 for the first step, null when it isn't a part of that step. */
+  readonly fromPrevious: number | null;
+  /** Of installs; null when it isn't a part of them. */
+  readonly fromStart: number | null;
 }
 
+/** Installations that set up before they began reporting send only later steps, so a step can outgrow its base. */
+const shareOf = (hosts: number, base: number): number | null =>
+  base === 0 || hosts > base ? null : hosts / base;
+
+/** Every step in onboarding order: the query's rows come unordered, without the steps nobody reached. */
 export async function funnelView(
   sources: Sources,
   filter: TelemetryQueryFilter
 ): Promise<ReadonlyArray<FunnelStep>> {
   const rows = await sources.query.onboardingFunnel(filter);
-  const start = rows[0]?.hosts ?? 0;
+  const reached = new Map(rows.map((row) => [row.milestone, row.hosts]));
 
-  return rows.map((row, i) => {
-    const previous = i === 0 ? row.hosts : (rows[i - 1]?.hosts ?? 0);
+  const steps = ONBOARDING_MILESTONES.map((milestone) => ({
+    milestone,
+    hosts: reached.get(milestone) ?? 0,
+  }));
 
-    return {
-      milestone: row.milestone,
-      hosts: row.hosts,
-      fromPrevious: previous === 0 ? 0 : row.hosts / previous,
-      fromStart: start === 0 ? 0 : row.hosts / start,
-    };
-  });
+  const installs = steps[0]?.hosts ?? 0;
+
+  return steps.map((step, i) => ({
+    ...step,
+    fromPrevious: shareOf(step.hosts, steps[i - 1]?.hosts ?? installs),
+    fromStart: shareOf(step.hosts, installs),
+  }));
 }
 
 export async function crashesView(sources: Sources, filter: TelemetryQueryFilter) {

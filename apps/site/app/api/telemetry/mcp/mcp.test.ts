@@ -287,6 +287,21 @@ test("adoption and onboarding answer with the pages' numbers", async () => {
   );
 });
 
+test("onboarding reports steps reached without a reported install, instead of saying there are none", async () => {
+  const late: Sources = {
+    ...sources,
+    query: {
+      ...sources.query,
+      onboardingFunnel: async () => [{ milestone: "first-session", hosts: 2 }],
+    },
+  };
+
+  const answer = await ask("telemetry_query", { view: "onboarding" }, { sources: () => late });
+
+  expect(answer.text).toStartWith("0 installed; 0 reached");
+  expect(answer.text).toContain("First Agent Session | 2 | no data | no data");
+});
+
 test("crashes says what its window really covers, and that seeded data has none", async () => {
   const page = await crashesView(sources, { rangeDays: 90, origin: "live" });
   const live = await query({ view: "crashes", days: 90 });

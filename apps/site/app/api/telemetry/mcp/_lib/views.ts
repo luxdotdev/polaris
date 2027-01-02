@@ -256,32 +256,33 @@ const adoption = async (sources: Sources, filter: TelemetryQueryFilter): Promise
 
 const onboarding = async (sources: Sources, filter: TelemetryQueryFilter): Promise<Answer> => {
   const steps = await funnelView(sources, filter);
+  const none = steps.every((step) => step.hosts === 0);
   const installs = steps[0]?.hosts ?? 0;
   const last = steps.at(-1);
 
   return {
     answer:
-      installs === 0 || last === undefined
+      none || last === undefined
         ? "No installs match these filters."
-        : `${fmtInt(installs)} installs; ${fmtShare(last.fromStart)} reached "${MILESTONE_LABELS[last.milestone]}".`,
+        : `${fmtInt(installs)} installed; ${fmtInt(last.hosts)} reached "${MILESTONE_LABELS[last.milestone]}".`,
     sections: [
       {
         title: "Onboarding steps",
+        note: "Installations set up before they began reporting count only in the later steps, so a step can be larger than the one before; it then has no share.",
         columns: [
           { key: "step", label: "Step" },
           int("installations", "Installations"),
           { key: "fromPrevious", label: "Of the step before", format: fmtShare },
           { key: "fromStart", label: "Of installs", format: fmtShare },
         ],
-        rows:
-          installs === 0
-            ? []
-            : steps.map((step) => ({
-                step: MILESTONE_LABELS[step.milestone],
-                installations: step.hosts,
-                fromPrevious: step.fromPrevious,
-                fromStart: step.fromStart,
-              })),
+        rows: none
+          ? []
+          : steps.map((step) => ({
+              step: MILESTONE_LABELS[step.milestone],
+              installations: step.hosts,
+              fromPrevious: step.fromPrevious,
+              fromStart: step.fromStart,
+            })),
         empty: "No installs match these filters.",
       },
     ],
