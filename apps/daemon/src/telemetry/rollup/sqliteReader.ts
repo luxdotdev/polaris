@@ -15,7 +15,7 @@ import {
   UsageBucket,
   type DomainEvent,
 } from "@polaris/protocol";
-import type { HourlyTelemetryReport, UtcHour } from "@polaris/telemetry/report";
+import type { OutgoingHourlyReport, UtcHour } from "@polaris/telemetry/report";
 import { EventJson } from "../../store/eventJson.ts";
 import { foldEvents } from "./fold.ts";
 import {
@@ -277,13 +277,13 @@ interface MutableFoldOptions {
 
 /**
  * Folds a historic `state.sqlite` (and optional `usage.sqlite`) strictly read-only into
- * hourly `HourlyTelemetryReport` bodies using the same pure fold as live collection.
+ * hourly `OutgoingHourlyReport` bodies using the same pure fold as live collection.
  */
 export const foldStateSqlite = (
   stateDbPath: string,
   meta: ReportMetadata,
   options?: FoldStateSqliteOptions
-): ReadonlyArray<HourlyTelemetryReport> => {
+): ReadonlyArray<OutgoingHourlyReport> => {
   const readOpts: MutableReadOptions = {};
 
   if (options?.batchSize !== undefined) readOpts.batchSize = options.batchSize;

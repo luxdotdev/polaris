@@ -14,7 +14,7 @@ Polaris groups product telemetry into two tiers: **Usage metrics** and **Diagnos
 
 Values outside closed catalogues are folded before a report leaves the device:
 
-- **Models and harnesses.** Models outside Polaris's catalogue fold to `custom`, and unknown harnesses fold to `custom`. Private endpoints and local fine-tune names never leave the host.
+- **Models and harnesses.** Models outside Polaris's catalogue fold to `custom`, and unknown harnesses fold to `custom`. While usage metrics may be sent, each daemon downloads the current list of public model names from `polaris.lux.dev` at most once a day, so new models are recognized between releases. That request carries no installation ID. Private endpoints and local fine-tune names never leave the host.
 - **Extensions.** Third-party extensions are only counted (`environment.thirdPartyExtensionCount`); their names are never sent.
 - **Performance class.** Each host reports `low` (at most 4 cores or 4 GB RAM), `high` (at least 12 cores and 32 GB RAM), or `mid` otherwise, rather than exact hardware specs.
 - **Spend.** Model spend and billing data are never sent. Server-side estimates are computed from token totals with the same price table that local Usage uses.
@@ -110,7 +110,7 @@ The report schema has zero unconstrained free-string fields and rejects any prop
 
 All product telemetry goes to Polaris's own routes on `polaris.lux.dev` — never directly to a third-party analytics SDK:
 
-- **Ingest routes (`polaris.lux.dev/api/telemetry/v1`):** `/register`, `/reports`, `/crashes` and `/profiles`.
+- **Ingest routes (`polaris.lux.dev/api/telemetry/v1`):** `/register`, `/reports`, `/crashes` and `/profiles`. Daemons also read the public model list from `/models`.
 - **IP addresses are dropped at ingest:** rate limiting uses short-lived counters in Upstash Redis that contain neither IP addresses nor installation IDs. Ingest does not log request envelopes, signatures or IP addresses.
 - **Axiom:** stores validated hourly reports and daily heartbeats (`telemetry-reports`) and scrubbed crash stacks (`telemetry-crashes`).
 - **Cloudflare R2:** stores opt-in gzipped CPU profiles in a private bucket, uploaded directly with a short-lived signed URL (at most 120 seconds) that constrains object size, content type and single-create writes; Axiom holds only the `cpuProfileId` pointer.

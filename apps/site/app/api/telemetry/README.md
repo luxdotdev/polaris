@@ -9,6 +9,8 @@ All paths in this table are POST under `/api/telemetry/v1`. Bodies are strict UT
 | `/crashes` | `SignedCrashReport` (64 KiB), signed with `sign(crashSigningBytes(report), identity)` | `204`, including a previously confirmed identical crash stack |
 | `/profiles` | `ProfileUpload` (8 KiB), signed with `sign(profileSigningBytes(request), identity)` | `200` with `{ url, headers }` for one gzip PUT |
 
+`GET /models` answers `{ models }`, the Model IDs this deployment's ingest accepts. Daemons read it at most once a day to fold Models added since their build (ADR 0172).
+
 Errors use the site's `{ error, code, fix, docs }` envelope. Register and retry on `401 not_registered`; the route only returns it after verifying proof-of-work and both signatures. Other `401`s mean verification failed. `429` and `503` include `Retry-After`. Never change a Report body after submitting it. A conflicting Report for the same Installation ID, hour and process gets `409`.
 
 The site uses shared Upstash Redis, with no memory fallback. Pins bind the Installation ID to a SHA-256 digest of both public keys and retain only the three most recent distinct UTC receipt days of confirmed live Reports. A pin expires 30 days after registration or the last newly confirmed live Report, whichever is later. Retries, seed Reports and Diagnostics do not renew it.

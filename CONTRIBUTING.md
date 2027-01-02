@@ -144,6 +144,10 @@ These report and block no merge. The nightly is for finding things and may be re
 - **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `PBT_MAX_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds, one job per engine (fast-check, Tear models, Tear properties), so one failing can't hide another. Each prints the command that repeats its run.
 - **The Quint simulator at 20,000 samples** on a random seed it prints, in four nightly shards. A violation's fix adds its trace to the spec as a scenario `run`.
 
+### New Models
+
+`.github/workflows/models.yml` looks on models.dev once a day and opens a pull request for Models the catalogue lacks ([ADR 0172](docs/adr/0172-hosts-fold-models-by-a-list-the-site-serves.md)). Check what its description asks, then merge it like any other. It needs the repository secret `MODELS_PR_TOKEN`; without it, a run that finds a Model fails. To run it by hand: `bun apps/site/scripts/models/update.ts`, then `bun run --cwd packages/client prices`.
+
 ### Test tiers
 
 - **Fast tier**: every test file outside the slow and nightly tiers (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.

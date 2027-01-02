@@ -6,9 +6,9 @@
 import { HISTOGRAM_NAMES, HISTOGRAM_SPECS, histogramSampleCount } from "./histograms.ts";
 import {
   isHeartbeatReport,
-  type AgentUsageEntry,
-  type HourlyTelemetryReport,
-  type TelemetryReport,
+  type OutgoingUsageEntry,
+  type OutgoingHourlyReport,
+  type OutgoingReport,
 } from "./schema.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -60,7 +60,7 @@ export interface PlausibilityOptions {
 }
 
 const checkTimeWindow = (
-  report: TelemetryReport,
+  report: OutgoingReport,
   nowMs: number,
   violations: Array<PlausibilityViolation>
 ) => {
@@ -86,10 +86,7 @@ const checkTimeWindow = (
   }
 };
 
-const checkUniqueHarnesses = (
-  report: TelemetryReport,
-  violations: Array<PlausibilityViolation>
-) => {
+const checkUniqueHarnesses = (report: OutgoingReport, violations: Array<PlausibilityViolation>) => {
   const seen = new Set<string>();
 
   for (const entry of report.environment.harnesses) {
@@ -106,7 +103,7 @@ const checkUniqueHarnesses = (
 };
 
 const checkUsageEntries = (
-  usage: ReadonlyArray<AgentUsageEntry>,
+  usage: ReadonlyArray<OutgoingUsageEntry>,
   violations: Array<PlausibilityViolation>
 ) => {
   const seenKeys = new Set<string>();
@@ -214,7 +211,7 @@ const checkTokenTotals = (totals: TokenTotals, violations: Array<PlausibilityVio
 };
 
 const checkHourlyHistograms = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   violations: Array<PlausibilityViolation>
 ) => {
   for (const name of HISTOGRAM_NAMES) {
@@ -235,7 +232,7 @@ const checkHourlyHistograms = (
 };
 
 const checkFeatureCounters = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   violations: Array<PlausibilityViolation>
 ) => {
   const seen = new Set<string>();
@@ -260,7 +257,7 @@ const checkFeatureCounters = (
 };
 
 const checkErrorCounters = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   violations: Array<PlausibilityViolation>
 ) => {
   const seen = new Set<string>();
@@ -285,7 +282,7 @@ const checkErrorCounters = (
 };
 
 const checkOnboardingMilestones = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   violations: Array<PlausibilityViolation>
 ) => {
   const seen = new Set<string>();
@@ -302,7 +299,7 @@ const checkOnboardingMilestones = (
 };
 
 const checkHourlyCounters = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   violations: Array<PlausibilityViolation>
 ) => {
   checkFeatureCounters(report, violations);
@@ -312,7 +309,7 @@ const checkHourlyCounters = (
 };
 
 const checkScalarCounters = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   violations: Array<PlausibilityViolation>
 ) => {
   if (
@@ -357,9 +354,9 @@ const checkScalarCounters = (
   }
 };
 
-/** Validates a schema-decoded TelemetryReport against physical and temporal plausibility bounds. */
+/** Validates a schema-decoded OutgoingReport against physical and temporal plausibility bounds. */
 export const checkPlausible = (
-  report: TelemetryReport,
+  report: OutgoingReport,
   options?: PlausibilityOptions
 ): PlausibilityResult => {
   const nowMs = options?.now ?? Date.now();

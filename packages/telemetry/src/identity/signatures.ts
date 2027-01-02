@@ -5,9 +5,9 @@ import { Predicate, type Schema } from "effect";
 import { TELEMETRY_SCHEMA_VERSION } from "../constants.ts";
 import {
   decodeSignedTelemetryEnvelope,
-  decodeTelemetryReport,
+  decodeOutgoingReport,
+  type OutgoingReport,
   type SignedTelemetryEnvelope,
-  type TelemetryReport,
 } from "../schema.ts";
 import {
   decodeCanonicalBytes,
@@ -29,7 +29,7 @@ const encoder = new TextEncoder();
 const REPORT_CONTEXT = encoder.encode(`polaris.telemetry.report.v${TELEMETRY_SCHEMA_VERSION}\0`);
 
 // v1 canonical JSON: object keys in code-unit order; array order is part of the Report.
-const canonicalReportBytes = (report: TelemetryReport): Uint8Array =>
+const canonicalReportBytes = (report: OutgoingReport): Uint8Array =>
   encoder.encode(
     JSON.stringify(report, (_key, value: Schema.Json) => {
       if (!Predicate.isObject(value) || Array.isArray(value)) return value;
@@ -79,20 +79,20 @@ export const verifySignatures = (
   }
 };
 
-export const signEnvelope = async (
-  report: TelemetryReport,
+export const signEnvelope = async <Report extends OutgoingReport>(
+  report: Report,
   keyPair: InstallationKeyPair
-): Promise<SignedTelemetryEnvelope> => {
-  const decoded = decodeTelemetryReport(report);
+): Promise<Omit<SignedTelemetryEnvelope, "report"> & { readonly report: Report }> => {
+  decodeOutgoingReport(report);
 
-  if (decoded.installationId !== keyPair.installationId) {
+  if (report.installationId !== keyPair.installationId) {
     throw new Error("Telemetry Report Installation ID does not match signing keys");
   }
 
   return {
     identity: toInstallationIdentityPublic(keyPair),
-    signatures: await sign(canonicalReportBytes(decoded), keyPair),
-    report: decoded,
+    signatures: await sign(canonicalReportBytes(report), keyPair),
+    report,
   };
 };
 

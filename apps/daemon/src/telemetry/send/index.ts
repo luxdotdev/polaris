@@ -7,7 +7,7 @@ import {
   type TelemetryStatus,
   type TelemetryTiers,
 } from "@polaris/protocol";
-import type { HourlyTelemetryReport } from "@polaris/telemetry/report";
+import type { OutgoingHourlyReport } from "@polaris/telemetry/report";
 import {
   intersectTiers,
   resolveConsent,
@@ -26,6 +26,7 @@ import { deferIdentity } from "../diagnostics/identity.ts";
 import type { PendingProfile } from "../diagnostics/profileBudget.ts";
 import { hostSettingsPath } from "../../settings/index.ts";
 import { polarisHome } from "../../paths.ts";
+import type { LoadServedModels } from "../servedModels.ts";
 import { VERSION } from "../../service/platform.ts";
 import {
   daemonTelemetryBuild,
@@ -39,7 +40,7 @@ import type {
   SenderIdentity,
 } from "@polaris/telemetry/send";
 
-export type HourlyReportDraft = Omit<HourlyTelemetryReport, "installationId">;
+export type HourlyReportDraft = Omit<OutgoingHourlyReport, "installationId">;
 
 export class DaemonTelemetrySource extends Context.Service<
   DaemonTelemetrySource,
@@ -73,6 +74,8 @@ interface LiveOptions extends Omit<DeliveryOptions, "now" | "identity"> {
   readonly version: string;
   readonly jitterMs?: number;
   readonly onTickComplete?: () => void;
+  /** Refreshed on the hourly tick while Reports may be sent (ADR 0172). */
+  readonly servedModels?: LoadServedModels;
 }
 
 const hourMs = 3_600_000;
@@ -147,6 +150,7 @@ const live = (options: LiveOptions) =>
     let consent = settings.current();
     let delivery: ReturnType<typeof createDelivery> | undefined;
     let closed = false;
+    let listFetch: AbortController | undefined;
     let resetPending: Promise<TelemetryInstallationIds> | undefined;
     /** What the queue file must be cut down to before a sender has loaded to do it. */
     let purgeTo: TelemetryTiers | undefined = queueKept(consent.tiers) ? undefined : consent.tiers;
@@ -202,11 +206,23 @@ const live = (options: LiveOptions) =>
       return heartbeat === null ? [] : [heartbeat];
     };
 
+    const refreshModels = async () => {
+      if (!consent.send || !consent.tiers.usageMetrics || closed) return;
+      const served = await options.servedModels?.();
+
+      if (served === undefined || !consent.send || !consent.tiers.usageMetrics || closed) return;
+      listFetch = new AbortController();
+      await served.refresh(listFetch.signal);
+    };
+
     const send = operation(
       "storage",
       "Could not process this hour's Telemetry Reports.",
       async () => {
         purge();
+
+        if (resetPending !== undefined || !reportsEnabled(consent)) return;
+        await refreshModels();
 
         if (resetPending !== undefined || !reportsEnabled(consent)) return;
         const sender = await load();
@@ -246,6 +262,8 @@ const live = (options: LiveOptions) =>
         purgeTo = intersectTiers(purgeTo ?? consent.tiers, next.tiers);
       consent = next;
 
+      if (!next.send || !next.tiers.usageMetrics) listFetch?.abort();
+
       try {
         delivery?.updateConsent(consent);
         purge();
@@ -267,6 +285,7 @@ const live = (options: LiveOptions) =>
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closed = true;
+        listFetch?.abort();
         schedule(false);
         unsubscribe();
         delivery?.stop();
@@ -377,6 +396,19 @@ export const DaemonTelemetryLive = Layer.unwrap(
     };
 
     const build = daemonTelemetryBuild();
+    const clock = yield* Clock.Clock;
+    let served: ReturnType<LoadServedModels> | undefined;
+
+    const openServed = async () => {
+      const { servedModels } = await import("../servedModels.ts");
+
+      return servedModels({
+        path: join(polarisHome(), "telemetry", "models.json"),
+        now: () => clock.currentTimeMillisUnsafe(),
+      });
+    };
+
+    const loadServed: LoadServedModels = () => (served ??= openServed());
 
     const telemetry = daemonTelemetryWithDiagnostics({
       queuePath: join(polarisHome(), "telemetry", "reports.json"),
@@ -384,13 +416,14 @@ export const DaemonTelemetryLive = Layer.unwrap(
       env,
       build,
       version: VERSION,
+      servedModels: loadServed,
     });
 
     if (resolveConsent(null, env, build).lockedOff) return telemetry;
 
     // A Host Setting can arm collection synchronously, including while the notice is held.
-    const { DaemonTelemetrySourceLive } = yield* Effect.promise(() => import("../collector.ts"));
+    const { daemonTelemetrySourceLayer } = yield* Effect.promise(() => import("../collector.ts"));
 
-    return telemetry.pipe(Layer.provide(DaemonTelemetrySourceLive));
+    return telemetry.pipe(Layer.provide(daemonTelemetrySourceLayer({ servedModels: loadServed })));
   })
 );

@@ -30,6 +30,7 @@ import {
   funnelView,
   latencyView,
   regressionsView,
+  customShareWarning,
   shareView,
   type BudgetRow,
 } from "../../../../(internal)/telemetry/_lib/views";
@@ -162,6 +163,9 @@ const budgets = async (sources: Sources, filter: TelemetryQueryFilter, by: By): 
   };
 };
 
+const withWarning = (answer: string, warning: string | null) =>
+  warning === null ? answer : `${answer} ${warning}`;
+
 const tokens = async (
   sources: Sources,
   filter: TelemetryQueryFilter,
@@ -172,6 +176,7 @@ const tokens = async (
   const unit = measure === "turns" ? "Turns" : "output tokens";
   const data = await shareView(sources, filter, measure, input.sessionStart ?? null);
   const [top] = data.series;
+  const warning = customShareWarning(data, unit);
 
   const byModel: Section = {
     title: `${unit} by Model`,
@@ -206,7 +211,10 @@ const tokens = async (
     answer:
       top === undefined
         ? NOTHING
-        : `${fmtInt(data.total)} ${unit}; ${top.model} leads with ${fmtShare(top.share)}.`,
+        : withWarning(
+            `${fmtInt(data.total)} ${unit}; ${top.model} leads with ${fmtShare(top.share)}.`,
+            warning
+          ),
     sections: [
       by === "day" ? byDay : byModel,
       {
@@ -372,9 +380,10 @@ export const overviewAnswer = async (
   sources: Sources,
   filter: TelemetryQueryFilter
 ): Promise<Answer> => {
-  const [data, hosts] = await Promise.all([
+  const [data, hosts, share] = await Promise.all([
     regressionsView(sources, filter),
     sources.internal.reportingHostsBy(filter, "channel"),
+    shareView(sources, filter, "outputTokens"),
   ]);
 
   const regressed = data.rows.filter((row) => row.regressed);
@@ -392,7 +401,7 @@ export const overviewAnswer = async (
   };
 
   return {
-    answer: comparison(),
+    answer: withWarning(comparison(), customShareWarning(share, "output tokens")),
     sections: [
       {
         title: "Installations reporting",

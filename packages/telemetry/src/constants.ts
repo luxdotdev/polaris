@@ -15,6 +15,9 @@ export const TELEMETRY_PROFILE_UPLOAD_PATH = "/api/telemetry/v1/profiles";
 
 export const TELEMETRY_PROFILE_UPLOAD_URL = `${TELEMETRY_ORIGIN}${TELEMETRY_PROFILE_UPLOAD_PATH}`;
 
+/** The current Model catalogue as JSON, which a Daemon folds by between releases (ADR 0172). */
+export const TELEMETRY_MODELS_URL = `${TELEMETRY_ORIGIN}/api/telemetry/v1/models`;
+
 /** Local queue cap while reports wait for notice dismissal or connectivity (ADR 0142). */
 export const TELEMETRY_QUEUE_MAX_AGE_DAYS = 7;
 

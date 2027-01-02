@@ -19,7 +19,7 @@ import {
   TelemetryArch,
   TelemetryOs,
   toUtcHour,
-  type HourlyTelemetryReport,
+  type OutgoingHourlyReport,
   type UtcHour,
 } from "@polaris/telemetry/report";
 import { identityFiles, type SenderIdentity, type TelemetryFetch } from "@polaris/telemetry/send";
@@ -107,7 +107,7 @@ export type SeedTelemetryResult =
       readonly untilHour: UtcHour;
       readonly installationId: TelemetryInstallationId | null;
       readonly summary: SeedSummary;
-      readonly reports: ReadonlyArray<HourlyTelemetryReport>;
+      readonly reports: ReadonlyArray<OutgoingHourlyReport>;
       readonly elapsedMs: number;
     }
   | {
@@ -207,7 +207,7 @@ const foldHistoricReports = (
   window: SeedWindow,
   usageDbPath: string | undefined,
   batchSize: number | undefined
-): ReadonlyArray<HourlyTelemetryReport> => {
+): ReadonlyArray<OutgoingHourlyReport> => {
   if (window.sinceHour >= window.untilHour) return [];
 
   const foldOpts: MutableFoldOptions = {

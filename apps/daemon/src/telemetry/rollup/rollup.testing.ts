@@ -15,7 +15,7 @@ import {
 import {
   checkPlausible,
   decodeTelemetryReport,
-  type HourlyTelemetryReport,
+  type OutgoingHourlyReport,
 } from "@polaris/telemetry";
 import type { ReportMetadata } from "./index.ts";
 
@@ -101,7 +101,7 @@ export const makeTurn = (
     ...overrides,
   });
 
-export const assertSchemaAndPlausible = (reports: ReadonlyArray<HourlyTelemetryReport>) => {
+export const assertSchemaAndPlausible = (reports: ReadonlyArray<OutgoingHourlyReport>) => {
   for (const report of reports) {
     const decoded = decodeTelemetryReport(report);
     const plausible = checkPlausible(decoded, { now: NOW_MS });

@@ -34,6 +34,7 @@ import type { ReadModel } from "../store/model.ts";
 import { daemonTelemetryBuild } from "./consent/index.ts";
 import type { RollupAccumulator } from "./rollup/accumulator.ts";
 import { ROLLUP_EVENT_TYPES, ROLLUP_EVENT_TYPE_SET, type ReportMetadata } from "./rollup/types.ts";
+import type { LoadServedModels } from "./servedModels.ts";
 import { DaemonTelemetrySource, type HourlyReportDraft } from "./send/index.ts";
 
 const sqliteReaderUnavailable = () => null;
@@ -53,6 +54,8 @@ export interface CollectorOptions {
   readonly channel?: TelemetryChannel;
   /** Path to `usage.sqlite` for token breakdown overlays; `null` skips reading disk. */
   readonly usageDbPath?: string | null;
+  /** The served Model list; without it, Models fold by this build alone. */
+  readonly servedModels?: LoadServedModels | undefined;
 }
 
 const seedConstellations = (
@@ -262,13 +265,21 @@ const makeCollector = (options: CollectorOptions) =>
           () => import("./rollup/accumulator.ts")
         );
 
+        const served = yield* Effect.promise(
+          () => options.servedModels?.() ?? Promise.resolve(undefined)
+        );
+
         if (gen !== generation) return;
         const snapshot = initialModel;
 
         const freshHost =
           snapshot === null || (snapshot.workspaces.size === 0 && snapshot.sessions.size === 0);
 
-        accumulator = createRollupAccumulator({ fromBeginning: freshHost, requireTurnStart: true });
+        accumulator = createRollupAccumulator({
+          fromBeginning: freshHost,
+          requireTurnStart: true,
+          servedModels: served?.current,
+        });
 
         if (snapshot !== null && !freshHost) seedModel(accumulator, snapshot);
 
@@ -433,5 +444,3 @@ const makeCollector = (options: CollectorOptions) =>
 /** Scoped live `DaemonTelemetrySource` layer wired over `EventStore` and optional `Availability`. */
 export const daemonTelemetrySourceLayer = (options: CollectorOptions = {}) =>
   Layer.effect(DaemonTelemetrySource, makeCollector(options));
-
-export const DaemonTelemetrySourceLive = daemonTelemetrySourceLayer();

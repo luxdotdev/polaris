@@ -64,7 +64,7 @@ describe("telemetry rollup fold", () => {
     expect(report.usage).toHaveLength(56);
     expect(report.usage.find((entry) => entry.model === popular)?.turns).toBe(2);
     expect(histogramSampleCount(report.histograms.turnDurationMs)).toBe(58);
-    expect(decodeTelemetryReport(report)).toEqual(report);
+    expect(report).toMatchObject(decodeTelemetryReport(report));
   });
 
   test("computes TTFT from ReplyStats and tokens/sec over active generation time only", () => {

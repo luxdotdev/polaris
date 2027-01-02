@@ -5,6 +5,7 @@
 import type { DomainEvent, SessionId, TurnId, UsageBucket } from "@polaris/protocol";
 import type {
   AppVersion,
+  ServedModel,
   TelemetryChannel,
   TelemetryEnvironment,
   TelemetryOrigin,
@@ -45,6 +46,8 @@ export interface RollupOptions {
   readonly sinceHour?: UtcHour;
   /** Exclusive upper UTC hour bound for emitted buckets. */
   readonly untilHour?: UtcHour;
+  /** The Models polaris.lux.dev knows beyond this build, read at every fold (ADR 0172). */
+  readonly servedModels?: (() => ReadonlyMap<string, ServedModel>) | undefined;
 }
 
 /** Input options for one-shot folding over an event iterator. */
