@@ -11,7 +11,7 @@
     ]
   },
   "what-is-sent-and-when": {
-    "hash": "55c0e01061f980d0",
+    "hash": "c6c337a5cbcfad4f",
     "questions": [
       "how often does polaris phone home",
       "what crash logs get uploaded",
@@ -120,7 +120,7 @@
     ]
   },
   "where-telemetry-goes-and-anti-abuse-checks": {
-    "hash": "3e9fb8767316784f",
+    "hash": "6feabd96baed9e3a",
     "questions": [
       "where does my usage data get sent",
       "does polaris send data to google analytics or mixpanel",

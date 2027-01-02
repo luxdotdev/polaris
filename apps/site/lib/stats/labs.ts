@@ -28,6 +28,8 @@ const google = "Google";
 
 /** Every catalogue Model, by name: the compiler refuses a catalogue Model left out. */
 export const CATALOGUE_LABS = {
+  "gemini-helium": "Google",
+  "deepseek-v4.1-flash": "DeepSeek",
   "claude-opus-5-6": anthropic,
   "claude-opus-5-5": anthropic,
   "claude-opus-5": anthropic,

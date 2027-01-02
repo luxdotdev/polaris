@@ -3,7 +3,7 @@
  * Both live subscriptions and historic `state.sqlite` replays execute the exact same fold.
  */
 import type { EventEnvelope } from "@polaris/protocol";
-import type { HourlyTelemetryReport } from "@polaris/telemetry/report";
+import type { OutgoingHourlyReport } from "@polaris/telemetry/report";
 import { Predicate } from "effect";
 import type { LiveItem } from "../../store/hub.ts";
 import { createRollupAccumulator } from "./accumulator.ts";
@@ -11,13 +11,13 @@ import { ROLLUP_EVENT_TYPE_SET, type FoldEventsOptions, type ReportMetadata } fr
 
 /**
  * Pure fold from any synchronous iterator of committed `EventEnvelope`s (plus optional
- * `UsageBucket`s and raw reply timings) into sorted hourly `HourlyTelemetryReport`s.
+ * `UsageBucket`s and raw reply timings) into sorted hourly `OutgoingHourlyReport`s.
  */
 export const foldEvents = (
   events: Iterable<EventEnvelope>,
   meta: ReportMetadata,
   options?: FoldEventsOptions
-): ReadonlyArray<HourlyTelemetryReport> => {
+): ReadonlyArray<OutgoingHourlyReport> => {
   const acc = createRollupAccumulator(options);
 
   if (options?.replyTimings !== undefined) {
@@ -40,7 +40,7 @@ export const foldAsyncEvents = async (
   events: AsyncIterable<EventEnvelope>,
   meta: ReportMetadata,
   options?: FoldEventsOptions
-): Promise<ReadonlyArray<HourlyTelemetryReport>> => {
+): Promise<ReadonlyArray<OutgoingHourlyReport>> => {
   const acc = createRollupAccumulator(options);
 
   if (options?.replyTimings !== undefined) {

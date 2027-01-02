@@ -19,23 +19,24 @@ import {
   histogramSampleCount,
   mergeHistograms,
   normalizeTelemetryHarness,
-  normalizeTelemetryModel,
+  foldOutgoingModel,
   ONBOARDING_MILESTONES,
   recordHistogramSample,
   TELEMETRY_MAX_USAGE_ENTRIES,
   TELEMETRY_SCHEMA_VERSION,
   toUtcHour,
-  type AgentUsageEntry,
+  type OutgoingUsageEntry,
   type ErrorCounter,
   type ErrorTag,
   type FeatureCounter,
   type FeatureKey,
   type FixedHistogram,
-  type HourlyTelemetryReport,
+  type OutgoingHourlyReport,
   type OnboardingMilestone,
   type SessionStartKind,
   type TelemetryHarness,
-  type TelemetryModel,
+  type OutgoingModel,
+  type ServedModel,
   type UtcHour,
 } from "@polaris/telemetry/report";
 import { Match, Predicate } from "effect";
@@ -66,7 +67,7 @@ interface TurnTrack {
 
 interface UsageAcc {
   readonly harness: TelemetryHarness;
-  readonly model: TelemetryModel;
+  readonly model: OutgoingModel;
   readonly sessionStart: SessionStartKind;
   turns: number;
   replyOutputTokens: number;
@@ -91,7 +92,7 @@ interface TokenOverlay {
 interface HourAcc {
   readonly usage: Map<string, UsageAcc>;
   readonly unresolved: Map<string, UnresolvedUsage>;
-  readonly modelOutput: Map<SessionId, Map<string, { model: TelemetryModel; output: number }>>;
+  readonly modelOutput: Map<SessionId, Map<string, { model: OutgoingModel; output: number }>>;
   readonly overlays: Map<string, TokenOverlay>;
   readonly features: Map<FeatureKey, number>;
   readonly errors: Map<ErrorTag, number>;
@@ -116,7 +117,7 @@ const createHourAcc = (): HourAcc => ({
 
 const usageKey = (
   harness: TelemetryHarness,
-  model: TelemetryModel,
+  model: OutgoingModel,
   sessionStart: SessionStartKind
 ): string => `${harness}|${model}|${sessionStart}`;
 
@@ -139,14 +140,14 @@ const hourFromIso = (iso: string | null | undefined): UtcHour | null => {
 const optionalHistogram = (hist: FixedHistogram): FixedHistogram | undefined =>
   histogramSampleCount(hist) > 0 ? { counts: [...hist.counts] } : undefined;
 
-const compareUsageEntries = (a: AgentUsageEntry, b: AgentUsageEntry): number =>
+const compareUsageEntries = (a: OutgoingUsageEntry, b: OutgoingUsageEntry): number =>
   a.harness.localeCompare(b.harness) ||
   a.model.localeCompare(b.model) ||
   a.sessionStart.localeCompare(b.sessionStart);
 
 interface MutableUsageEntry {
   harness: TelemetryHarness;
-  model: TelemetryModel;
+  model: OutgoingModel;
   sessionStart: SessionStartKind;
   turns: number;
   inputTokens: number;
@@ -165,7 +166,7 @@ interface MutableHistograms {
   turnDurationMs?: FixedHistogram;
 }
 
-const buildUsageEntry = (acc: UsageAcc, overlay: TokenOverlay | undefined): AgentUsageEntry => {
+const buildUsageEntry = (acc: UsageAcc, overlay: TokenOverlay | undefined): OutgoingUsageEntry => {
   const ttftMs = optionalHistogram(acc.ttftMs);
   const tokensPerSec = optionalHistogram(acc.tokensPerSec);
   const turnDurationMs = optionalHistogram(acc.turnDurationMs);
@@ -193,7 +194,7 @@ const buildUsageEntry = (acc: UsageAcc, overlay: TokenOverlay | undefined): Agen
 
 const createUsageAcc = (
   harness: TelemetryHarness,
-  model: TelemetryModel,
+  model: OutgoingModel,
   sessionStart: SessionStartKind
 ): UsageAcc => ({
   harness,
@@ -211,7 +212,7 @@ const turnUsage = (
   bucket: HourAcc,
   sessionId: SessionId,
   harness: TelemetryHarness,
-  model: TelemetryModel,
+  model: OutgoingModel,
   sessionStart: SessionStartKind
 ): UsageAcc => {
   if (model === CUSTOM_CATALOGUE_VALUE) {
@@ -239,7 +240,7 @@ const trackModelOutput = (
   acc: HourAcc,
   sessionId: SessionId,
   rawModel: string,
-  model: TelemetryModel,
+  model: OutgoingModel,
   output: number
 ): void => {
   let candidates = acc.modelOutput.get(sessionId);
@@ -254,8 +255,8 @@ const trackModelOutput = (
   candidates.set(key, { model, output: total });
 };
 
-const highestOutputModel = (bucket: HourAcc, sessionId: SessionId): TelemetryModel => {
-  let model: TelemetryModel = CUSTOM_CATALOGUE_VALUE;
+const highestOutputModel = (bucket: HourAcc, sessionId: SessionId): OutgoingModel => {
+  let model: OutgoingModel = CUSTOM_CATALOGUE_VALUE;
   let output = -1;
 
   for (const candidate of bucket.modelOutput.get(sessionId)?.values() ?? []) {
@@ -293,8 +294,8 @@ const resolvedUsage = (bucket: HourAcc): ReadonlyMap<string, UsageAcc> => {
   return usage;
 };
 
-const buildUsageEntries = (bucket: HourAcc): ReadonlyArray<AgentUsageEntry> => {
-  const entries: Array<AgentUsageEntry> = [];
+const buildUsageEntries = (bucket: HourAcc): ReadonlyArray<OutgoingUsageEntry> => {
+  const entries: Array<OutgoingUsageEntry> = [];
 
   for (const [key, acc] of resolvedUsage(bucket)) {
     if (acc.turns <= 0) continue;
@@ -336,7 +337,7 @@ const materializeHour = (
   hour: UtcHour,
   bucket: HourAcc,
   meta: ReportMetadata
-): HourlyTelemetryReport | null => {
+): OutgoingHourlyReport | null => {
   const usage = buildUsageEntries(bucket);
   const features = buildFeatureCounters(bucket);
   const errors = buildErrorCounters(bucket);
@@ -398,21 +399,26 @@ export interface RollupAccumulator {
   /** Sorted UTC hours currently accumulated. */
   readonly hours: () => ReadonlyArray<UtcHour>;
   /** Materializes one hour without evicting it (e.g. for `telemetry.lastReport`). */
-  readonly snapshotHour: (hour: UtcHour, meta: ReportMetadata) => HourlyTelemetryReport | null;
+  readonly snapshotHour: (hour: UtcHour, meta: ReportMetadata) => OutgoingHourlyReport | null;
   /** Materializes and evicts all hours strictly before `currentHour` (for live hourly flush). */
   readonly drainCompletedHours: (
     currentHour: UtcHour,
     meta: ReportMetadata
-  ) => ReadonlyArray<HourlyTelemetryReport>;
+  ) => ReadonlyArray<OutgoingHourlyReport>;
   /** Materializes all non-empty accumulated hours in ascending `UtcHour` order. */
-  readonly buildReports: (meta: ReportMetadata) => ReadonlyArray<HourlyTelemetryReport>;
+  readonly buildReports: (meta: ReportMetadata) => ReadonlyArray<OutgoingHourlyReport>;
 }
+
+const NO_SERVED_MODELS: ReadonlyMap<string, ServedModel> = new Map();
+
+const noServedModels = () => NO_SERVED_MODELS;
 
 /** Creates a pure, O(1)-per-event telemetry rollup accumulator. */
 export const createRollupAccumulator = (options?: RollupOptions): RollupAccumulator => {
   const fromBeginning = options?.fromBeginning ?? options?.sinceHour === undefined;
   const sinceHour = options?.sinceHour;
   const untilHour = options?.untilHour;
+  const servedModels = options?.servedModels ?? noServedModels;
 
   const sessions = new Map<SessionId, SessionTrack>();
   const sweepTasks = new Set<string>();
@@ -581,7 +587,8 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
 
       const model = resolveTurnModel(
         turn.model ?? session.model,
-        turn.serviceTier ?? session.serviceTier
+        turn.serviceTier ?? session.serviceTier,
+        servedModels()
       );
 
       const acc = turnUsage(bucket, turn.sessionId, harness, model, session.sessionStart);
@@ -769,7 +776,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
 
     if (acc === null) return;
 
-    const model = normalizeTelemetryModel(bucket.model);
+    const model = foldOutgoingModel(bucket.model, servedModels());
     const output = clampNonNegInt(bucket.tokens.output);
 
     if (bucket.harness === session.harness) {
@@ -794,7 +801,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
 
   const sortedHours = (): ReadonlyArray<UtcHour> => [...hours.keys()].toSorted();
 
-  const snapshotHour = (hour: UtcHour, meta: ReportMetadata): HourlyTelemetryReport | null => {
+  const snapshotHour = (hour: UtcHour, meta: ReportMetadata): OutgoingHourlyReport | null => {
     const bucket = hours.get(hour);
 
     return bucket === undefined ? null : materializeHour(hour, bucket, meta);
@@ -803,8 +810,8 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
   const drainCompletedHours = (
     currentHour: UtcHour,
     meta: ReportMetadata
-  ): ReadonlyArray<HourlyTelemetryReport> => {
-    const out: Array<HourlyTelemetryReport> = [];
+  ): ReadonlyArray<OutgoingHourlyReport> => {
+    const out: Array<OutgoingHourlyReport> = [];
 
     for (const hour of sortedHours()) {
       if (hour >= currentHour) break;
@@ -821,8 +828,8 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     return out;
   };
 
-  const buildReports = (meta: ReportMetadata): ReadonlyArray<HourlyTelemetryReport> => {
-    const out: Array<HourlyTelemetryReport> = [];
+  const buildReports = (meta: ReportMetadata): ReadonlyArray<OutgoingHourlyReport> => {
+    const out: Array<OutgoingHourlyReport> = [];
 
     for (const hour of sortedHours()) {
       const bucket = hours.get(hour);

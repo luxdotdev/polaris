@@ -18,13 +18,18 @@ import { formatMetricsMarkdown, metricsTable, NEVER_COLLECTED } from "./metricsT
 import {
   isKnownTelemetryModel,
   normalizeTelemetryHarness,
+  foldOutgoingModel,
   normalizeTelemetryModel,
+  ServedModel,
+  ServedModelList,
   TELEMETRY_HARNESSES,
   TELEMETRY_MODEL_CATALOGUE,
   TELEMETRY_MODELS,
   TelemetryModel,
 } from "./models.ts";
+import { base, entry, report as queuedReport } from "./send/queue.testing.ts";
 import {
+  decodeOutgoingReport,
   decodeTelemetryReport,
   decodeTelemetryReportJson,
   HeartbeatTelemetryReport,
@@ -160,6 +165,37 @@ describe("constants and catalogues", () => {
     [undefined, "custom"],
   ] as const)("normalizeTelemetryModel(%j) → %j", (input, expected) => {
     expect(normalizeTelemetryModel(input)).toBe(expected);
+  });
+});
+
+describe("served Models (ADR 0172)", () => {
+  const sol = ServedModel.make("gpt-9-sol");
+  const served = new Map([[sol, sol]]);
+
+  test.each([
+    ["gpt-9-sol", sol],
+    ["openai/GPT-9-sol-fast", sol],
+    ["gpt-9-sol-high", sol],
+    ["gpt-9-sol-2027-01-05", sol],
+    ["claude-opus-5-5", "claude-opus-5-5"],
+    ["gpt-9-sol-acme-tune", "custom"],
+    ["my-private-fine-tune-v3", "custom"],
+    [null, "custom"],
+  ] as const)("foldOutgoingModel(%j) → %j", (raw, expected) => {
+    expect(foldOutgoingModel(raw, served)).toBe(expected);
+  });
+
+  test("a Daemon may queue one, but ingest takes only its own catalogue", () => {
+    const report = { ...queuedReport(base), usage: [{ ...entry, model: sol }] };
+
+    expect(decodeOutgoingReport(report)).toEqual(report);
+    expect(() => decodeTelemetryReport(report)).toThrow();
+  });
+
+  test("every catalogue Model can be served", () => {
+    const list = { models: TELEMETRY_MODEL_CATALOGUE };
+
+    expect<unknown>(Schema.decodeUnknownSync(ServedModelList)(list)).toEqual(list);
   });
 });
 

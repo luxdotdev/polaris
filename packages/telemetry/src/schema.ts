@@ -21,7 +21,7 @@ import {
   WorkspaceSwitchHistogram,
 } from "./histograms.ts";
 import { InstallationIdentityPublic, ReportSignatures } from "./identity/wire.ts";
-import { TelemetryHarness, TelemetryModel } from "./models.ts";
+import { OutgoingModel, TelemetryHarness, TelemetryModel } from "./models.ts";
 import { PerformanceClass } from "./performanceClass.ts";
 
 export const ProcessKind = TelemetryProcessKind;
@@ -590,10 +590,27 @@ export const TelemetryReport = Schema.Union([HourlyTelemetryReport, HeartbeatTel
 
 export type TelemetryReport = typeof TelemetryReport.Type;
 
+/** An hourly Report as a Daemon queues it: `usage[].model` may be a served Model (ADR 0172). */
+export const OutgoingHourlyReport = Schema.Struct({
+  ...HourlyTelemetryReport.fields,
+  usage: Schema.Array(Schema.Struct({ ...AgentUsageEntry.fields, model: OutgoingModel })).check(
+    Schema.isMaxLength(TELEMETRY_MAX_USAGE_ENTRIES)
+  ),
+});
+
+export type OutgoingHourlyReport = typeof OutgoingHourlyReport.Type;
+
+export type OutgoingUsageEntry = OutgoingHourlyReport["usage"][number];
+
+/** What a process queues, signs and sends; ingest decodes it as a `TelemetryReport`. */
+export const OutgoingReport = Schema.Union([OutgoingHourlyReport, HeartbeatTelemetryReport]);
+
+export type OutgoingReport = typeof OutgoingReport.Type;
+
 export const isHourlyReport = (report: TelemetryReport): report is HourlyTelemetryReport =>
   report.kind === "hourly";
 
-export const isHeartbeatReport = (report: TelemetryReport): report is HeartbeatTelemetryReport =>
+export const isHeartbeatReport = (report: OutgoingReport): report is HeartbeatTelemetryReport =>
   report.kind === "heartbeat";
 
 /** Wire envelope sent to `TELEMETRY_INGEST_URL`: public identity, hybrid signatures and Report. */
@@ -615,6 +632,11 @@ export const decodeTelemetryReportJson = Schema.decodeUnknownSync(
   Schema.fromJsonString(TelemetryReport),
   { onExcessProperty: "error" }
 );
+
+/** The sender's own check before signing: as strict, but it also takes served Models. */
+export const decodeOutgoingReport = Schema.decodeUnknownSync(OutgoingReport, {
+  onExcessProperty: "error",
+});
 
 /** Strict decoder rejecting any undeclared property on a signed Telemetry envelope. */
 export const decodeSignedTelemetryEnvelope = Schema.decodeUnknownSync(SignedTelemetryEnvelope, {

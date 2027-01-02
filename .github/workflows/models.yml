@@ -1,0 +1,71 @@
+name: Models
+
+# Once a day, looks on models.dev for Models the catalogue lacks and opens a pull request that adds
+# them (ADR 0172), unless the last one is still open. GitHub starts no CI for a pull request its own
+# token opens, so this uses MODELS_PR_TOKEN: a fine-grained token with contents and pull requests
+# write on this repo. Without it, a run that finds a Model fails and lists it in the summary.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: models
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: 1.4.4
+
+jobs:
+  update:
+    name: Add new Models
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: ./.github/actions/bun-install
+      - name: Look for new Models
+        id: models
+        run: |
+          set -euo pipefail
+          added=$(bun apps/site/scripts/models/update.ts --body "$RUNNER_TEMP/body.md")
+          echo "added=$added" >> "$GITHUB_OUTPUT"
+          if [ "$added" = 0 ]; then
+            echo "No new Models." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/body.md"
+            bun run --cwd packages/client prices
+          fi
+      - name: Open the pull request
+        if: ${{ steps.models.outputs.added != '0' }}
+        env:
+          GH_TOKEN: ${{ secrets.MODELS_PR_TOKEN }}
+          BRANCH: bot/models-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::There are new Models, but MODELS_PR_TOKEN isn't set, so no pull request was opened."
+            exit 1
+          fi
+          open=$(gh pr list --state open --limit 200 --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("bot/models-"))][0].number // empty')
+          if [ -n "$open" ]; then
+            echo "Pull request #$open is still open; merge it and the next run adds the rest." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git switch -c "$BRANCH"
+          git -c user.name="polaris-models" -c user.email="polaris-models@users.noreply.github.com" \
+            commit -qam "feat(protocol): add new Models to the catalogue (ENG-1868)"
+          gh auth setup-git
+          git push origin "$BRANCH"
+          gh pr create --head "$BRANCH" --base main --body-file "$RUNNER_TEMP/body.md" \
+            --title "Add new Models to the catalogue (ENG-1868)"

@@ -327,6 +327,31 @@ test("the overview leads with the Regressions page's verdict", async () => {
   expect(text).toContain("last 30 days");
 });
 
+test("both tools warn when over a tenth of output tokens come from unknown Models", async () => {
+  const reports = fixtureReports();
+
+  const unknown = fixtureSources(
+    reports.map((report) =>
+      report.kind === "hourly"
+        ? {
+            ...report,
+            usage: report.usage.map((entry) => ({ ...entry, model: "custom" as const })),
+          }
+        : report
+    )
+  );
+
+  const warning = "100% of output tokens come from Models Polaris doesn't know by name.";
+
+  for (const [name, input] of [
+    ["telemetry_query", { view: "tokens" }],
+    ["telemetry_overview", {}],
+  ] as const) {
+    expect((await ask(name, input)).text).not.toContain("know by name");
+    expect((await ask(name, input, { sources: () => unknown })).text).toContain(warning);
+  }
+});
+
 test("a window with no Reports says so instead of showing zeros", async () => {
   const views = ["latency", "budgets", "tokens", "adoption", "onboarding"];
 

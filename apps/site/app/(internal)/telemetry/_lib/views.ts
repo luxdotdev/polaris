@@ -3,6 +3,7 @@
  * the tests check against the seeded fixtures.
  */
 import {
+  CUSTOM_CATALOGUE_VALUE,
   SESSION_START_KINDS,
   FEATURE_KEYS,
   HISTOGRAM_SPECS,
@@ -19,6 +20,7 @@ import type {
   LatencyHistogramsRow,
   TelemetryQueryFilter,
 } from "@polaris/telemetry/query";
+import { fmtShare } from "../_components/format";
 import type { Sources } from "./sources";
 import { histogramMean, isRegression, quantile, regressionPct } from "./stats";
 import { REGRESSION_METRICS, type RegressionMetric } from "./regressions";
@@ -181,6 +183,8 @@ export interface ShareView {
   readonly days: ReadonlyArray<string>;
   readonly series: ReadonlyArray<ShareSeries>;
   readonly total: number;
+  /** The share of Models Polaris doesn't know by name, whether or not they are in the top. */
+  readonly customShare: number;
   readonly bySessionStart: ReadonlyArray<{
     readonly kind: SessionStartKind;
     readonly total: number;
@@ -189,6 +193,15 @@ export interface ShareView {
 
 /** The top Models by the measure, each its own series; the rest fold into Other. */
 export const SHARE_TOP_MODELS = 8;
+
+/** Above this, the Model catalogue is probably missing a release (ADR 0172). */
+export const CUSTOM_SHARE_LIMIT = 0.1;
+
+/** What to say when too much of the measure is `custom`, or null. */
+export const customShareWarning = ({ customShare }: ShareView, unit: string): string | null =>
+  customShare > CUSTOM_SHARE_LIMIT
+    ? `${fmtShare(customShare)} of ${unit} come from Models Polaris doesn't know by name. The Model catalogue may be missing a release.`
+    : null;
 
 export async function shareView(
   sources: Sources,
@@ -232,6 +245,7 @@ export async function shareView(
   return {
     days,
     total,
+    customShare: total === 0 ? 0 : sum(byModel.get(CUSTOM_CATALOGUE_VALUE)?.values ?? []) / total,
     bySessionStart: SESSION_START_KINDS.map((kind) => ({
       kind,
       total: sum(allRows.filter((row) => row.sessionStart === kind).map((row) => row[measure])),

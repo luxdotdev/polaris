@@ -61,6 +61,29 @@ export const TelemetryModel = Schema.Literals(TELEMETRY_MODELS);
 
 export type TelemetryModel = typeof TelemetryModel.Type;
 
+/**
+ * A Model ID on the list polaris.lux.dev serves, added after this build (ADR 0172). A raw name
+ * becomes one only by matching that list (`foldOutgoingModel`), so private names stay `custom`.
+ */
+export const ServedModel = Schema.String.check(
+  Schema.isPattern(/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$/),
+  Schema.isMaxLength(64)
+).pipe(Schema.brand("ServedModel"));
+
+export type ServedModel = typeof ServedModel.Type;
+
+/** A Model a Daemon may report: this build's catalogue, a served Model, or `custom`. */
+export const OutgoingModel = Schema.Union([TelemetryModel, ServedModel]);
+
+export type OutgoingModel = typeof OutgoingModel.Type;
+
+/** The answer of `TELEMETRY_MODELS_URL`. */
+export const ServedModelList = Schema.Struct({
+  models: Schema.Array(ServedModel).check(Schema.isMaxLength(1000)),
+});
+
+export type ServedModelList = typeof ServedModelList.Type;
+
 const KNOWN_MODEL_MAP: ReadonlyMap<string, KnownTelemetryModel> = new Map(
   TELEMETRY_MODEL_CATALOGUE.map((id) => [id, id])
 );
@@ -97,6 +120,30 @@ export const normalizeTelemetryModel = (raw: string | null | undefined): Telemet
     const baseMatch = lookupKnownModel(canonical.slice(0, -FAST_SUFFIX.length));
 
     if (baseMatch !== undefined) return baseMatch;
+  }
+
+  return CUSTOM_CATALOGUE_VALUE;
+};
+
+const EFFORT_SUFFIX = /-(?:none|minimal|low|medium|high|xhigh|max)$/;
+
+/** `normalizeTelemetryModel`, then the served Models; anything in neither stays `custom`. */
+export const foldOutgoingModel = (
+  raw: string | null | undefined,
+  served: ReadonlyMap<string, ServedModel>
+): OutgoingModel => {
+  const known = normalizeTelemetryModel(raw);
+
+  if (known !== CUSTOM_CATALOGUE_VALUE || raw === null || raw === undefined || served.size === 0)
+    return known;
+
+  let candidate = canonicalModelId(raw.toLowerCase());
+
+  for (const suffix of [/$/, /-fast$/, EFFORT_SUFFIX, SNAPSHOT_DATE_SUFFIX]) {
+    candidate = candidate.replace(suffix, "");
+    const match = served.get(candidate);
+
+    if (match !== undefined) return match;
   }
 
   return CUSTOM_CATALOGUE_VALUE;

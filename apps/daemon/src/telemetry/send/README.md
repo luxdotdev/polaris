@@ -22,6 +22,11 @@ by 1 MiB on disk. The Daemon sends no more than 12 due Reports per tick, oldest 
 failure backs off that Report, not later hours. Registration failures and HTTP 429 still pause
 the entire queue. Report backoff resets on Daemon restart; the ingest ledger still prevents re-writes.
 
+On the same tick, before collecting, `servedModels.ts` refreshes the Model list polaris.lux.dev serves
+if it is over a day old and Usage Metrics may be sent (ADR 0172). The list is kept in
+`telemetry/models.json`. The collector folds by it after this build's catalogue, and a failed fetch
+keeps the last list.
+
 Installation keys are saved separately with mode 0600. Whichever sender uploads first (Reports,
 crash reports or CPU Profiles) registers the Installation ID and persists the acknowledgement.
 When ingest asks for a raised proof-of-work, they share its bounded solve and its saved progress in

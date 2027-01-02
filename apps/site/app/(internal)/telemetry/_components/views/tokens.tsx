@@ -1,5 +1,10 @@
 import type { SessionStartKind } from "@polaris/telemetry";
-import type { ShareMeasure, ShareSeries, ShareView } from "../../_lib/views";
+import {
+  customShareWarning,
+  type ShareMeasure,
+  type ShareSeries,
+  type ShareView,
+} from "../../_lib/views";
 import { fmtCompact, fmtInt, fmtShare } from "../format";
 import { harnessColor, harnessName, SESSION_START_LABELS } from "../labels";
 import { Bar, Panel, Segments, Table } from "../ui";
@@ -95,6 +100,7 @@ export function TokensView(props: TokensProps) {
 
 function ModelShare({ view, measure, measureHref, sessionStart }: TokensProps) {
   const colors = seriesColors(view.series);
+  const warning = customShareWarning(view, MEASURE_LABELS[measure].toLowerCase());
   const scope = sessionStart === null ? "" : ` · ${SESSION_START_LABELS[sessionStart]}`;
 
   return (
@@ -112,6 +118,11 @@ function ModelShare({ view, measure, measureHref, sessionStart }: TokensProps) {
         />
       }
     >
+      {warning === null ? null : (
+        <p role="status" className="text-body text-text-strong">
+          {warning}
+        </p>
+      )}
       {view.days.length === 0 ? null : (
         <div className="flex flex-col gap-1">
           <StackedBars view={view} />

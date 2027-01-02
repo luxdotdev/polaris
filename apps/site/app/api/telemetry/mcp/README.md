@@ -80,6 +80,7 @@ and how many installations report. Call it first for an open question such as "h
 Reads only.*
 
 Takes the shared filters except `channel`, since it always compares both. From `regressionsView`.
+It also warns when over 10% of output tokens come from Models the catalogue lacks (ADR 0172).
 
 ### `telemetry_query`
 

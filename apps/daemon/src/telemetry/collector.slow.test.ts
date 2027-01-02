@@ -12,6 +12,7 @@ import {
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
+import { ServedModel } from "@polaris/telemetry/report";
 import { resolveConsent } from "@polaris/telemetry/consent";
 import { identityFiles } from "@polaris/telemetry/send";
 import { Effect, Layer, Schema } from "effect";
@@ -20,6 +21,7 @@ import { tempDir } from "../platform/tempDir.testing.ts";
 import { EventStore, StoreConfig } from "../store/EventStore.ts";
 import { openUsageDb } from "../usage/db.ts";
 import { daemonTelemetrySourceLayer } from "./collector.ts";
+import type { LoadServedModels } from "./servedModels.ts";
 import { makeSession, makeTurn } from "./rollup/rollup.testing.ts";
 import { hostSettings } from "../settings/index.ts";
 import { DaemonTelemetry, DaemonTelemetrySource, daemonTelemetryLayer } from "./send/index.ts";
@@ -133,8 +135,17 @@ const turnEvents = (
   ] as const;
 };
 
-const collectorLayer = (usageDbPath: string | null = null, subscriberCapacity = 4096) =>
-  daemonTelemetrySourceLayer({ version: "0.14.0", channel: "stable", usageDbPath }).pipe(
+const collectorLayer = (
+  usageDbPath: string | null = null,
+  subscriberCapacity = 4096,
+  servedModels?: LoadServedModels
+) =>
+  daemonTelemetrySourceLayer({
+    version: "0.14.0",
+    channel: "stable",
+    usageDbPath,
+    servedModels,
+  }).pipe(
     Layer.provideMerge(
       EventStore.layerSqlite(":memory:").pipe(
         Layer.provide(Layer.succeed(StoreConfig)({ subscriberCapacity }))
@@ -157,6 +168,30 @@ const insertOverlay = (path: string, hours: ReadonlyArray<string>) => {
 };
 
 describe("live DaemonTelemetrySource collector", () => {
+  test("a Model on the served list is reported by name, and a private one isn't (ADR 0172)", async () => {
+    const sol = ServedModel.make("gpt-9-sol");
+
+    const load: LoadServedModels = async () => ({
+      current: () => new Map([[sol, sol]]),
+      refresh: async () => {},
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const source = yield* DaemonTelemetrySource;
+        yield* TestClock.setTime(at("10:00"));
+        source.consentChanged?.(sendingConsent);
+        yield* setupSession(store);
+        yield* commitEvents(store, "served", turnEvents("served", "10:05", 31, "gpt-9-sol-high"));
+        yield* commitEvents(store, "private", turnEvents("private", "10:10", 7, "acme-tune-3"));
+        const [report] = yield* source.collect(at("11:00"), sendingConsent);
+
+        expect(report?.usage.map(({ model }) => model).sort()).toEqual(["custom", sol]);
+      }).pipe(Effect.scoped, Effect.provide(collectorLayer(null, 4096, load)))
+    );
+  });
+
   test("identity reset discards unsent Usage Metrics and skips the reset hour's SQLite overlay", async () => {
     const root = tempDir();
     const usageDbPath = join(root, "usage.sqlite");

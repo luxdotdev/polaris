@@ -5,11 +5,11 @@ import {
   TELEMETRY_QUEUE_MAX_AGE_MS,
   TELEMETRY_QUEUE_MAX_BYTES,
 } from "../constants.ts";
-import { HeartbeatTelemetryReport, HourlyTelemetryReport, UtcHour } from "../schema.ts";
+import { HeartbeatTelemetryReport, OutgoingHourlyReport, UtcHour } from "../schema.ts";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
 import { Registration } from "./registration.ts";
 
-const { installationId: hourlyId, ...hourlyFields } = HourlyTelemetryReport.fields;
+const { installationId: hourlyId, ...hourlyFields } = OutgoingHourlyReport.fields;
 
 const { installationId: heartbeatId, ...heartbeatFields } = HeartbeatTelemetryReport.fields;
 

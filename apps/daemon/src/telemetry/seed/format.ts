@@ -3,7 +3,7 @@
  */
 import {
   checkPlausible,
-  type HourlyTelemetryReport,
+  type OutgoingHourlyReport,
   type PlausibilityViolation,
   type UtcHour,
 } from "@polaris/telemetry/report";
@@ -45,7 +45,7 @@ export interface SeedSummary {
 }
 
 const summarizeOneHour = (
-  report: HourlyTelemetryReport,
+  report: OutgoingHourlyReport,
   alreadySeeded: boolean,
   nowMs: number,
   modelTotals: Map<string, { turns: number; inputTokens: number; outputTokens: number }>
@@ -98,7 +98,7 @@ const summarizeOneHour = (
 
 /** Computes per-hour and grand totals across folded Telemetry Reports. */
 export const summarizeSeedReports = (
-  reports: ReadonlyArray<HourlyTelemetryReport>,
+  reports: ReadonlyArray<OutgoingHourlyReport>,
   seededHours: ReadonlySet<UtcHour>,
   nowMs: number
 ): SeedSummary => {

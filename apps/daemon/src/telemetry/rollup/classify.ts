@@ -12,11 +12,13 @@ import {
 } from "@polaris/protocol";
 import {
   CUSTOM_CATALOGUE_VALUE,
+  foldOutgoingModel,
   normalizeTelemetryModel,
   type ErrorTag,
   type FeatureKey,
   type SessionStartKind,
-  type TelemetryModel,
+  type OutgoingModel,
+  type ServedModel,
 } from "@polaris/telemetry/report";
 import { Predicate } from "effect";
 
@@ -90,11 +92,12 @@ export const classifySessionStart = (
   return "interactive";
 };
 
-/** Resolves a Turn's raw Model and service tier into the closed `TelemetryModel` catalogue. */
+/** Resolves a Turn's raw Model and service tier into a Model a Report may carry. */
 export const resolveTurnModel = (
   model: string | null | undefined,
-  serviceTier: string | null | undefined
-): TelemetryModel => {
+  serviceTier: string | null | undefined,
+  served: ReadonlyMap<string, ServedModel>
+): OutgoingModel => {
   if (model === null || model === undefined) return CUSTOM_CATALOGUE_VALUE;
 
   if (serviceTier === "priority" && !model.trim().toLowerCase().endsWith("-fast")) {
@@ -103,7 +106,7 @@ export const resolveTurnModel = (
     if (fastCandidate !== CUSTOM_CATALOGUE_VALUE) return fastCandidate;
   }
 
-  return normalizeTelemetryModel(model);
+  return foldOutgoingModel(model, served);
 };
 
 /** Converts raw model-call timestamps (`requestedAt`, `startedAt`, `endedAt`) into `ReplyStats`. */

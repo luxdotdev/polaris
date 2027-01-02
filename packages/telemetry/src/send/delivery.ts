@@ -9,9 +9,9 @@ import {
 import type { InstallationKeyPair } from "../identity/wire.ts";
 import type {
   HeartbeatTelemetryReport,
-  HourlyTelemetryReport,
+  OutgoingHourlyReport,
   ProfileId,
-  TelemetryReport,
+  OutgoingReport,
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
 import { postTelemetry, type TelemetryFetch } from "./http.ts";
@@ -37,7 +37,7 @@ const nextBackoff = (prior: Backoff | undefined, delay: number, now: number): Ba
 };
 
 export type ReportDraft =
-  | Omit<HourlyTelemetryReport, "installationId">
+  | Omit<OutgoingHourlyReport, "installationId">
   | Omit<HeartbeatTelemetryReport, "installationId">;
 
 export interface ReportSource {
@@ -60,8 +60,8 @@ const reportJson = Schema.decodeUnknownSync(Schema.Json);
 
 const withInstallationId = (
   report: QueuedReport,
-  installationId: TelemetryReport["installationId"]
-): TelemetryReport =>
+  installationId: OutgoingReport["installationId"]
+): OutgoingReport =>
   report.kind === "heartbeat" ? { ...report, installationId } : { ...report, installationId };
 
 /** The due Reports this tick tries, oldest first; forget backoff entries evicted from the queue. */
@@ -86,7 +86,7 @@ const reportsEnabled = (consent: ResolvedConsent) =>
   consent.tiers.usageMetrics || (consent.send && consent.tiers.cpuProfiles);
 
 /** Whether a Report has data of its own, or was only sent to carry a CPU Profile's pointer. */
-const hasMetrics = (report: Omit<HourlyTelemetryReport, "installationId">) => {
+const hasMetrics = (report: Omit<OutgoingHourlyReport, "installationId">) => {
   const { histograms, usage, features, onboarding, errors } = report;
   const { idleWakeups, storeSizeMb, droppedFrames, longTasks } = report;
 
@@ -223,7 +223,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   };
 
   const sendOne = async (
-    report: TelemetryReport,
+    report: OutgoingReport,
     keys: InstallationKeyPair,
     signal: AbortSignal
   ) => {
@@ -317,7 +317,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     }
   };
 
-  const enqueue = (draft: ReportDraft, id: TelemetryReport["installationId"] | undefined) => {
+  const enqueue = (draft: ReportDraft, id: OutgoingReport["installationId"] | undefined) => {
     const profile = draft.kind === "hourly" ? draft.cpuProfileId : undefined;
     const { last, reports } = queue.read(now());
 

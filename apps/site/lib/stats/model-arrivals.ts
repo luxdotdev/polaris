@@ -22,6 +22,8 @@ export const MODEL_ARRIVAL_DAYS = {
   "gemini-4-neon": "2026-11-18",
   "glm-5.4": "2026-11-23",
   "gpt-6.3-astra": "2026-12-11",
+  "deepseek-v4.1-flash": "2026-12-14",
+  "gemini-helium": "2026-12-18",
   "claude-opus-5-6": "2026-12-21",
   "claude-sonnet-5-6": "2026-12-21",
 } as const satisfies Partial<Record<CatalogueModelId, string>>;

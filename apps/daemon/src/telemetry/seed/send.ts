@@ -10,7 +10,7 @@ import {
   TELEMETRY_INGEST_URL,
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_REGISTER_URL,
-  type HourlyTelemetryReport,
+  type OutgoingHourlyReport,
   type InstallationKeyPair,
   type SignedTelemetryEnvelope,
 } from "@polaris/telemetry/report";
@@ -286,7 +286,7 @@ type PreparedBody =
   | { readonly kind: "oversize" };
 
 const prepareSignedBody = async (
-  rawReport: HourlyTelemetryReport,
+  rawReport: OutgoingHourlyReport,
   keys: InstallationKeyPair,
   nowMs: number,
   signEnvelope: (
@@ -294,7 +294,7 @@ const prepareSignedBody = async (
     keys: InstallationKeyPair
   ) => Promise<SignedTelemetryEnvelope>
 ): Promise<PreparedBody> => {
-  const report: HourlyTelemetryReport = { ...rawReport, installationId: keys.installationId };
+  const report: OutgoingHourlyReport = { ...rawReport, installationId: keys.installationId };
   const decoded = decodeTelemetryReport(report);
 
   if (!checkPlausible(decoded, { now: nowMs }).ok) return { kind: "implausible" };
@@ -308,7 +308,7 @@ const prepareSignedBody = async (
 
 const applyOutcome = (
   outcome: PostOneOutcome,
-  hour: HourlyTelemetryReport["hour"],
+  hour: OutgoingHourlyReport["hour"],
   keys: InstallationKeyPair,
   ledger: SeedLedger,
   counters: MutableSendCounters
@@ -343,7 +343,7 @@ const applyOutcome = (
  * `queuedRegistration`, `postTelemetry`), persisting each accepted `(installationId, hour)`.
  */
 export const sendSeedReports = async (
-  reports: ReadonlyArray<HourlyTelemetryReport>,
+  reports: ReadonlyArray<OutgoingHourlyReport>,
   options: SeedSendOptions
 ): Promise<SeedSendResult> => {
   const keys = await options.identity.getOrCreate();
@@ -357,7 +357,7 @@ export const sendSeedReports = async (
 };
 
 const sendWhileConsented = async (
-  reports: ReadonlyArray<HourlyTelemetryReport>,
+  reports: ReadonlyArray<OutgoingHourlyReport>,
   keys: InstallationKeyPair,
   consent: ReturnType<typeof watchConsent>,
   options: SeedSendOptions

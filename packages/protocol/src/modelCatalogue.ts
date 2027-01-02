@@ -63,6 +63,8 @@ export const MODEL_CATALOGUE = {
     "gpt-5",
   ],
   opencode: [
+    "gemini-helium",
+    "deepseek-v4.1-flash",
     "claude-opus-5-6",
     "gpt-6.3-astra",
     "claude-opus-5-5",
@@ -106,6 +108,7 @@ export const MODEL_CATALOGUE = {
     "gemini-pro-orchestrator-argon",
   ],
   copilot: [
+    "gemini-helium",
     "claude-opus-5-6",
     "gpt-6.3-astra",
     "claude-opus-5-5",
