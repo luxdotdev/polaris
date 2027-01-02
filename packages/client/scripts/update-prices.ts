@@ -6,6 +6,7 @@
  */
 import { join } from "node:path";
 import { Schema } from "effect";
+import { withCataloguePrices } from "../src/usage/PriceBook.ts";
 import { buildPriceTable, LITELLM_URL, MODELS_DEV_URL, PriceTable } from "../src/usage/prices.ts";
 
 const get = async (url: string) => {
@@ -18,7 +19,7 @@ const get = async (url: string) => {
 
 const [liteLlm, modelsDev] = await Promise.all([get(LITELLM_URL), get(MODELS_DEV_URL)]);
 
-const table = buildPriceTable(liteLlm, modelsDev, new Date().toISOString());
+const table = withCataloguePrices(buildPriceTable(liteLlm, modelsDev, new Date().toISOString()));
 
 const out = join(import.meta.dir, "..", "src", "usage", "prices.snapshot.json");
 

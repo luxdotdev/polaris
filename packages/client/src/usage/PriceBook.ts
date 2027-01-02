@@ -7,7 +7,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect";
 import snapshot from "./prices.snapshot.json" with { type: "json" };
-import { RETIRED_MODEL_IDS } from "@polaris/protocol";
+import { CATALOGUE_MODELS } from "@polaris/protocol";
 import {
   buildPriceTable,
   LITELLM_URL,
@@ -42,12 +42,12 @@ const encodeTable = Schema.encodeSync(PriceTableJson);
 /** The table shipped with the Client (`bun run --cwd packages/client prices` refreshes it). */
 export const bundledPrices = (): PriceTable => Schema.decodeUnknownSync(PriceTable)(snapshot);
 
-/** `table` plus the bundled rate of each retired Model it no longer prices, so past Turns keep a cost. */
-export const withRetiredPrices = (table: PriceTable): PriceTable => {
+/** `table` plus the bundled rate of each catalogue Model the lists dropped, so its Turns keep a cost. */
+export const withCataloguePrices = (table: PriceTable): PriceTable => {
   const bundled = bundledPrices();
   const restored: Record<string, PriceTable["models"][string]> = {};
 
-  for (const id of RETIRED_MODEL_IDS) {
+  for (const id of CATALOGUE_MODELS) {
     if (resolvePrice(table, id) !== null) continue;
     const price = bundled.models[id];
 
@@ -100,7 +100,7 @@ const makePriceBook = Effect.fnUntraced(function* (options: PriceBookOptions) {
     )
   );
 
-  const table = yield* Ref.make(withRetiredPrices(cached ?? bundledPrices()));
+  const table = yield* Ref.make(withCataloguePrices(cached ?? bundledPrices()));
 
   const get = (url: string) =>
     Effect.tryPromise({
@@ -115,7 +115,7 @@ const makePriceBook = Effect.fnUntraced(function* (options: PriceBookOptions) {
     );
 
     const fetchedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
-    const next = withRetiredPrices(buildPriceTable(liteLlm, modelsDev, fetchedAt));
+    const next = withCataloguePrices(buildPriceTable(liteLlm, modelsDev, fetchedAt));
 
     if (Object.keys(next.models).length < MIN_MODELS)
       return yield* new PriceListError({

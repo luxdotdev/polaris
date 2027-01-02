@@ -6,7 +6,7 @@ import { MODEL_ACCESS_DENIED, modelAccessDenied, SessionId, TurnId } from "@pola
 import { Effect, Exit, Option, Scope } from "effect";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude } from "./fakeClaude.ts";
-import { listClaudeModelAccess } from "./models.ts";
+import { listClaudeModelAccess, toModel } from "./models.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const claudePath = () => "/opt/bin/claude";
@@ -145,6 +145,10 @@ describe("Claude's Mythos access", () => {
       ["haiku", false, null],
       [MYTHOS, true, "mythos"],
     ]);
+  });
+
+  test.each(["claude-opus-5-6", "claude-sonnet-5-6"])("%s is a security Model", (resolvedModel) => {
+    expect(toModel({ ...OPUS, resolvedModel }).security).toBe(true);
   });
 
   test.each([

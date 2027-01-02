@@ -14,6 +14,7 @@ import type { KnownHarnessKind } from "./harnesses.ts";
  */
 export const MODEL_CATALOGUE = {
   claude: [
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -21,6 +22,7 @@ export const MODEL_CATALOGUE = {
     "claude-opus-4-6",
     "claude-opus-4-5",
     "claude-opus-4-1",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-sonnet-5",
     "claude-sonnet-4-6",
@@ -35,6 +37,7 @@ export const MODEL_CATALOGUE = {
     "claude-mythos-5",
   ],
   codex: [
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-6.1-sol",
@@ -60,6 +63,8 @@ export const MODEL_CATALOGUE = {
     "gpt-5",
   ],
   opencode: [
+    "claude-opus-5-6",
+    "gpt-6.3-astra",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
@@ -101,6 +106,8 @@ export const MODEL_CATALOGUE = {
     "gemini-pro-orchestrator-argon",
   ],
   copilot: [
+    "claude-opus-5-6",
+    "gpt-6.3-astra",
     "claude-opus-5-5",
     "claude-opus-4-8",
     "claude-sonnet-5-5",
@@ -148,6 +155,7 @@ export const MODEL_CATALOGUE = {
     "auto-smart",
   ],
   fx: [
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-6.1-sol",

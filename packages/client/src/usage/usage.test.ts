@@ -412,6 +412,8 @@ describe("PriceBook", () => {
     expect(existsSync(cacheFile)).toBe(true);
     expect(resolvePrice(reloaded, "gpt-daybreak-red-latest")).not.toBeNull();
     expect(auditCataloguePrices(reloaded).missing).not.toContain("gpt-daybreak-blue-latest");
+    // Still in the catalogue, but the lists dropped it.
+    expect(resolvePrice(refreshed, "mai-code-1.1-flash")).not.toBeNull();
   });
 
   test("the price audit reports a retired Model that lost its price", () => {

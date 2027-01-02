@@ -117,6 +117,9 @@ describe("constants and catalogues", () => {
 
   test.each([
     ["claude-opus-5-5", "claude-opus-5-5"],
+    ["claude-opus-5.6[1m]", "claude-opus-5-6"],
+    ["claude-sonnet-5-6", "claude-sonnet-5-6"],
+    ["openai/gpt-6.3-astra", "gpt-6.3-astra"],
     ["claude-opus-5-5[1m]", "claude-opus-5-5"],
     ["anthropic/claude-opus-5-5[1m]", "claude-opus-5-5"],
     ["Anthropic/Claude-Opus-5-5[1M]", "claude-opus-5-5"],
