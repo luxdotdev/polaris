@@ -103,6 +103,9 @@ Takes the shared filters, and:
 Crash reports are kept for 30 days and are live only. With `days: 90` the result says it covers 30;
 with `origin: "seed"` it says there are none.
 
+`onboarding` lists every step in order, those nobody reached as 0. Installations set up before they
+began reporting count only in the later steps, so a step can outgrow its base; its share is then null.
+
 ### Errors
 
 `isError: true`, text `code: message` then a `Fix:` line, and `{findings: [{code, message, fix}]}`.
@@ -120,4 +123,4 @@ with `origin: "seed"` it says there are none.
 - A gateway token is refused here, a telemetry token is refused by the Gateway, and a valid token for a
   person off the allowlist is refused.
 - A client that first connected to the Gateway can then connect here.
-- Still to do once deployed: connected in Executor, its answers match the live dashboard for the same filters.
+- Connected in Executor, its answers match the live dashboard (checked 2 January 2027, default filters).
