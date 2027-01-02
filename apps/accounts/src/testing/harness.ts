@@ -1,7 +1,7 @@
 import { Redacted, Schema } from "effect";
 import { MAX_WAIT_S } from "../api/longPoll.ts";
 import type { AccountsConfig } from "../config.ts";
-import { migrateDatabase, openDatabase } from "../db/index.ts";
+import { type Database, migrateDatabase, openDatabase } from "../db/index.ts";
 import type { MetadataFetch } from "../remoteAgents/transport.ts";
 import { accountServer } from "../server/index.ts";
 import { challengeOf } from "../signIn/index.ts";
@@ -52,6 +52,10 @@ export interface StartOptions {
   readonly secureOrigin?: boolean;
   /** `MCP_RESOURCES`; empty (the default) leaves MCP OAuth off. */
   readonly mcpResources?: ReadonlyArray<string>;
+  /** `TELEMETRY_MCP_RESOURCE`. */
+  readonly telemetryMcpResource?: string;
+  /** Fills the migrated database before the server starts, as an older deployment left it. */
+  readonly prepare?: (db: Database) => Promise<void>;
   readonly telemetryRedirect?: string;
   /** The internet as the server sees it when it fetches a client's metadata document. */
   readonly fetchClientMetadata?: MetadataFetch;
@@ -64,6 +68,7 @@ export const startAccounts = async (options: StartOptions = {}) => {
   // Parallel suites share one Postgres server; leave room for each suite's admin connection too.
   const { db, close } = openDatabase(database.url, { max: 4 });
   await migrateDatabase(db);
+  await options.prepare?.(db);
 
   let handle: (request: Request) => Promise<Response> = async () =>
     new Response(null, { status: 503 });
@@ -95,6 +100,7 @@ export const startAccounts = async (options: StartOptions = {}) => {
     port: http.port ?? 0,
     trustedOrigins: [],
     mcpResources: options.mcpResources ?? [],
+    telemetryMcpResource: options.telemetryMcpResource,
     webApp: options.webApp
       ? { origins: [TEST_WEB_ORIGIN], secret: Redacted.make(TEST_WEB_SECRET) }
       : undefined,

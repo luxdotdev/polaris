@@ -14,7 +14,7 @@ export const remoteAgents = Effect.fn("remoteAgents")(function* (personId: strin
     name: row.name,
     uri: row.uri,
     logoUri: row.logoUri,
-    resource: row.resource ?? config.mcpResources[0] ?? "",
+    resource: row.resource ?? config.mcpResources[0] ?? config.telemetryMcpResource ?? "",
     scopes: row.scopes,
     connectedAt: (row.connectedAt ?? new Date(0)).toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,

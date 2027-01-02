@@ -49,6 +49,11 @@ sign-in for local dashboard work; it has no effect in production.
 age) behind the same sign-in, and the weekly digest's button opens it; `/telemetry/feedback/<id>` is
 one Feedback with its diagnostics bundle.
 
+The same numbers, without Feedback, are at `/api/telemetry/mcp` for an MCP client such as Executor
+([contract](app/api/telemetry/mcp/README.md), ADR 0171). It is on whenever the dashboards are, and
+takes Polaris Cloud tokens once the Account Server has
+`TELEMETRY_MCP_RESOURCE=https://polaris.lux.dev/api/telemetry/mcp`.
+
 ## Docs, and the site for agents and search
 
 - **Docs:** `/docs` and `/docs/<slug>`. The table of contents is `components/docs/pages.ts`; each page is `content/docs/<slug>.mdx`, rendered with the components in `mdx-components.tsx`.

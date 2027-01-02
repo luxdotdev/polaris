@@ -5,7 +5,7 @@ import { accountUi } from "../../ui/index.ts";
 import { AccountsApi } from "../api/definition.ts";
 import { HandlersLive } from "../api/handlers.ts";
 import { AUTH_BASE_PATH, type AuthOptions, authFor } from "../auth/index.ts";
-import type { AccountsConfig } from "../config.ts";
+import { type AccountsConfig, issuesMcpTokens } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { remoteAgentPages } from "../remoteAgents/pages.ts";
 import { webAppRoutes } from "../webApp/index.ts";
@@ -51,7 +51,7 @@ export const accountServer = (
   const api = HttpRouter.toWebHandler(routes);
   const page = pages(config, auth, db);
   const web = webAppRoutes(config, auth, db, events, pollTiming);
-  const remoteOn = config.mcpResources.length > 0;
+  const remoteOn = issuesMcpTokens(config);
   const remotePage = remoteAgentPages(config, auth, db);
 
   const fetch = async (request: Request): Promise<Response> => {

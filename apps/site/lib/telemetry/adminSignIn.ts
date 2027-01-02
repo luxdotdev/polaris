@@ -65,7 +65,8 @@ export const defaultSignInDeps = (): SignInDeps => ({
 
 const siteOrigin = (env: AdminEnv) => (isProduction(env) ? SITE_ORIGIN : DEV_ORIGIN);
 
-const issuer = (env: AdminEnv) =>
+/** The Account Server whose person IDs the allowlist names. */
+export const issuer = (env: AdminEnv) =>
   (env.TELEMETRY_ACCOUNT_ISSUER ?? CLOUD_ISSUER).replace(/\/+$/, "");
 
 const privateHeaders = { "cache-control": "private, no-store", "referrer-policy": "no-referrer" };

@@ -30,6 +30,12 @@ describe("access tokens", () => {
 
   test.each([
     ["another gateway's audience", { aud: "https://other.example/mcp" }, "invalid"],
+    [
+      "a Telemetry MCP token",
+      { aud: "https://polaris.example/api/telemetry/mcp", scope: "telemetry offline_access" },
+      "invalid",
+    ],
+    ["the telemetry scope, even for this gateway", { scope: "telemetry offline_access" }, "scope"],
     ["a registration token's typ", { typ: "polaris-registration+jwt" }, "invalid"],
     ["an expired token", { expiresInS: -120 }, "invalid"],
     ["no azp", { azp: "" }, "invalid"],
