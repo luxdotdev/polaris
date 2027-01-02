@@ -379,6 +379,7 @@ export const AgentUsageEntry = Schema.Struct({
   model: metricField(TelemetryModel, {
     description: "Canonical Model ID, or custom when outside the Polaris catalogue.",
     tier: "usageMetrics",
+    format: "enum (a Model ID in the Polaris catalogue, or custom)",
   }),
   sessionStart: metricField(SessionStartKind, {
     description:

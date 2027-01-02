@@ -169,7 +169,7 @@
     ]
   },
   "every-metric": {
-    "hash": "bf43fda4f9e033bf",
+    "hash": "8d3f1dc42a0c0417",
     "questions": [
       "full list of data polaris collects",
       "what does an idle daemon heartbeat send",
