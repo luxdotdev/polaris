@@ -280,7 +280,7 @@ test("shared reservation admits one same-hour Report, rejects changes, and permi
 
   expect(pair.map(({ status }) => status)).toContain(204);
   expect((await anotherInstance(request(signed))).status).toBe(204);
-  const { idleWakeups = report.idleWakeups, ...rest } = signed.report;
+  const { idleWakeups, ...rest } = signed.report;
 
   expect((await postReport(request({ ...signed, report: { idleWakeups, ...rest } }))).status).toBe(
     204
