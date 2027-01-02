@@ -63,12 +63,14 @@ const accounts = (list: ReadonlyArray<PolarisAccountView>): PolarisAccountsView 
   failure: null,
 });
 
+const DAY = 86_400_000;
+
 const share = (id: string, login: string): ShareView => ({
   id,
   person: { login, name: null, avatar: null },
   role: "contributor",
-  createdAt: "2026-12-01T00:00:00Z",
-  expiresAt: "2026-12-31T00:00:00Z",
+  createdAt: new Date(Date.now() - DAY).toISOString(),
+  expiresAt: new Date(Date.now() + 30 * DAY).toISOString(),
   revokedAt: null,
   live: true,
   log: [],

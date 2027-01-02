@@ -49,11 +49,14 @@ test("an owner replaced while recovery waits to commit leaves the Turn and Attem
   );
 });
 
-const TURN_AT = "2027-01-01T00:00:01.000Z";
+/** Ahead of the real clock that `setup` starts the attempt on. */
+const secondsAhead = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
 
-const APPROVAL_AT = "2027-01-01T00:00:02.000Z";
+const TURN_AT = secondsAhead(3601);
 
-const END_AT = "2027-01-01T00:00:03.000Z";
+const APPROVAL_AT = secondsAhead(3602);
+
+const END_AT = secondsAhead(3603);
 
 const begin = Effect.gen(function* () {
   yield* setup();
